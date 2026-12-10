@@ -27,14 +27,16 @@ Send commands to the following topic suffixes under the configured prefix. Each 
 
 | Command suffix | Payload | Effect |
 | --- | --- | --- |
+| `set/temperature_override` | Number from `-40` to `125` | Use this temperature in °C for PI control and automatic LED colors. |
+| `set/temperature_override` | `release` | Return to the physical temperature sensor. |
 | `set/led1_override`, `set/led2_override` | `#RRGGBB` | Override the string with that color at full intensity. |
 | `set/led1_override`, `set/led2_override` | `release` | Return that string to temperature control. |
 | `set/pwm1_override`, `set/pwm2_override` | Number from `0` to `100` | Override the fan output percentage. |
 | `set/pwm1_override`, `set/pwm2_override` | `release` | Return that fan to temperature control. |
 | `set/led1_count`, `set/led2_count` | Integer from `1` to `2048` | Set the number of LEDs in that string. |
 
-For example, publish `#FF0000` to `fan-led-controller/set/led1_override`, `50` to `fan-led-controller/set/pwm1_override`, and then `release` to each topic to restore automatic control. These command payloads are plain text, not JSON. Publish commands without the MQTT retain flag: retained override commands are replayed after a reconnect or restart.
+For example, publish `35` to `fan-led-controller/set/temperature_override` to test the controller at 35 °C, then publish `release` to the same topic to return to the sensor. You can also publish `#FF0000` to `fan-led-controller/set/led1_override` or `50` to `fan-led-controller/set/pwm1_override`, and then `release` to each topic to restore automatic control. These command payloads are plain text, not JSON. Publish commands without the MQTT retain flag: retained override commands are replayed after a reconnect or restart.
 
-The counts are saved independently in NVS and survive restart; before a count is set, each string uses `CONFIG_FAN_CONTROLLER_LED_COUNT`. Decreasing a count sends black to the removed LEDs before shortening the output. Overrides are temporary in RAM and clear on restart, provided the broker does not replay retained commands. They remain active through an MQTT disconnection. A fan override takes precedence over the sensor-error 100% demand, so release it after testing.
+The counts are saved independently in NVS and survive restart; before a count is set, each string uses `CONFIG_FAN_CONTROLLER_LED_COUNT`. Decreasing a count sends black to the removed LEDs before shortening the output. Overrides are temporary in RAM and clear on restart, provided the broker does not replay retained commands. They remain active through an MQTT disconnection. A fan override takes precedence over the sensor-error 100% demand. A temperature override also allows PI control to continue if the sensor fails; release it after testing to restore sensor-error protection. The PI integral continues accumulating across temperature override changes.
 
-The retained status topics `led1/count` and `led2/count` report the configured lengths. `led1/override`, `led2/override`, `pwm1/override`, and `pwm2/override` report `active` or `released`. Existing color and PWM status topics report the actual commanded color and duty including overrides.
+The retained status topics `led1/count` and `led2/count` report the configured lengths. `temperature/override`, `led1/override`, `led2/override`, `pwm1/override`, and `pwm2/override` report `active` or `released`. `temperature` reports the temperature used for control, including an override, while `sensor_status` always reports the physical sensor's health. Existing color and PWM status topics report the actual commanded color and duty including overrides.

@@ -26,6 +26,8 @@ static float integral;
 static bool connected;
 static uint32_t led_count[2] = {CONFIG_FAN_CONTROLLER_LED_COUNT, CONFIG_FAN_CONTROLLER_LED_COUNT};
 static bool led_override[2], fan_override[2];
+static bool temperature_override;
+static float override_temperature;
 static led_pixel_settings_t override_color[2];
 static float override_pwm[2];
 
@@ -72,6 +74,15 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         const char *key = topic + strlen(prefix);
         xSemaphoreTake(lock, portMAX_DELAY);
         bool valid = false;
+        if (!strcmp(key, "temperature_override")) {
+            if (!strcmp(value, "release")) { temperature_override = false; valid = true; }
+            else {
+                float v = strtof(value, &end);
+                if (end != value && !*end && isfinite(v) && v >= -40 && v <= 125) {
+                    override_temperature = v; temperature_override = true; valid = true;
+                }
+            }
+        }
         for (int index = 0; index < 2; index++) {
             char name[32];
             snprintf(name, sizeof(name), "led%d_override", index + 1);
@@ -188,8 +199,11 @@ static void control_task(void *arg)
     char value[64];
     while (1) {
         float temp, output, sp, p, i, b;
-        bool valid = read_temperature(&temp) == ESP_OK;
+        bool sensor_valid = read_temperature(&temp) == ESP_OK;
         xSemaphoreTake(lock, portMAX_DELAY);
+        bool temp_manual = temperature_override;
+        if (temp_manual) temp = override_temperature;
+        bool valid = sensor_valid || temp_manual;
         sp = setpoint; p = kp; i = ki; b = band;
         if (valid) {
             float error = temp - sp;
@@ -221,7 +235,8 @@ static void control_task(void *arg)
         else automatic_color.green = 255;
         if (valid) { snprintf(value, sizeof(value), "%.2f", temp); publish("temperature", value); }
         else publish("temperature", "unavailable");
-        publish("sensor_status", valid ? "ok" : "error");
+        publish("sensor_status", sensor_valid ? "ok" : "error");
+        publish("temperature/override", temp_manual ? "active" : "released");
         for (int index = 0; index < 2; index++) {
             if (!led_manual[index]) colors[index] = automatic_color;
             esp_err_t err = led_controller_set_string(index + 1, counts[index], &colors[index]);
