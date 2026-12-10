@@ -31,10 +31,14 @@ static float override_pwm[2];
 
 static void publish(const char *suffix, const char *value)
 {
-    if (!connected) return;
     char topic[192];
     snprintf(topic, sizeof(topic), "%s/%s", CONFIG_FAN_CONTROLLER_TOPIC_PREFIX, suffix);
-    esp_mqtt_client_publish(mqtt, topic, value, 0, 0, 1);
+    if (!connected) {
+        ESP_LOGI(TAG, "MQTT output (disconnected) %s = %s", topic, value);
+        return;
+    }
+    int msg_id = esp_mqtt_client_publish(mqtt, topic, value, 0, 0, 1);
+    ESP_LOGI(TAG, "MQTT output %s = %s (message id %d)", topic, value, msg_id);
 }
 static void save_parameters(void)
 {
@@ -50,14 +54,19 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     esp_mqtt_event_handle_t e = data;
     if (id == MQTT_EVENT_CONNECTED) {
         connected = true;
+        ESP_LOGI(TAG, "MQTT connected");
         char topic[192];
         snprintf(topic, sizeof(topic), "%s/set/+", CONFIG_FAN_CONTROLLER_TOPIC_PREFIX);
         esp_mqtt_client_subscribe(mqtt, topic, 1);
-    } else if (id == MQTT_EVENT_DISCONNECTED) connected = false;
+    } else if (id == MQTT_EVENT_DISCONNECTED) {
+        connected = false;
+        ESP_LOGW(TAG, "MQTT disconnected");
+    }
     else if (id == MQTT_EVENT_DATA && e->current_data_offset == 0 && e->data_len == e->total_data_len && e->data_len > 0 && e->data_len < 32 && e->topic_len > 0 && e->topic_len < 192) {
         char topic[192], value[32], *end;
         memcpy(topic, e->topic, e->topic_len); topic[e->topic_len] = 0;
         memcpy(value, e->data, e->data_len); value[e->data_len] = 0;
+        ESP_LOGI(TAG, "MQTT input %s = %s", topic, value);
         char prefix[192]; snprintf(prefix, sizeof(prefix), "%s/set/", CONFIG_FAN_CONTROLLER_TOPIC_PREFIX);
         if (strncmp(topic, prefix, strlen(prefix))) return;
         const char *key = topic + strlen(prefix);
@@ -136,21 +145,43 @@ static esp_err_t start_mqtt(const char *ip)
     ESP_RETURN_ON_ERROR(esp_mqtt_client_register_event(mqtt, ESP_EVENT_ANY_ID, mqtt_event, NULL), TAG, "MQTT event handler");
     return esp_mqtt_client_start(mqtt);
 }
+static esp_err_t read_sensor_register(uint8_t reg, uint8_t bytes[2])
+{
+    esp_err_t err = i2c_master_transmit_receive(sensor, &reg, 1, bytes, 2, 100);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "MCP9808 I2C address 0x18 register 0x%02x read failed: %s (0x%x)",
+                 reg, esp_err_to_name(err), (unsigned)err);
+        return err;
+    }
+    ESP_LOGI(TAG, "MCP9808 register 0x%02x = 0x%02x%02x", reg, bytes[0], bytes[1]);
+    return ESP_OK;
+}
 static esp_err_t read_temperature(float *temp)
 {
-    uint8_t reg = 6, bytes[2];
-    esp_err_t err = i2c_master_transmit_receive(sensor, &reg, 1, bytes, 2, 100);
-    if (err != ESP_OK || bytes[0] != 0 || bytes[1] != 0x54) return ESP_ERR_INVALID_RESPONSE;
-    reg = 7;
-    err = i2c_master_transmit_receive(sensor, &reg, 1, bytes, 2, 100);
-    if (err != ESP_OK || bytes[0] != 0x04) return ESP_ERR_INVALID_RESPONSE;
-    reg = 5;
-    err = i2c_master_transmit_receive(sensor, &reg, 1, bytes, 2, 100);
+    uint8_t bytes[2];
+    esp_err_t err = read_sensor_register(6, bytes);
+    if (err != ESP_OK) return err;
+    if (bytes[0] != 0 || bytes[1] != 0x54) {
+        ESP_LOGW(TAG, "MCP9808 manufacturer ID mismatch: expected 0x0054, got 0x%02x%02x", bytes[0], bytes[1]);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    err = read_sensor_register(7, bytes);
+    if (err != ESP_OK) return err;
+    if (bytes[0] != 0x04) {
+        ESP_LOGW(TAG, "MCP9808 device ID mismatch: expected 0x04xx, got 0x%02x%02x", bytes[0], bytes[1]);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    err = read_sensor_register(5, bytes);
     if (err != ESP_OK) return err;
     int raw = ((bytes[0] & 0x0f) << 8) | bytes[1];
     if (bytes[0] & 0x10) raw -= 4096;
     *temp = raw / 16.0f;
-    return (*temp >= -40 && *temp <= 125) ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+    if (*temp < -40 || *temp > 125) {
+        ESP_LOGW(TAG, "MCP9808 temperature outside supported range: %.2f C", *temp);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    ESP_LOGI(TAG, "MCP9808 temperature: %.2f C", *temp);
+    return ESP_OK;
 }
 static void control_task(void *arg)
 {
@@ -240,6 +271,8 @@ void app_main(void)
     }
     i2c_master_bus_handle_t bus;
     i2c_master_bus_config_t bus_config = {.i2c_port = I2C_NUM_0, .sda_io_num = CONFIG_FAN_CONTROLLER_SDA_GPIO, .scl_io_num = CONFIG_FAN_CONTROLLER_SCL_GPIO, .clk_source = I2C_CLK_SRC_DEFAULT, .flags.enable_internal_pullup = true};
+    ESP_LOGI(TAG, "MCP9808 I2C: port 0, SDA GPIO%d, SCL GPIO%d, address 0x18, 100 kHz",
+             CONFIG_FAN_CONTROLLER_SDA_GPIO, CONFIG_FAN_CONTROLLER_SCL_GPIO);
     ESP_ERROR_CHECK(i2c_new_master_bus(&bus_config, &bus));
     i2c_device_config_t dev = {.dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x18, .scl_speed_hz = 100000};
     ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &dev, &sensor));
