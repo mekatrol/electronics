@@ -1,0 +1,17 @@
+build/
+build-*/
+.led-controller-board
+managed_components/
+# Local ESP-IDF configuration and any backups can contain credentials.
+/sdkconfig*
+!/sdkconfig.defaults
+!/sdkconfig.defaults.esp32s3
+!/sdkconfig.defaults.esp32c6
+
+# Common local credential files.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx

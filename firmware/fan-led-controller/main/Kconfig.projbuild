@@ -1,0 +1,62 @@
+menu "Fan LED controller"
+ choice LED_CONTROLLER_BOARD
+    prompt "Controller board"
+    default LED_CONTROLLER_BOARD_ESP32_S3_ZERO if IDF_TARGET_ESP32S3
+    default LED_CONTROLLER_BOARD_ESP32_C6_ZERO if IDF_TARGET_ESP32C6
+    config LED_CONTROLLER_BOARD_ESP32_S3_ZERO
+        bool "Waveshare ESP32-S3-Zero"
+        depends on IDF_TARGET_ESP32S3
+    config LED_CONTROLLER_BOARD_ESP32_C6_ZERO
+        bool "Waveshare ESP32-C6-Zero"
+        depends on IDF_TARGET_ESP32C6
+ endchoice
+ config LED_CONTROLLER_WIFI_SSID
+    string "Wi-Fi SSID"
+    default ""
+ config LED_CONTROLLER_WIFI_PASSWORD
+    string "Wi-Fi password"
+    default ""
+ config LED_CONTROLLER_STRING_1_GPIO
+    int "OP1 LED GPIO"
+    default 3 if LED_CONTROLLER_BOARD_ESP32_S3_ZERO
+    default 2 if LED_CONTROLLER_BOARD_ESP32_C6_ZERO
+ config LED_CONTROLLER_STRING_2_GPIO
+    int "OP2 LED GPIO"
+    default 4 if LED_CONTROLLER_BOARD_ESP32_S3_ZERO
+    default 3 if LED_CONTROLLER_BOARD_ESP32_C6_ZERO
+ config FAN_CONTROLLER_PWM1_GPIO
+    int "OP3 fan PWM GPIO"
+    default 5 if LED_CONTROLLER_BOARD_ESP32_S3_ZERO
+    default 4 if LED_CONTROLLER_BOARD_ESP32_C6_ZERO
+ config FAN_CONTROLLER_PWM2_GPIO
+    int "OP4 fan PWM GPIO"
+    default 6 if LED_CONTROLLER_BOARD_ESP32_S3_ZERO
+    default 5 if LED_CONTROLLER_BOARD_ESP32_C6_ZERO
+ config FAN_CONTROLLER_SDA_GPIO
+    int "MCP9808 SDA GPIO"
+    default 8 if LED_CONTROLLER_BOARD_ESP32_S3_ZERO
+    default 6 if LED_CONTROLLER_BOARD_ESP32_C6_ZERO
+ config FAN_CONTROLLER_SCL_GPIO
+    int "MCP9808 SCL GPIO"
+    default 9 if LED_CONTROLLER_BOARD_ESP32_S3_ZERO
+    default 7 if LED_CONTROLLER_BOARD_ESP32_C6_ZERO
+ config FAN_CONTROLLER_LED_COUNT
+    int "LEDs per string"
+    range 1 2048
+    default 30
+ config FAN_CONTROLLER_BROKER_URI
+    string "MQTT broker URI"
+    default ""
+ config FAN_CONTROLLER_USERNAME
+    string "MQTT username"
+    default ""
+ config FAN_CONTROLLER_PASSWORD
+    string "MQTT password"
+    default ""
+ config FAN_CONTROLLER_CLIENT_ID
+    string "MQTT client ID"
+    default "fan-led-controller"
+ config FAN_CONTROLLER_TOPIC_PREFIX
+    string "MQTT topic prefix"
+    default "fan-led-controller"
+endmenu
