@@ -20,7 +20,7 @@ int8_t encoder_sample(encoder_t *encoder, uint8_t ab, bool down, bool *click) {
   }
   encoder->previous = ab;
   if (encoder->steps == 4 || encoder->steps == -4) {
-    int8_t direction = encoder->steps > 0 ? 1 : -1;
+    int8_t direction = encoder->steps > 0 ? -1 : 1;
     encoder->steps = 0;
     return direction;
   }

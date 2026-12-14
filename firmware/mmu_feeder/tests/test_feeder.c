@@ -95,12 +95,12 @@ static void test_panel(void) {
   const uint8_t counterclockwise[] = {2, 0, 1, 3};
   for (uint8_t i = 0; i < 4; ++i) {
     assert(encoder_sample(&encoder, clockwise[i], false, &click) ==
-           (i == 3 ? 1 : 0));
+           (i == 3 ? -1 : 0));
     assert(!click);
   }
   for (uint8_t i = 0; i < 4; ++i) {
     assert(encoder_sample(&encoder, counterclockwise[i], false, &click) ==
-           (i == 3 ? -1 : 0));
+           (i == 3 ? 1 : 0));
   }
   for (uint8_t i = 1; i <= 25; ++i) {
     assert(encoder_sample(&encoder, 3, true, &click) == 0);
