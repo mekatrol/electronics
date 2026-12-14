@@ -23,13 +23,17 @@ MMU_FEEDER_BIN := $(MMU_FEEDER_BUILD)/firmware.bin
 HOST_RUNTIME_TEST := build/runtime-tests
 HOST_RUNTIME_TEST_SRC := tests/test_runtime.c
 HOST_RUNTIME_SRCS := $(HOST_RUNTIME_TEST_SRC) \
-                     src/runtime/runtime_scheduler.c \
-                     src/runtime/runtime_work_queue.c
-HOST_RUNTIME_CFLAGS := -std=c11 -Wall -Wextra -Werror -Isrc/runtime
+                     src/runtime/scheduler.c \
+                     src/runtime/work_queue.c
+HOST_RUNTIME_CFLAGS := -std=c11 -Wall -Wextra -Werror -Isrc/include
 
-MMU_FEEDER_SRCS_C := src/main.c \
-                    src/runtime/runtime_scheduler.c \
-                    src/runtime/runtime_work_queue.c \
+HOST_FEEDER_TEST := build/feeder-tests
+HOST_FEEDER_TEST_SRC := tests/test_feeder.c
+FEEDER_SRCS := src/feeder/feeder_state.c src/menu/feeder_menu.c src/menu/feeder_home.c
+
+MMU_FEEDER_SRCS_C := src/main.c $(FEEDER_SRCS) \
+                    src/runtime/scheduler.c \
+                    src/runtime/work_queue.c \
                     src/storage/sd_card.c \
                     src/storage/fat_volume.c \
                     src/hal/clock.c \
@@ -96,8 +100,13 @@ toolchain-check:
 	$(OBJCOPY) --version
 	$(SIZE) --version
 
-test: $(HOST_RUNTIME_TEST)
+test: $(HOST_RUNTIME_TEST) $(HOST_FEEDER_TEST)
 	$(HOST_RUNTIME_TEST)
+	$(HOST_FEEDER_TEST)
+
+$(HOST_FEEDER_TEST): $(HOST_FEEDER_TEST_SRC) $(FEEDER_SRCS) src/include/feeder_state.h src/include/feeder_menu.h src/include/feeder_home.h src/include/feeder_filament.h
+	$(call make_output_dir)
+	$(HOST_CC) $(HOST_RUNTIME_CFLAGS) $(HOST_FEEDER_TEST_SRC) $(FEEDER_SRCS) -o $@
 
 $(HOST_RUNTIME_TEST): $(HOST_RUNTIME_SRCS)
 	$(call make_output_dir)
@@ -106,7 +115,7 @@ $(HOST_RUNTIME_TEST): $(HOST_RUNTIME_SRCS)
 compile-db:
 	$(PYTHON) tools/write_compile_commands.py \
 	  $(CC) $(MMU_FEEDER_CFLAGS) --sources $(MMU_FEEDER_SRCS_C) -- \
-	  $(HOST_CC) $(HOST_RUNTIME_CFLAGS) --sources $(HOST_RUNTIME_TEST_SRC)
+	  $(HOST_CC) $(HOST_RUNTIME_CFLAGS) --sources $(HOST_RUNTIME_TEST_SRC) $(HOST_FEEDER_TEST_SRC)
 
 # Program the raw application binary explicitly at 0x00004000. Do not pass an
 # ELF to OpenOCD's LPC17xx "program" helper: it may treat the ELF container as

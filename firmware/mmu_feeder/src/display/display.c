@@ -9,7 +9,6 @@
 #include "neopixel.h"
 
 #define DISPLAY_WIDTH_PIXELS (128u)
-#define DISPLAY_PAGE_COUNT (8u)
 
 static void display_delay(void) {
   /*
@@ -60,12 +59,15 @@ static void display_write_data(uint8_t data) {
   display_write_selected_byte(true, data);
 }
 
-static void display_write_text_page(uint8_t page, uint8_t start_column,
-                                    char const *text, bool inverted) {
+void display_module_write_text_page(uint8_t page, const char *text,
+                                    bool inverted) {
   uint32_t current_column = 0u;
   size_t text_length = 0u;
 
-  while (text[text_length] != '\0') {
+  if (page >= DISPLAY_PAGE_COUNT) {
+    return;
+  }
+  while (text_length < DISPLAY_TEXT_COLUMNS && text[text_length] != '\0') {
     text_length++;
   }
 
@@ -93,18 +95,13 @@ static void display_write_text_page(uint8_t page, uint8_t start_column,
   while (current_column < DISPLAY_WIDTH_PIXELS) {
     uint8_t output = inverted ? 0xFFu : 0x00u;
 
-    if (current_column >= start_column) {
-      uint32_t const text_column = current_column - start_column;
-      uint32_t const character_index =
-          text_column / DISPLAY_FONT_ADVANCE_PIXELS;
-      uint32_t const glyph_column = text_column % DISPLAY_FONT_ADVANCE_PIXELS;
+    uint32_t const character_index =
+        current_column / DISPLAY_FONT_ADVANCE_PIXELS;
+    uint32_t const glyph_column = current_column % DISPLAY_FONT_ADVANCE_PIXELS;
 
-      if ((character_index < text_length) &&
-          (glyph_column < DISPLAY_FONT_WIDTH_PIXELS)) {
-        uint8_t const glyph =
-            display_font_column(text[character_index], glyph_column);
-        output = inverted ? (uint8_t)~glyph : glyph;
-      }
+    if (character_index < text_length && glyph_column < DISPLAY_FONT_WIDTH_PIXELS) {
+      uint8_t const glyph = display_font_column(text[character_index], glyph_column);
+      output = inverted ? (uint8_t)~glyph : glyph;
     }
 
     display_write_data(output);
@@ -112,18 +109,6 @@ static void display_write_text_page(uint8_t page, uint8_t start_column,
   }
 
   display_deselect();
-}
-
-static void display_render_test_screen(void) {
-  for (uint8_t page = 0u; page < DISPLAY_PAGE_COUNT; page++) {
-    if (page == 2u) {
-      display_write_text_page(page, 28u, "MMU FEEDER", true);
-    } else if (page == 4u) {
-      display_write_text_page(page, 28u, "DISPLAY READY", true);
-    } else {
-      display_write_text_page(page, 0u, "", false);
-    }
-  }
 }
 
 void display_module_initialize_hardware(void) {
@@ -172,10 +157,7 @@ void display_module_initialize_hardware(void) {
   display_deselect();
   display_delay();
 
-  display_render_test_screen();
 }
-
-void display_module_run_background_tasks(void) { display_render_test_screen(); }
 
 void display_module_run_feedback_tasks(void) {
   /* NeoPixels and sounder remain unconfigured during safe bring-up. */

@@ -29,19 +29,33 @@ EXP1 to EXP1 and EXP2 to EXP2. Keep motor power and loads disconnected during
 bring-up.
 
 The driver uses software SPI mode 3 and a UC1701 initialization sequence.
-It sets the LCD electronic volume to `0x3F`, sets three NeoPixels to dim
-white at startup and redraws the test screen every 250 ms:
+It sets the LCD electronic volume to `0x3F` and sets three NeoPixels to dim
+white at startup. The home screen refreshes one LCD page every 30 ms and shows
+all five channels. For example, a channel with confirmed loaded filament might
+show PETG and Orange:
 
 ```text
-MMU FEEDER
-
-  DISPLAY READY
+# L State Type Color
+1 ? Idle  -    -
+2 Y Idle  PETG Orange
+3 - Idle  -    -
+4 ? Idle  -    -
+5 ? Idle  -    -
+?=Load status unknown
+Y=Loaded  -=Unloaded
 ```
+
+Each channel starts with unknown filament presence. The control service can
+report presence, material and color with `feeder_report_filament()`. Reporting
+unloaded clears the displayed spool metadata. Returning to Idle does not
+change presence. Material names follow the [Prusa Buddy filament presets](https://github.com/prusa3d/Prusa-Firmware-Buddy/blob/master/src/common/filament.hpp).
+Colors are shown by name on the monochrome LCD. Sensor reporting and on-device
+spool metadata entry are pending the hardware integration.
 
 The LCD font lives in `src/display/display_font.c` and includes all 95
 printable ASCII characters. To replace the font, update the column bitmaps
 and, if the glyph width or spacing changes, the dimensions in
-`src/display/display_font.h`. Glyphs fit within one eight-pixel LCD page.
+`src/include/display_font.h`. Glyphs fit within one eight-pixel LCD page.
 
 The encoder, button, beeper and expansion SD detect pins are defined but
 unused. Runtime SD access uses the SKR onboard interface on separate pins.
@@ -340,3 +354,26 @@ TODO: verify output polarity and reset states on hardware before attaching loads
 
 - [AGENTS.md](AGENTS.md) documents project instructions and the phased plan.
 - [BENCH_TESTS.md](BENCH_TESTS.md) records physical verification.
+
+## Feeder state machine and menu
+
+The hardware-independent controller in `src/feeder/feeder_state.c` tracks
+Idle, Load Filament, Unload Filament, Retract, and Feed for each of five
+channels. The menu in `src/menu/feeder_menu.c` starts Load or Unload on the
+selected channel. Either operation requires all channels to be idle and locks
+menu navigation, channel selection, menu actions, and new feeder operations.
+The lock clears when the operation service calls `feeder_finish()` for the
+active channel after the operation ends and its outputs are safe.
+
+The control API starts Feed and Retract on idle channels. These operations can
+run on different channels concurrently. Additional menu actions supply a
+callback and a mask of selected-channel states in which the action is allowed.
+For example, a status action can use every state and a settings action can
+require Idle. Both are disabled during Load or Unload. The public headers live
+under `src/include/`.
+
+Run `make test` to verify the menu and state transitions on the host. The
+firmware build compiles both modules. TODO: verify on hardware the Phase 2
+bench checks and Phase 3 encoder and display behavior before connecting the
+interactive menu to the encoder and LCD. Physical motion, sensor-driven completion, and
+fault handling still require the feeder control and commissioning work.

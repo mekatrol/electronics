@@ -2,8 +2,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "runtime_scheduler.h"
-#include "runtime_work_queue.h"
+#include "scheduler.h"
+#include "work_queue.h"
 
 static uint8_t calls[8];
 static uint8_t call_count;
