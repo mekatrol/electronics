@@ -230,9 +230,12 @@ static void control_task(void *arg)
         }
         led_pixel_settings_t automatic_color = {.intensity_percent = 100};
         if (!valid) { automatic_color.red = 255; automatic_color.blue = 255; }
-        else if (temp < sp - b) automatic_color.blue = 255;
-        else if (temp > sp + b) automatic_color.red = 255;
-        else automatic_color.green = 255;
+        else {
+            float position = fmaxf(-1.0f, fminf(1.0f, (temp - sp) / b));
+            automatic_color.green = (uint8_t)lroundf(255.0f * (1.0f - fabsf(position)));
+            if (position < 0) automatic_color.blue = (uint8_t)lroundf(-255.0f * position);
+            else automatic_color.red = (uint8_t)lroundf(255.0f * position);
+        }
         if (valid) { snprintf(value, sizeof(value), "%.2f", temp); publish("temperature", value); }
         else publish("temperature", "unavailable");
         publish("sensor_status", sensor_valid ? "ok" : "error");

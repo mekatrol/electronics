@@ -4,7 +4,7 @@ The modules are organised by the stage of the PCB workflow in which they are
 used. They support both module mode from the `hardware/kicad` directory:
 
 ```sh
-.venv-kicad-ipc/bin/python -m modules.design.layout.center_footprint_between_edges --help
+../../.venv-kicad-ipc/bin/python -m modules.design.layout.center_footprint_between_edges --help
 python3 -m modules.manufacturing.generate_jlcpcb_files --help
 ```
 

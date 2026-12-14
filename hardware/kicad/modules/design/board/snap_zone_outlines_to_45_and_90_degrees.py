@@ -1,8 +1,8 @@
 """Snap zone-outline edges to 45-degree or 90-degree paths via KiCad IPC.
 
-Run from the repository root with::
+Run from the electronics repository root with::
 
-    .venv-kicad-ipc/bin/python -m modules.design.board.snap_zone_outlines_to_45_and_90_degrees
+    .venv-kicad-ipc/bin/python hardware/kicad/modules/design/board/snap_zone_outlines_to_45_and_90_degrees.py
 
 Each run is one PCB Editor undo/redo transaction.  The first outer contour is
 rebuilt and existing zone holes/cutouts are deliberately not preserved.

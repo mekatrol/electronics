@@ -2,8 +2,7 @@
 
 Run from the repository root with::
 
-    .venv-kicad-ipc/bin/python \
-        hardware/kicad/modules/design/rules/validate_thermal_reliefs.py
+    .venv-kicad-ipc/bin/python hardware/kicad/modules/design/rules/validate_thermal_reliefs.py
 
 Open the PCB to check in PCB Editor before running the script. By default this
 script only validates every copper zone assigned to a configured net. Pass
@@ -58,7 +57,7 @@ RUN_DRC_AFTER_SET = True
 
 # Only copper zones on these nets are checked. Net matching is case-sensitive,
 # just as it is in KiCad.
-ZONE_NET_NAMES = ["GND", "+5V", "+3.3V"]
+ZONE_NET_NAMES = ["GND", "+5V", "+3.3V", "+4.6V"]
 
 # Conservative values for an ordinary JLCPCB 2-layer, 1 oz copper board.
 # Numeric settings are minimums: a larger existing value passes the check.
@@ -211,10 +210,7 @@ def main():
         ) from None
     missing_names = missing_zone_net_names(zones)
     for name in missing_names:
-        print(
-            f'ERROR: No copper zone found on configured net "{name}"; ignoring it.',
-            file=sys.stderr,
-        )
+        print(f'INFO: No copper zone found on configured net "{name}"; ignoring it.')
     if not zones:
         raise SystemExit("No configured copper zones exist on the open board.")
 
@@ -237,8 +233,7 @@ def main():
     if remaining:
         raise RuntimeError(f"{remaining} updated zone(s) failed verification")
     print(
-        f"Updated all {len(zones)} matching zone(s) "
-        "(undo: Set zone thermal reliefs)."
+        f"Updated all {len(zones)} matching zone(s) (undo: Set zone thermal reliefs)."
     )
     if RUN_DRC_AFTER_SET:
         try:

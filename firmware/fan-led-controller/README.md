@@ -15,11 +15,11 @@ The default prefix is `fan-led-controller`; configure it in menuconfig. Publish 
 | `set/setpoint` | Setpoint in °C | -40 to 125 / 25 |
 | `set/kp` | Proportional gain, percent per °C | 0 to 1000 / 20 |
 | `set/ki` | Integral gain, percent per °C-second | 0 to 100 / 0.2 |
-| `set/band` | Green band half-width in °C | 0.1 to 50 / 1 |
+| `set/band` | Temperature color band half-width in °C | 0.1 to 50 / 1 |
 
 Values are saved in NVS. The PI controller samples once per second, clamps demand to 0–100%, and limits integral windup. Both fans receive the same demand. Tune gains for the actual thermal system. With no overrides active, a sensor error sets fans to 100%, LEDs magenta, `temperature` to `unavailable` and `sensor_status` to `error`; normal status is `ok`.
 
-Retained output topics are `temperature` (°C), `sensor_status`, `led1/color`, `led2/color` (`#RRGGBB`), `pwm1`, `pwm2` (percent), `setpoint`, `kp`, `ki`, and `band`. The LEDs are blue below setpoint minus band, green inside the band, and red above setpoint plus band. Status is refreshed every second when connected; control continues without Wi-Fi or MQTT using the last saved parameters.
+Retained output topics are `temperature` (°C), `sensor_status`, `led1/color`, `led2/color` (`#RRGGBB`), `pwm1`, `pwm2` (percent), `setpoint`, `kp`, `ki`, and `band`. The LEDs blend from blue at setpoint minus band, through green at the setpoint, to red at setpoint plus band. Temperatures outside the band stay blue or red. For example, with a 25 °C setpoint and a 1 °C band, 24.5 °C produces a blue-green mix and 25.5 °C a yellow mix. Status is refreshed every second when connected; control continues without Wi-Fi or MQTT using the last saved parameters.
 
 ### Testing overrides and LED counts
 
