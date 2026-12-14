@@ -2,7 +2,6 @@
 #include <stddef.h>
 #include <string.h>
 
-#include "display_font.h"
 #include "encoder.h"
 #include "feeder_ui.h"
 #include "feeder_settings.h"
@@ -404,7 +403,7 @@ int main(void) {
   feeder_ui_move(&panel_ui, true);
   assert(!feeder_ui_line(&panel_ui, 5u, setup_line));
   assert(feeder_ui_line(&panel_ui, 6u, setup_line));
-  const char setup_prefix[] = DISPLAY_FONT_ICON_SPANNER " - Setup";
+  const char setup_prefix[] = "[ Setup ]";
   assert(strncmp(setup_line, setup_prefix, sizeof(setup_prefix) - 1u) == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   feeder_ui_line(&panel_ui, 0u, setup_line);

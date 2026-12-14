@@ -1,7 +1,5 @@
 #include "feeder_home.h"
 
-#include "display_font.h"
-
 static const char *const presence_labels[FEEDER_FILAMENT_PRESENCE_COUNT] = {
     "?",
     "-",
@@ -53,6 +51,6 @@ void feeder_home_line(const feeder_controller_t *controller, uint8_t page,
     put_text(line + 10, feeder_material_label(filament->material), 4);
     put_text(line + 15, feeder_color_label(filament->color), 6);
   } else if (page == FEEDER_CHANNEL_COUNT + 1u) {
-    put_text(line, DISPLAY_FONT_ICON_SPANNER " - Setup", FEEDER_HOME_COLUMNS);
+    put_text(line, "[ Setup ]", FEEDER_HOME_COLUMNS);
   }
 }
