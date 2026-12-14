@@ -1,10 +1,12 @@
 #include <stdint.h>
 
+#include "ads1015.h"
 #include "clock.h"
 #include "display.h"
 #include "feeder_panel.h"
 #include "feeder_settings.h"
 #include "hal.h"
+#include "i2c.h"
 #include "scheduler.h"
 #include "sd_card.h"
 #include "temperature.h"
@@ -38,6 +40,7 @@ int main(void) {
   static runtime_task_t tasks[] = {
       {service_control, 10u, 0u, 1u, true},
       {service_communication, 1u, 0u, 2u, true},
+      {ads1015_service, 1u, 0u, 4u, true},
       {service_storage, 10u, 0u, 5u, true},
       {feeder_panel_input, 1u, 0u, 3u, true},
       {feeder_panel_display, 10u, 0u, 6u, true},
@@ -51,6 +54,7 @@ int main(void) {
   hal_initialize_safe_outputs();
   hal_initialize_tick();
   uart_initialize();
+  i2c_initialize();
   temperature_initialize();
   sd_card_initialize();
   display_module_initialize_hardware();

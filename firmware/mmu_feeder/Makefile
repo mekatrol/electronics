@@ -40,6 +40,8 @@ MMU_FEEDER_SRCS_C := src/main.c $(FEEDER_SRCS) \
                     src/hal/clock.c \
                     src/hal/gpio.c \
                     src/hal/hal.c \
+                    src/hal/i2c.c \
+                    src/sensors/ads1015.c \
                     src/hal/uart.c \
                     src/hal/temperature.c \
                     src/hal/spi.c \

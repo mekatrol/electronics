@@ -1,10 +1,10 @@
 #include "feeder_ui.h"
 
 static const char *const options[] = {
-    "Load", "Unload", "Material type", "Material color", "Back",
+    "Load", "Unload", "Material type", "Material color", "Sensor", "Back",
 };
 
-enum { LOAD, UNLOAD, MATERIAL, COLOR, BACK };
+enum { LOAD, UNLOAD, MATERIAL, COLOR, SENSOR, BACK };
 enum { SETUP_INITIALIZE_SD, SETUP_BACKLIGHT, SETUP_BACK };
 enum { BACKLIGHT_CANCEL = FEEDER_BACKLIGHT_COUNT };
 static const char *const setup_options[] = {
@@ -30,6 +30,8 @@ static uint8_t move(uint8_t value, uint8_t first, uint8_t last, bool forward) {
 
 void feeder_ui_move(feeder_ui_t *ui, bool forward) {
   switch (ui->screen) {
+    case FEEDER_UI_SENSOR:
+      break;
     case FEEDER_UI_HOME:
       ui->channel = move(ui->channel, 0, FEEDER_CHANNEL_COUNT, forward);
       break;
@@ -90,6 +92,9 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
     case FEEDER_UI_SD_CONFIRM:
       ui->screen = FEEDER_UI_SETUP;
       return ui->value ? FEEDER_UI_INITIALIZE_SD : FEEDER_UI_NO_CHANGE;
+    case FEEDER_UI_SENSOR:
+      ui->screen = FEEDER_UI_MENU;
+      return FEEDER_UI_NO_CHANGE;
     case FEEDER_UI_MATERIAL:
     case FEEDER_UI_COLOR:
     case FEEDER_UI_MENU:
@@ -122,6 +127,9 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
     case COLOR:
       ui->value = filament->color ? filament->color : FEEDER_COLOR_BLACK;
       ui->screen = FEEDER_UI_COLOR;
+      break;
+    case SENSOR:
+      ui->screen = FEEDER_UI_SENSOR;
       break;
     case BACK:
       ui->screen = FEEDER_UI_HOME;
@@ -161,6 +169,12 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
   if (ui->screen == FEEDER_UI_MENU && page <= BACK + 1u) {
     label = options[page - 1u];
     selected = page == ui->option + 1u;
+  } else if (ui->screen == FEEDER_UI_SENSOR) {
+    switch (page) {
+      case 1u: label = "Sensor"; break;
+      case 4u: label = "Press to go back"; break;
+      default: return false;
+    }
   } else if (ui->screen == FEEDER_UI_SETUP) {
     if (page > SETUP_BACK + 1u) {
       return false;

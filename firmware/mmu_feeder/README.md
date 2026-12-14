@@ -88,6 +88,29 @@ uses defaults if the record fails validation.
   for filesystem errors before retrying.
 - `SD read failed` means the card initialized but a settings-sector read failed.
 
+### Feeder sensor readout
+
+Select a feeder on the home screen, then open **Sensor** to see its live raw
+ADS1015 count, for example `ADC: 500`. Press the encoder to return to the feeder
+menu. Each input is measured relative to ground at the ±4.096 V full-scale
+setting (2 mV per count). Keep the input voltage within the ADC supply rails.
+
+| Feeder | ADS1015 address | Input |
+|---|---|---|
+| 1 | `0x48` | A0 |
+| 2 | `0x48` | A1 |
+| 3 | `0x48` | A2 |
+| 4 | `0x48` | A3 |
+| 5 | `0x49` | A0 |
+
+The SKR I²C port uses P0.0 for SDA and P0.1 for SCL. Use a shared ground
+and SDA/SCL pull-ups to 3.3 V. With the ADCs powered at 3.3 V, tie ADDR to GND
+for `0x48` and to VDD for `0x49`. With the second ADC absent, Feeder 5 shows
+`Sensor unavailable` and retries about once a second while the other feeders
+continue updating. TODO: verify on hardware.
+See the [bench procedure](BENCH_TESTS.md#phase-2-ads1015-sensor-checks)
+and [ADS1015 datasheet](https://www.ti.com/lit/ds/symlink/ads1015.pdf).
+
 The LCD font lives in `src/display/display_font.c` and includes all 95
 printable ASCII characters. To replace the font, update the column bitmaps
 and, if the glyph width or spacing changes, the dimensions in

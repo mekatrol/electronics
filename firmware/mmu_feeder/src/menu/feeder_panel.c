@@ -1,3 +1,4 @@
+#include "ads1015.h"
 #include "board_pins.h"
 #include "display.h"
 #include "encoder.h"
@@ -59,6 +60,38 @@ void feeder_panel_input(void) {
   }
 }
 
+static const char *adc_line(char *line) {
+  int16_t counts;
+  switch (ads1015_feeder_sample(ui.channel, &counts)) {
+    case ADS1015_WAITING:
+      return "ADC: waiting";
+    case ADS1015_ERROR:
+      return "Sensor unavailable";
+    case ADS1015_READY:
+      break;
+  }
+
+  char *out = line;
+  *out++ = 'A';
+  *out++ = 'D';
+  *out++ = 'C';
+  *out++ = ':';
+  *out++ = ' ';
+  if (counts < 0) {
+    *out++ = '-';
+    counts = -counts;
+  }
+  char *first_digit = out;
+  for (int16_t place = 1000; place > 0; place /= 10) {
+    if (counts >= place || place == 1 || out != first_digit) {
+      *out++ = (char)('0' + counts / place);
+      counts %= place;
+    }
+  }
+  *out = '\0';
+  return line;
+}
+
 void feeder_panel_display(void) {
   const uint8_t *rgb = backlight_rgb[feeder_ui_backlight(&ui)];
   display_module_set_backlight(rgb[0], rgb[1], rgb[2]);
@@ -68,6 +101,8 @@ void feeder_panel_display(void) {
   bool inverted = false;
   if (page == DISPLAY_PAGE_COUNT - 1u) {
     text = feeder_settings_status();
+  } else if (page == 2u && ui.screen == FEEDER_UI_SENSOR) {
+    text = adc_line(line);
   } else {
     inverted = feeder_ui_line(&ui, page, line);
   }

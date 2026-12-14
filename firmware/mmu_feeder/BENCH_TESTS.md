@@ -15,6 +15,21 @@ and detected and halted the Cortex-M3 at `0x1fff0080`. OpenOCD then reported
 were not confirmed. The board revision, firmware commit and wiring were not
 provided.
 
+## Phase 2 ADS1015 sensor checks
+
+The connected ADS1015 A0 reading on the LCD home screen was reported working
+with the initial single-input firmware. Reference voltages and measured
+counts were not recorded.
+
+Keep motors disconnected. Verify the ADS1015 supply, shared ground, 3.3 V
+bus pull-ups and ADDR straps. Confirm SDA is P0.0 and SCL is P0.1. With only
+`0x48` installed, check Feeder 5 → Sensor displays `Sensor unavailable` and
+readings for Feeders 1–4 continue updating. Apply ground, then a measured
+1.000 V to each mapped input and check that its Sensor screen reads near
+0, then near 500 counts. Vary one input at a time to verify the channel
+mapping. Repeat for Feeder 5 after installing `0x49`. Record measured inputs,
+displayed counts and pass/fail for each feeder. TODO: verify on hardware.
+
 ## Rotary menu and settings checks pending
 
 With motor power disconnected, verify both wheel directions, one menu step
