@@ -21,8 +21,13 @@ MAINBOARD_ELF := $(MAINBOARD_BUILD)/$(PROJECT_NAME)-mainboard.elf
 MAINBOARD_MAP := $(MAINBOARD_BUILD)/$(PROJECT_NAME)-mainboard.map
 MAINBOARD_BIN := $(MAINBOARD_BUILD)/firmware.bin
 HOST_RUNTIME_TEST := build/runtime-tests
+HOST_RUNTIME_TEST_SRC := tests/test_runtime.c
+HOST_RUNTIME_SRCS := $(HOST_RUNTIME_TEST_SRC) \
+                     src/runtime/runtime_scheduler.c \
+                     src/runtime/runtime_work_queue.c
+HOST_RUNTIME_CFLAGS := -std=c11 -Wall -Wextra -Werror -Isrc/runtime
 
-MAINBOARD_SRCS_C := src/mainboard/main.c \
+MAINBOARD_SRCS_C := src/main.c \
                     src/runtime/runtime_scheduler.c \
                     src/runtime/runtime_work_queue.c \
                     src/storage/sd_card.c \
@@ -34,7 +39,7 @@ MAINBOARD_SRCS_C := src/mainboard/main.c \
                     boards/mainboard/mainboard_temperature.c \
                     boards/mainboard/mainboard_spi.c \
                     boards/mainboard/mainboard_neopixel.c \
-                    boards/display/mainboard_display_module.c
+                    src/display/mainboard_display_module.c
 MAINBOARD_SRCS_S := boards/mainboard/startup.s
 
 MAINBOARD_OBJS := $(patsubst %.c,$(MAINBOARD_BUILD)/%.o,$(MAINBOARD_SRCS_C)) \
@@ -48,7 +53,7 @@ COMMON_LDFLAGS := $(CPUFLAGS) -nostdlib -Wl,--gc-sections
 
 MAINBOARD_CFLAGS := $(COMMON_CFLAGS) \
                     -Iboards/mainboard/include \
-                    -Iboards/display \
+                    -Isrc/display \
                     -Isrc/runtime \
                     -Isrc/storage
 
@@ -72,7 +77,7 @@ endif
 
 .DEFAULT_GOAL := all
 
-.PHONY: all mainboard flash clean print-config toolchain-check test
+.PHONY: all mainboard flash clean print-config toolchain-check test compile-db
 
 all: mainboard
 
@@ -87,13 +92,14 @@ toolchain-check:
 test: $(HOST_RUNTIME_TEST)
 	$(HOST_RUNTIME_TEST)
 
-$(HOST_RUNTIME_TEST): tests/test_runtime.c \
-                      src/runtime/runtime_scheduler.c \
-                      src/runtime/runtime_work_queue.c
+$(HOST_RUNTIME_TEST): $(HOST_RUNTIME_SRCS)
 	$(call make_output_dir)
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -Isrc/runtime \
-	  tests/test_runtime.c src/runtime/runtime_scheduler.c \
-	  src/runtime/runtime_work_queue.c -o $@
+	$(HOST_CC) $(HOST_RUNTIME_CFLAGS) $(HOST_RUNTIME_SRCS) -o $@
+
+compile-db:
+	$(PYTHON) tools/write_compile_commands.py \
+	  $(CC) $(MAINBOARD_CFLAGS) --sources $(MAINBOARD_SRCS_C) -- \
+	  $(HOST_CC) $(HOST_RUNTIME_CFLAGS) --sources $(HOST_RUNTIME_TEST_SRC)
 
 # Program the raw application binary explicitly at 0x00004000. Do not pass an
 # ELF to OpenOCD's LPC17xx "program" helper: it may treat the ELF container as

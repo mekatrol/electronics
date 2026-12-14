@@ -1,9 +1,0 @@
--std=c11
---target=arm-none-eabi
--mcpu=cortex-m3
--mthumb
--ffreestanding
--Iboards/mainboard/include
--Iboards/display
--Isrc/runtime
--Isrc/storage

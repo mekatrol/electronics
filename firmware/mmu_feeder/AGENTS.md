@@ -35,7 +35,7 @@ or a completed bench test.
 
 Maintain root Makefile targets `mainboard`, `all`, `clean`, and `print-config`
 for Windows and Linux. Keep startup, linker and pins under `boards/mainboard/`
-and the passive display under `boards/display/`. Build `firmware.bin` at the
+and the passive display under `src/display/`. Build `firmware.bin` at the
 BTT bootloader application offset. Document the toolchain and build commands.
 
 Exit check: `make clean all` with `arm-none-eabi-gcc` succeeds and produces

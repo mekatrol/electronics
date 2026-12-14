@@ -60,43 +60,36 @@ The build output is:
 build/mainboard/btt_skr_1_4_turbo/firmware.bin
 ```
 
-### VS Code IntelliSense Through WSL
+## VS Code and clangd
 
-The project compiler is installed inside WSL, so open the project in a WSL
-VS Code window. From PowerShell in this directory:
+On Linux or native Windows, open the project directory in VS Code. If you
+build in WSL, open it with `wsl code .` from PowerShell or use **WSL: Reopen
+Folder in WSL**. Install the recommended clangd and Makefile Tools extensions
+in the environment where you build. The workspace disables Microsoft C/C++
+IntelliSense to avoid duplicate diagnostics.
 
-```powershell
-wsl code .
+From the project directory, generate the compilation database:
+
+```sh
+make compile-db
 ```
 
-Alternatively, use the VS Code command palette and select:
+The target writes `compile_commands.json` at the repository root, where
+clangd discovers it automatically. It uses the Makefile's compiler, source
+list and flags for firmware C files and the host test. Generating the database
+requires Python 3 and does not build the firmware. If native Windows exposes
+Python 3 as `python`, use `make compile-db PYTHON=python`.
 
-```text
-WSL: Reopen Folder in WSL
-```
+The database is ignored by Git because it contains local paths. Regenerate
+it after changing source locations, build flags or toolchain settings. Pass
+the same Make overrides you use to build, and generate it inside WSL when
+using the WSL extension. If diagnostics remain stale, run **clangd: Restart
+language server** from the command palette. `make clean` clears firmware
+and test outputs while keeping the editor database available.
 
-Install the recommended Microsoft C/C++, Makefile Tools, and WSL extensions
-when prompted. The checked-in `.vscode/c_cpp_properties.json` selects
-`/usr/bin/arm-none-eabi-gcc` and the project include directories.
-
-If stale IntelliSense errors remain after reopening, run these commands from
-the VS Code command palette:
-
-```text
-C/C++: Reset IntelliSense Database
-Developer: Reload Window
-```
-
-## VS Code on Linux
-
-Install the recommended clangd and Makefile Tools extensions. The workspace
-`compile_flags.txt` file supplies the ARM target and include paths for clangd; Microsoft
-C/C++ IntelliSense is disabled here to avoid duplicate diagnostics. Reload the
-window or restart clangd after changing these settings. Use **Ctrl+Shift+B** to
-build, or **Terminal → Run Task** for Clean and build, Clean, Test, and Flash.
-Flash requires a connected ST-Link and OpenOCD; see the programming section.
-Keep `compile_flags.txt` and `.vscode/c_cpp_properties.json` in sync with Makefile flags
-and include directories when those change.
+Use **Ctrl+Shift+B** to build, or **Terminal → Run Task** for Clean and build,
+Clean, Test, and Flash. Flash requires a connected ST-Link and OpenOCD. See the
+programming section.
 
 ## Build
 

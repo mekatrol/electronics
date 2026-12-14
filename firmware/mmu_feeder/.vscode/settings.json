@@ -4,6 +4,5 @@
         "*.h": "c"
     },
     "makefile.configureOnOpen": true,
-    "makefile.makePath": "/usr/bin/make",
     "C_Cpp.intelliSenseEngine": "disabled"
 }
