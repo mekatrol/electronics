@@ -1,5 +1,9 @@
 """Place clearance-aware ground stitching vias around the PCB perimeter.
 
+Run from the repository root with::
+
+    .venv-kicad-ipc/bin/python hardware/kicad/modules/design/board/edge_via_stitch.py
+
 The script modifies the board currently open in PCB Editor.  Candidate via
 centres follow the outer Edge.Cuts contour at a configurable inward offset.
 Candidates are omitted when their copper-and-clearance envelope intersects a
@@ -52,17 +56,24 @@ from modules.shared.via_settings import (
     DEFAULT_VIA_DIAMETER_MM,
 )
 
+# User settings: distances are in millimetres. Via and drill diameter defaults
+# are shared with the other via tools in modules/shared/via_settings.py.
+DEFAULT_EDGE_OFFSET_MM = 1.00
+DEFAULT_SPACING_MM = 2.50
+DEFAULT_CLEARANCE_MM = 0.25
+DEFAULT_NET_NAME = "GND"
+
 
 @dataclass(frozen=True)
 class ModuleOptions:
     """User-configurable via geometry and placement clearances, in mm."""
 
-    edge_offset: float = 1.00
-    spacing: float = 2.50
-    clearance: float = 0.25
+    edge_offset: float = DEFAULT_EDGE_OFFSET_MM
+    spacing: float = DEFAULT_SPACING_MM
+    clearance: float = DEFAULT_CLEARANCE_MM
     via_diameter: float = DEFAULT_VIA_DIAMETER_MM
     drill_diameter: float = DEFAULT_DRILL_DIAMETER_MM
-    net_name: str = "GND"
+    net_name: str = DEFAULT_NET_NAME
 
 
 def validate_options(options: ModuleOptions) -> None:
@@ -409,19 +420,19 @@ def parse_args(argv: Sequence[str] | None = None) -> ModuleOptions:
     parser.add_argument(
         "--edge-offset",
         type=float,
-        default=1.00,
+        default=DEFAULT_EDGE_OFFSET_MM,
         help="via-centre distance inward from Edge.Cuts, in mm",
     )
     parser.add_argument(
         "--spacing",
         type=float,
-        default=2.50,
+        default=DEFAULT_SPACING_MM,
         help="target distance between vias along the perimeter, in mm",
     )
     parser.add_argument(
         "--clearance",
         type=float,
-        default=0.25,
+        default=DEFAULT_CLEARANCE_MM,
         help="minimum edge-to-edge clearance from other items, in mm",
     )
     parser.add_argument(
@@ -437,7 +448,7 @@ def parse_args(argv: Sequence[str] | None = None) -> ModuleOptions:
         help="via drill diameter, in mm",
     )
     parser.add_argument(
-        "--net-name", default="GND", help="net assigned to the stitching vias"
+        "--net-name", default=DEFAULT_NET_NAME, help="net assigned to the stitching vias"
     )
     values = parser.parse_args(argv)
     return ModuleOptions(

@@ -7,9 +7,6 @@ Run from the repository root with::
 The moved labels are one PCB Editor undo/redo transaction.
 """
 
-from kipy.board_types import BoardText
-from kipy.proto.common.types.enums_pb2 import HorizontalAlignment, KiCadObjectType
-
 # Ruff: noqa: E402
 # Support direct path execution from any working directory.
 if __package__ in {None, ""}:
@@ -22,6 +19,10 @@ if __package__ in {None, ""}:
         if parent.name == "modules"
     )
     sys.path.insert(0, str(modules_directory.parent))
+
+
+from kipy.board_types import BoardText
+from kipy.proto.common.types.enums_pb2 import HorizontalAlignment, KiCadObjectType
 
 from modules.shared.kicad_ipc import (
     BoardLayer,
@@ -41,10 +42,10 @@ from modules.shared.kicad_ipc import (
 )
 
 CONNECTOR_REFERENCES = [
-    # "J1",
+    "J1",
     "J2",
     "J3",
-    # "J4",
+    "J4",
     "J5",
     "J6",
     "J7",
@@ -53,7 +54,7 @@ CONNECTOR_REFERENCES = [
     "J10",
     "J11",
 ]
-FRONT_LABEL_OFFSET_MM = 0.3
+FRONT_LABEL_OFFSET_MM = 1.0
 FRONT_COURTYARD_CLEARANCE_MM = 0.0
 FRONT_LABEL_PROXIMITY_MM = 10.0
 FRONT_INLINE_TOLERANCE_MM = 1.0
@@ -190,7 +191,7 @@ def assess_candidate(text, pad, row_orientation, direction, courtyard, client):
             f"diagonal angle ({text.attributes.angle:.1f} degrees; expected "
             f"a horizontal or vertical baseline +/- {ANGLE_TOLERANCE_DEGREES:.1f})"
         )
-    return (inline, distance(center, pad.position)), "eligible"
+    return (distance(center, pad.position), inline), "eligible"
 
 
 def candidate_direction(client, text, row_orientation, courtyard, fallback):
@@ -272,72 +273,57 @@ def main():
     routed_nets = routed_net_names(board)
     edges = board_edge_bounds(board)
     changed = []
+    candidates = []
+    for reference in CONNECTOR_REFERENCES:
+        footprint = footprints.get(reference)
+        if footprint is None:
+            print(f"Warning: connector {reference} not found; skipped")
+            continue
+        pads = list(footprint.definition.pads)
+        try:
+            row = orientation(pads)
+            direction = outward_direction(pads, row, edges)
+            courtyard = courtyard_box(footprint)
+        except RuntimeError as error:
+            print(f"Warning: {reference}: {error}; skipped")
+            continue
+        for pad in pads:
+            if not pad_connected(board, pad, routed_nets):
+                print(f"{reference} pad {pad.number}: skipped (no connected copper or zone)")
+                continue
+            for text_index, text in enumerate(available):
+                metric, _reason, text_direction, _text = assess_existing_side(
+                    text, pad, row, direction, courtyard, client
+                )
+                if metric is not None:
+                    candidates.append((
+                        metric, len(candidates), reference, pad, row,
+                        text_direction, courtyard, text_index,
+                    ))
 
+    # Resolve competition across all connectors before moving anything. A text
+    # and a pad/layer pair can each be used once; nearer pairs take priority.
+    used_text = set()
+    used_pad_layers = set()
     with editor_commit(board, "Align connector pin labels"):
-        for reference in CONNECTOR_REFERENCES:
-            print(f"\n{reference}:")
-            footprint = footprints.get(reference)
-            if footprint is None:
-                print(f"Warning: connector {reference} not found; skipped")
+        for _metric, _order, reference, pad, row, direction, courtyard, text_index in sorted(
+            candidates, key=lambda candidate: (candidate[0], candidate[1])
+        ):
+            text = available[text_index]
+            pad_layer = (reference, pad.number, text.layer)
+            if text_index in used_text or pad_layer in used_pad_layers:
                 continue
-            pads = list(footprint.definition.pads)
-            try:
-                row = orientation(pads)
-                direction = outward_direction(pads, row, edges)
-                courtyard = courtyard_box(footprint)
-            except RuntimeError as error:
-                print(f"Warning: {reference}: {error}; skipped")
-                continue
-            for pad in pads:
-                if not pad_connected(board, pad, routed_nets):
-                    print(f"  pad {pad.number}: skipped (no connected copper or zone)")
-                    continue
-                assessments = [
-                    assess_existing_side(text, pad, row, direction, courtyard, client)
-                    for text in available
-                ]
-                matches_by_layer = {}
-                for metric, _reason, text_direction, text in assessments:
-                    if metric is not None:
-                        matches_by_layer.setdefault(text.layer, []).append(
-                            (metric, text_direction, text)
-                        )
-                if not matches_by_layer:
-                    print(f"  pad {pad.number}: no suitable text")
-                    for _metric, reason, _text_direction, text in assessments:
-                        print(
-                            f'    [{layer_name(text.layer)}] "{text.value}": '
-                            f"skipped ({reason})"
-                        )
-                    continue
-                selected = {}
-                for layer, matches in matches_by_layer.items():
-                    _metric, text_direction, text = min(
-                        matches, key=lambda item: item[0]
-                    )
-                    selected[layer] = text
-                    align_text_toward_pins(text, row, text_direction)
-                    destination = target_center(
-                        client, text, pad, row, text_direction, courtyard
-                    )
-                    move_text_center(client, text, destination)
-                    changed.append(text)
-                    available.remove(text)
-                    print(
-                        f"  pad {pad.number} [{layer_name(layer)}]: aligned "
-                        f'"{text.value}" to ({to_mm(destination.x):.3f}, '
-                        f"{to_mm(destination.y):.3f}) mm"
-                    )
-                for metric, reason, _text_direction, assessed_text in assessments:
-                    if selected.get(assessed_text.layer) is assessed_text:
-                        continue
-                    if metric is not None:
-                        chosen = selected[assessed_text.layer]
-                        reason = f"eligible, but {chosen.value!r} was the closer match"
-                    print(
-                        f"    [{layer_name(assessed_text.layer)}] "
-                        f'"{assessed_text.value}": skipped ({reason})'
-                    )
+            used_text.add(text_index)
+            used_pad_layers.add(pad_layer)
+            align_text_toward_pins(text, row, direction)
+            destination = target_center(client, text, pad, row, direction, courtyard)
+            move_text_center(client, text, destination)
+            changed.append(text)
+            print(
+                f'{reference} pad {pad.number} [{layer_name(text.layer)}]: aligned '
+                f'"{text.value}" to ({to_mm(destination.x):.3f}, '
+                f"{to_mm(destination.y):.3f}) mm"
+            )
         board.update_items(changed)
 
     print(

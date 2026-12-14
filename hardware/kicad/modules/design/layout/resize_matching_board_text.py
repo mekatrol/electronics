@@ -10,6 +10,11 @@ The update appears as one item in PCB Editor's Undo/Redo history.
 from kipy.board_types import BoardText
 from kipy.geometry import Vector2
 
+TEXT_STRINGS = ["GND", "5V", "+4.6V", "+3.3V"]
+TEXT_WIDTH_MM = 0.8
+TEXT_HEIGHT_MM = 0.8
+TEXT_THICKNESS_MM = 0.1
+
 # Ruff: noqa: E402
 # Support direct path execution from any working directory.
 if __package__ in {None, ""}:
@@ -24,11 +29,6 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(modules_directory.parent))
 
 from modules.shared.kicad_ipc import connect_board, editor_commit, from_mm
-
-TEXT_STRINGS = ["GND", "5V", "D", "JLCJLCJLCJLC"]
-TEXT_WIDTH_MM = 0.8
-TEXT_HEIGHT_MM = 0.8
-TEXT_THICKNESS_MM = 0.1
 
 
 def main():

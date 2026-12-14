@@ -38,7 +38,7 @@ Directory: `design/layout/`
 | `position_motherboard_interfaces` | Lay out repeated daughter-board interfaces on a motherboard. |
 | `set_footprint_spacing` | Set the centre-to-centre distance between two footprints. |
 | `resize_matching_board_text` | Resize free board text that exactly matches configured dimensions. |
-| `update_board_text` | Resize board text or resize and position footprint references. |
+| `update_board_text` | Resize board text or footprint values, or resize and position footprint references. |
 
 ### 2. Design: board geometry and routing cleanup
 

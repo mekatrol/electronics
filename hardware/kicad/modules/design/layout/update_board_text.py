@@ -1,4 +1,4 @@
-"""Resize board text or resize and align footprint references using KiCad IPC.
+"""Resize board text and footprint values, or resize and align references.
 
 Run from the repository root with::
 
@@ -10,6 +10,24 @@ unsaved so the editor remains the authority for Undo, Redo, and Save.
 
 from kipy.board_types import BoardText
 from kipy.geometry import Vector2
+
+# "component_reference", "component_value", or "board_text"
+TEXT_TYPE = "component_value"
+
+IGNORE_TEXT = ["A", "B"]
+MATCH_WIDTH_MM = 1
+NEW_WIDTH_MM = 0.8
+MATCH_HEIGHT_MM = 1
+NEW_HEIGHT_MM = 0.8
+MATCH_THICKNESS_MM = 0.15
+NEW_THICKNESS_MM = 0.1
+TEXT_OFFSET_MM = 0.0
+OTHER_COURTYARD_CLEARANCE_MM = 0.1
+
+
+CENTRED_TEXT_SIDE = "top"
+DEBUG = True
+
 
 # Ruff: noqa: E402
 # Support direct path execution from any working directory.
@@ -38,24 +56,6 @@ from modules.shared.kicad_ipc import (
     vector,
 )
 
-# "component_reference" or "board_text"
-# TEXT_TYPE = "component_reference"
-TEXT_TYPE = "board_text"
-
-IGNORE_TEXT = ["A", "B"]
-MATCH_WIDTH_MM = 1
-NEW_WIDTH_MM = 0.8
-MATCH_HEIGHT_MM = 1
-NEW_HEIGHT_MM = 0.8
-MATCH_THICKNESS_MM = 0.1
-NEW_THICKNESS_MM = 0.15
-TEXT_OFFSET_MM = 0.0
-OTHER_COURTYARD_CLEARANCE_MM = 0.1
-
-
-CENTRED_TEXT_SIDE = "top"
-DEBUG = True
-
 
 def resize_matching_axes(text):
     """Replace matching text dimensions and set the configured thickness."""
@@ -82,8 +82,10 @@ def resize_matching_axes(text):
 
 def validate_resize_settings():
     """Require complete, positive match/replacement pairs."""
-    if TEXT_TYPE not in {"component_reference", "board_text"}:
-        raise ValueError("TEXT_TYPE must be 'component_reference' or 'board_text'")
+    if TEXT_TYPE not in {"component_reference", "component_value", "board_text"}:
+        raise ValueError(
+            "TEXT_TYPE must be 'component_reference', 'component_value', or 'board_text'"
+        )
     for attribute, match, replacement in (
         ("width", MATCH_WIDTH_MM, NEW_WIDTH_MM),
         ("height", MATCH_HEIGHT_MM, NEW_HEIGHT_MM),
@@ -187,6 +189,24 @@ def update_board_text(board):
     )
 
 
+def update_component_values(board):
+    """Resize visible footprint values without moving them."""
+    changed = []
+    with editor_commit(board, "Update component values"):
+        for footprint in board.get_footprints():
+            field = footprint.value_field
+            if not field.visible:
+                continue
+            text = field.text
+            if text.value in IGNORE_TEXT or not resize_matching_axes(text):
+                continue
+            field.text = text
+            changed.append(footprint)
+        if changed:
+            board.update_items(changed)
+    print(f"Resized {len(changed)} component value(s) (undo: Update component values).")
+
+
 def update_component_text(client, board):
     """Resize/align component text and push one editor commit."""
     records = []
@@ -254,6 +274,8 @@ def main():
     client, board = connect_board()
     if TEXT_TYPE == "board_text":
         update_board_text(board)
+    elif TEXT_TYPE == "component_value":
+        update_component_values(board)
     else:
         update_component_text(client, board)
 
