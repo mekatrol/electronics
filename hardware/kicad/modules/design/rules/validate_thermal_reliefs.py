@@ -3,6 +3,7 @@
 Run from the repository root with::
 
     .venv-kicad-ipc/bin/python hardware/kicad/modules/design/rules/validate_thermal_reliefs.py
+    .venv-kicad-ipc/bin/python hardware/kicad/modules/design/rules/validate_thermal_reliefs.py --fix
 
 Open the PCB to check in PCB Editor before running the script. By default this
 script only validates every copper zone assigned to a configured net. Pass
