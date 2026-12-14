@@ -1324,7 +1324,7 @@
 		(descr "SMD pad as test Point, diameter 1.5mm")
 		(tags "test point SMD pad")
 		(property "Reference" "TP2"
-			(at -2.6 0 0)
+			(at -2.5 0 0)
 			(layer "F.SilkS")
 			(uuid "2653cf88-b22f-402c-89ae-27deeaeb5936")
 			(effects
@@ -3999,7 +3999,7 @@
 		(descr "SMD pad as test Point, diameter 1.5mm")
 		(tags "test point SMD pad")
 		(property "Reference" "TP1"
-			(at 2.405715 -0.075 180)
+			(at 2.405715 0.125 180)
 			(layer "F.SilkS")
 			(uuid "57d119d6-e807-4bb4-9c8c-145c7e249772")
 			(effects
