@@ -47,19 +47,16 @@ static feeder_controller_t feeder;
 static void service_control(void) { temperature_service(); }
 
 /* UART bench commands and reply bytes use ASCII. The Y train lasts about
- * two seconds for scope capture. The X jog is shorter and slower for bring-up
- * after its enable configuration has been verified.
+ * two seconds for scope capture. The LCD owns powered X movement.
  */
 enum {
   UART_SCOPE_Y_LOW = 'y', /* Scope train with DIR low. */
   UART_SCOPE_Y_HIGH = 'Y', /* Scope train with DIR high. */
-  UART_JOG_X_LOW = 'x', /* Powered jog with DIR low, when verified. */
-  UART_JOG_X_HIGH = 'X', /* Powered jog with DIR high, when verified. */
+  UART_JOG_X_LOW = 'x', /* Legacy X command, rejected on UART. */
+  UART_JOG_X_HIGH = 'X', /* Legacy X command, rejected on UART. */
   UART_STOP_STEPPER = '!', /* Cancel either type of burst. */
   UART_STEPPER_ACCEPTED = '+', /* Start accepted or stop processed. */
   UART_STEPPER_REJECTED = '-', /* Start rejected, no change to active burst. */
-  JOG_STEP_COUNT = 100u, /* Rising edges per short motor jog. */
-  JOG_PERIOD_US = 5000u, /* Nominal 200 Hz bench jog rate. */
 };
 
 static void service_communication(void) {
@@ -73,8 +70,8 @@ static void service_communication(void) {
     return;
   }
 
-  /* Route scope commands only to Y. The X commands require an independently
-   * verified enable configuration and are rejected on the default build.
+  /* UART scope commands exercise Y signals. Preserve the rejection reply
+   * for legacy X commands so serial input cannot enable X.
    */
   switch (value) {
   case UART_SCOPE_Y_LOW:
@@ -84,9 +81,7 @@ static void service_communication(void) {
     break;
   case UART_JOG_X_LOW:
   case UART_JOG_X_HIGH:
-    value = stepper_start(STEPPER_X, value == UART_JOG_X_HIGH,
-                          JOG_STEP_COUNT, JOG_PERIOD_US, true)
-                ? UART_STEPPER_ACCEPTED : UART_STEPPER_REJECTED;
+    value = UART_STEPPER_REJECTED;
     break;
   case UART_STOP_STEPPER:
     /* Cancel Timer 0 and return the current socket to its idle state. */

@@ -12,6 +12,7 @@
 #include "feeder_ui.h"
 #include "gpio.h"
 #include "stepper.h"
+#include "tmc2209_x.h"
 
 static encoder_t encoder;
 static feeder_ui_t ui;
@@ -56,6 +57,40 @@ void feeder_panel_initialize(feeder_controller_t *controller) {
   feeder_settings_defaults(controller);
 }
 
+/* Sample the commanded enable and timer activity for button interpretation
+ * and rendering. The interrupt may complete a move between panel passes.
+ */
+static void sample_stepper_state(void) {
+  ui.scope_running = stepper_continuous_scope_y_running();
+  ui.x_calibrated = stepper_x_bench_calibrated();
+  ui.x_enabled = stepper_x_bench_enabled();
+  ui.x_running = stepper_x_bench_running();
+}
+
+/* Apply current before energizing X. This check only advances completed
+ * UART datagrams, so the encoder still handles Stop or Back during setup.
+ */
+static void service_x_driver(void) {
+  if (!ui.x_configuring) {
+    return;
+  }
+
+  tmc2209_x_result_t const result = tmc2209_x_service();
+  if (result == TMC2209_X_PENDING) {
+    return;
+  }
+
+  /* Only a verified accepted-write count authorizes the explicit panel
+   * enable. A canceled or failed transaction leaves ENABLE inactive.
+   */
+  ui.x_configuring = false;
+  if (result == TMC2209_X_CONFIGURED) {
+    ui.x_rejected = !stepper_x_bench_enable();
+  } else {
+    ui.x_uart_failed = result == TMC2209_X_FAILED;
+  }
+}
+
 void feeder_panel_input(void) {
   bool click;
   /* The button is interpreted as pressed when low. Pass both raw inputs
@@ -74,7 +109,7 @@ void feeder_panel_input(void) {
     /* Read the actual timer state before interpreting Start/Stop. UART
      * cancellation can change it between panel clicks.
      */
-    ui.scope_running = stepper_continuous_scope_y_running();
+    sample_stepper_state();
     feeder_ui_action_t const action = feeder_ui_press(&ui);
     switch (action) {
       case FEEDER_UI_SAVE:
@@ -94,6 +129,21 @@ void feeder_panel_input(void) {
         /* Stop on the toggle or Back without cancelling an unrelated jog. */
         stepper_stop_continuous_scope_y();
         break;
+      case FEEDER_UI_X_ENABLE:
+        /* Keep ENABLE inactive while the TMC2209 accepts its current. */
+        ui.x_configuring = true;
+        tmc2209_x_configure();
+        break;
+      case FEEDER_UI_X_DISABLE:
+        /* Release X and discard any unfinished configuration. */
+        tmc2209_x_cancel();
+        ui.x_configuring = false;
+        stepper_x_bench_disable();
+        break;
+      case FEEDER_UI_X_MOVE:
+        /* Queue the finite move and return to the encoder and LCD. */
+        ui.x_rejected = !stepper_x_bench_move(ui.x_dir_high, ui.x_count);
+        break;
       case FEEDER_UI_NO_CHANGE:
         break;
     }
@@ -101,6 +151,11 @@ void feeder_panel_input(void) {
      */
     page = 0u;
   }
+
+  /* Process the input first so a pending cancellation wins over a reply
+   * that became ready during this polling pass.
+   */
+  service_x_driver();
 }
 
 static const char *adc_line(char *line) {
@@ -152,7 +207,7 @@ void feeder_panel_display(void) {
   display_module_set_backlight(rgb[0], rgb[1], rgb[2]);
 
   /* Render the actual timer state, including stops initiated through UART. */
-  ui.scope_running = stepper_continuous_scope_y_running();
+  sample_stepper_state();
   char line[FEEDER_HOME_COLUMNS + 1u];
   const char *text = line;
   bool inverted = false;

@@ -9,6 +9,7 @@
 #include "clock.h"
 #include "gpio.h"
 #include "hal.h"
+#include "tmc2209_x.h"
 
 /* Registers from NXP UM10360, Timer 0 and system control. The Cortex-M3
  * NVIC (Nested Vectored Interrupt Controller) registers use one bit per IRQ.
@@ -46,8 +47,21 @@ enum {
   SCOPE_STEP_COUNT = 2000u, /* Rising edges in the two-second Y capture. */
   SCOPE_PERIOD_US = 1000u, /* Nominal 1 kHz STEP repetition rate. */
   SCOPE_HALF_PERIOD_US = SCOPE_PERIOD_US / 2u, /* Equal high and low scope times. */
-  VERIFIED_ENABLE_MASK = 0u, /* TODO: verify on hardware before setting bits. */
+  X_BENCH_STEPS_PER_TURN = 0u, /* STEP edges/turn. Zero selects pulse counts. */
+  X_BENCH_JOG_STEP_UNIT = 100u, /* STEP edges per LCD count in pulse mode. */
+  X_BENCH_JOG_PERIOD_US = 5000u, /* 200 pulses per second for initial motion. */
+  X_BENCH_TURN_US = 2000000u, /* Target two seconds per unloaded shaft turn. */
+  X_BENCH_MOVE_LIMIT_US = 60000000u, /* Cap scheduled motion to one minute. */
 };
+
+/* The mode selects finite jog, disabled-driver periodic output, or a
+ * finite X move while the panel explicitly owns the driver enable.
+ */
+typedef enum {
+  WAVEFORM_FINITE,
+  WAVEFORM_SCOPE,
+  WAVEFORM_X_BENCH,
+} waveform_mode_t;
 
 /* Each descriptor maps one logical channel to three GPIO-encoded pins. */
 typedef struct {
@@ -68,7 +82,8 @@ static const stepper_pins_t pins[STEPPER_CHANNEL_COUNT] = {
  * between submission and completion. Channel count is the idle sentinel.
  */
 static volatile stepper_channel_t active = STEPPER_CHANNEL_COUNT;
-static volatile bool continuous_scope; /* Active request has no edge limit. */
+static volatile waveform_mode_t waveform_mode; /* Selects edge timing and completion. */
+static volatile bool x_bench_enabled; /* Panel owns X ENABLE until released. */
 static volatile uint32_t remaining; /* Rising edges left in a finite burst. */
 static volatile uint32_t low_us; /* Delay from falling edge to next rising edge. */
 static volatile bool step_high; /* Whether the next edge must end a pulse. */
@@ -96,7 +111,12 @@ static void finish_burst(void) {
   TIMER0_TCR = TIMER_STOP;
   TIMER0_IR = TIMER_MATCH0_FLAG;
   NVIC_ICPR0 = TIMER0_IRQ;
-  gpio_write(pins[active].enable, true);
+  /* Completed bench turns retain the commanded hold. Global cancellation
+   * clears that hold before finishing the waveform.
+   */
+  if (!x_bench_enabled || active != STEPPER_X) {
+    gpio_write(pins[active].enable, true);
+  }
   gpio_write(pins[active].step, false);
   active = STEPPER_CHANNEL_COUNT;
 }
@@ -127,19 +147,21 @@ void stepper_initialize(void) {
   NVIC_ISER0 = TIMER0_IRQ;
 }
 
-/* The continuous option is private and only exposed through the Y scope
- * wrapper, which fixes the socket and holds ENABLE inactive.
+/* Only the Y wrapper requests continuous output. Only the X bench wrapper
+ * requests a move under the independently owned X enable.
  */
 static bool start_waveform(stepper_channel_t channel, bool dir_high,
-                           uint32_t count, uint32_t period_us, bool energize,
-                           bool continuous) {
-  /* Check the channel before indexing pins or shifting. Divide the time
+                           uint32_t count, uint32_t period_us,
+                           waveform_mode_t mode) {
+  bool const continuous = mode == WAVEFORM_SCOPE;
+  bool const bench = mode == WAVEFORM_X_BENCH;
+  uint32_t const limit_us = bench ? X_BENCH_MOVE_LIMIT_US : MAX_BURST_US;
+  /* Check the channel before indexing pins. Divide the time
    * budget by the validated period so a large count cannot overflow it.
    */
   if ((uint32_t)channel >= STEPPER_CHANNEL_COUNT ||
       period_us < MIN_STEP_PERIOD_US || period_us > MAX_STEP_PERIOD_US ||
-      (!continuous && (count == 0u || count > MAX_BURST_US / period_us)) ||
-      (energize && (VERIFIED_ENABLE_MASK & (1u << channel)) == 0u)) {
+      (!continuous && (count == 0u || count > limit_us / period_us))) {
     return false;
   }
 
@@ -148,14 +170,15 @@ static bool start_waveform(stepper_channel_t channel, bool dir_high,
    */
   uint32_t interrupt_mask;
   __asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(interrupt_mask) :: "memory");
-  bool const accepted = active == STEPPER_CHANNEL_COUNT && !hal_fault_latched();
+  bool const accepted = active == STEPPER_CHANNEL_COUNT &&
+                        x_bench_enabled == bench && !hal_fault_latched();
   if (accepted) {
     /* Prepare electrical direction and driver state before the setup delay.
      * A signal-only burst holds this socket's enable inactive throughout.
      */
     gpio_write(pins[channel].dir, dir_high);
-    gpio_write(pins[channel].enable, !energize);
-    continuous_scope = continuous;
+    gpio_write(pins[channel].enable, !bench);
+    waveform_mode = mode;
     remaining = count;
     low_us = period_us - STEP_HIGH_US;
     step_high = false;
@@ -171,30 +194,24 @@ static bool start_waveform(stepper_channel_t channel, bool dir_high,
   return accepted;
 }
 
-bool stepper_start(stepper_channel_t channel, bool dir_high, uint32_t count,
-                   uint32_t period_us, bool energize) {
-  /* Keep the general motor interface limited to finite moves. */
-  return start_waveform(channel, dir_high, count, period_us, energize, false);
-}
-
 bool stepper_start_scope_y(bool dir_high) {
   /* Retain a finite train for the UART bench command. */
-  return stepper_start(STEPPER_Y, dir_high, SCOPE_STEP_COUNT, SCOPE_PERIOD_US,
-                       false);
+  return start_waveform(STEPPER_Y, dir_high, SCOPE_STEP_COUNT, SCOPE_PERIOD_US,
+                        WAVEFORM_FINITE);
 }
 
 bool stepper_start_continuous_scope_y(bool dir_high) {
   /* Only the LCD scope mode can request an unlimited, disabled-driver test.
    * The edge count is unused when continuous is true.
    */
-  return start_waveform(STEPPER_Y, dir_high, 0u, SCOPE_PERIOD_US, false, true);
+  return start_waveform(STEPPER_Y, dir_high, 0u, SCOPE_PERIOD_US, WAVEFORM_SCOPE);
 }
 
 bool stepper_continuous_scope_y_running(void) {
   /* An idle timer may retain the last request's mode. Check both fields.
    * This is a foreground query and only the continuous request sets the mode.
    */
-  return active == STEPPER_Y && continuous_scope;
+  return active == STEPPER_Y && waveform_mode == WAVEFORM_SCOPE;
 }
 
 void stepper_stop_continuous_scope_y(void) {
@@ -204,12 +221,85 @@ void stepper_stop_continuous_scope_y(void) {
   }
 }
 
+bool stepper_x_bench_calibrated(void) {
+  /* A nonzero pulse count per turn permits whole-turn commands. */
+  return X_BENCH_STEPS_PER_TURN != 0u;
+}
+
+bool stepper_x_bench_enabled(void) {
+  /* Report the commanded output state. There is no driver feedback. */
+  return x_bench_enabled;
+}
+
+bool stepper_x_bench_running(void) {
+  /* Completion clears active asynchronously while keeping the hold state. */
+  return x_bench_enabled && active == STEPPER_X;
+}
+
+bool stepper_x_bench_enable(void) {
+  /* Only claim X with no other timer user. Once held, regular UART and scope
+   * start requests cannot take over the timer until the panel releases X.
+   */
+  if (hal_fault_latched() || active != STEPPER_CHANNEL_COUNT) {
+    return false;
+  }
+  /* Assert the active-low enable only after the explicit panel command. */
+  gpio_write(pins[STEPPER_X].enable, false);
+  x_bench_enabled = true;
+  return true;
+}
+
+void stepper_x_bench_disable(void) {
+  /* Leave independent signal tests alone when this menu owns no motor. */
+  if (x_bench_enabled) {
+    stepper_stop();
+  }
+}
+
+bool stepper_x_bench_move(bool dir_high, uint8_t count) {
+  uint32_t steps_per_turn = X_BENCH_STEPS_PER_TURN;
+
+  /* In pulse-count mode, request a small fixed-rate jog in units of
+   * 100 pulses. This lets the owner observe direction and travel without
+   * relying on the original motor model or claimed angular displacement.
+   */
+  if (steps_per_turn == 0u) {
+    return start_waveform(STEPPER_X, dir_high, X_BENCH_JOG_STEP_UNIT * count,
+                          X_BENCH_JOG_PERIOD_US, WAVEFORM_X_BENCH);
+  }
+
+  /* In turn mode, check the multiplication before converting the units.
+   * Pulses per turn include the driver's input microstep subdivision.
+   */
+  if (count == 0u || steps_per_turn > UINT32_MAX / count) {
+    return false;
+  }
+
+  /* Aim at a slow shaft speed regardless of microstepping. Clamp the
+   * pulse period to the same range supported by the finite edge generator.
+   */
+  uint32_t period_us = X_BENCH_TURN_US / steps_per_turn;
+  if (period_us < MIN_STEP_PERIOD_US) {
+    period_us = MIN_STEP_PERIOD_US;
+  } else if (period_us > MAX_STEP_PERIOD_US) {
+    period_us = MAX_STEP_PERIOD_US;
+  }
+  return start_waveform(STEPPER_X, dir_high, steps_per_turn * count,
+                        period_us, WAVEFORM_X_BENCH);
+}
+
 void stepper_stop(void) {
   /* Prevent a match handler from restarting the timer during cancellation.
    * Restore the saved mask so fault callers can keep interrupts disabled.
    */
   uint32_t interrupt_mask;
   __asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(interrupt_mask) :: "memory");
+  /* Cancel a pending enable as well as any hold or active waveform. */
+  tmc2209_x_cancel();
+  if (x_bench_enabled) {
+    gpio_write(pins[STEPPER_X].enable, true);
+    x_bench_enabled = false;
+  }
   finish_burst();
   __asm volatile("msr primask, %0" :: "r"(interrupt_mask) : "memory");
 }
@@ -232,7 +322,7 @@ void TIMER0_IRQHandler(void) {
    */
   step_high = !step_high;
   gpio_write(pins[active].step, step_high);
-  if (continuous_scope) {
+  if (waveform_mode == WAVEFORM_SCOPE) {
     return;
   }
 

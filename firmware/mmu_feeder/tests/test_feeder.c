@@ -617,6 +617,64 @@ int main(void) {
   assert(panel_ui.screen == FEEDER_UI_SETUP);
   assert(feeder_ui_line(&panel_ui, 3u, setup_line));
   feeder_ui_move(&panel_ui, true);
+
+  /* The X menu starts at Back and shows X disabled. Exercise
+   * explicit enable, direction, whole-turn editing, run and cancellation
+   * with simulated driver/timer state and no hardware access.
+   */
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(panel_ui.screen == FEEDER_UI_MOTOR_X);
+  assert(feeder_ui_line(&panel_ui, 1u, setup_line));
+  assert(strcmp(setup_line, "Back") == 0);
+  assert(!feeder_ui_line(&panel_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "Disabled") == 0);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_X_ENABLE);
+  /* The adapter sets the pending flag while current is being programmed.
+   * A second click on Enable's row should cancel that pending operation.
+   */
+  panel_ui.x_configuring = true;
+  assert(!feeder_ui_line(&panel_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "Setting current") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_X_DISABLE);
+  panel_ui.x_configuring = false;
+  panel_ui.x_uart_failed = true;
+  assert(!feeder_ui_line(&panel_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "X driver UART error") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_X_ENABLE);
+  /* Simulate the timer already being in use when enable is requested. */
+  panel_ui.x_rejected = true;
+  assert(!feeder_ui_line(&panel_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "X request refused") == 0);
+  panel_ui.x_rejected = false;
+  panel_ui.x_enabled = true;
+  assert(feeder_ui_line(&panel_ui, 2u, setup_line));
+  assert(strcmp(setup_line, "Disable") == 0);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(panel_ui.x_dir_high);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_move(&panel_ui, true);
+  assert(panel_ui.x_count == 2u);
+  /* The same selection displays pulses until shaft travel is calibrated. */
+  assert(feeder_ui_line(&panel_ui, 4u, setup_line));
+  assert(strcmp(setup_line, "Pulses: 200") == 0);
+  panel_ui.x_calibrated = true;
+  assert(feeder_ui_line(&panel_ui, 4u, setup_line));
+  assert(strcmp(setup_line, "Turns: 2") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_X_MOVE);
+  panel_ui.x_running = true;
+  assert(feeder_ui_line(&panel_ui, 5u, setup_line));
+  assert(strcmp(setup_line, "Stop + disable") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_X_DISABLE);
+  /* Back also releases X if the user leaves without clicking Stop. */
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_X_DISABLE);
+  assert(panel_ui.screen == FEEDER_UI_SETUP);
+  feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(panel_ui.screen == FEEDER_UI_HOME);
   assert(panel_ui.channel == FEEDER_CHANNEL_COUNT);

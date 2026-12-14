@@ -21,6 +21,7 @@ enum {
   SETUP_INITIALIZE_SD, /* Ask for confirmation before resetting settings. */
   SETUP_BACKLIGHT,     /* Preview and choose a panel backlight color. */
   SETUP_SCOPE_Y,       /* Open the signal-only Y timing controls. */
+  SETUP_MOTOR_X,       /* Open the powered X bench controls. */
   SETUP_BACK,          /* Return home. */
 };
 
@@ -29,6 +30,18 @@ enum {
   SCOPE_Y_BACK,
   SCOPE_Y_DIRECTION,
   SCOPE_Y_TOGGLE,
+};
+
+/* X test rows and inclusive range for editing move units. */
+enum {
+  MOTOR_X_BACK,
+  MOTOR_X_ENABLE,
+  MOTOR_X_DIRECTION,
+  MOTOR_X_COUNT,
+  MOTOR_X_MOVE,
+  MOTOR_X_STATUS_PAGE = MOTOR_X_MOVE + 2u, /* Status below the last control. */
+  MOTOR_X_FIRST_COUNT = 1u, /* Start with the shortest move. */
+  MOTOR_X_LAST_COUNT = 9u, /* Keep the bench count range small to select. */
 };
 
 enum {
@@ -61,6 +74,7 @@ static const char return_hint[] = "Press to go back";
 static const char save_hint[] = "Press to save";
 static const char setup_title[] = "Setup";
 static const char scope_y_title[] = "Y scope test";
+static const char motor_x_title[] = "X motor test";
 static const char feeder_title_prefix[] = "Feeder ";
 static const char sd_reset_prompt[] = "Reset all settings?";
 static const char sd_reset_label[] = "Reset and save";
@@ -78,6 +92,7 @@ static const char *const setup_options[] = {
     [SETUP_INITIALIZE_SD] = "Initialise SD card",
     [SETUP_BACKLIGHT] = "Backlight color",
     [SETUP_SCOPE_Y] = scope_y_title,
+    [SETUP_MOTOR_X] = motor_x_title,
     [SETUP_BACK] = back_label,
 };
 /* Scope labels describe electrical DIR and the action available now. */
@@ -85,6 +100,32 @@ static const char scope_dir_low[] = "DIR low";
 static const char scope_dir_high[] = "DIR high";
 static const char scope_start[] = "Start";
 static const char scope_stop[] = "Stop (running)";
+
+/* Bench labels show commanded enable and timer activity. The turn captions
+ * index the one-based turn count after subtracting the minimum.
+ */
+static const char x_enable_label[] = "Enable";
+static const char x_disable_label[] = "Disable";
+static const char x_move_label[] = "Run turns";
+static const char x_jog_label[] = "Jog";
+static const char x_stop_label[] = "Stop + disable";
+static const char x_rejected_label[] = "X request refused";
+static const char x_configuring_label[] = "Setting current";
+static const char x_uart_failed_label[] = "X driver UART error";
+static const char x_running_label[] = "Moving";
+static const char x_edit_label[] = "Turn knob to set";
+static const char x_enabled_label[] = "Enabled";
+static const char x_disabled_label[] = "Disabled";
+static const char *const x_turn_labels[] = {
+    "Turns: 1", "Turns: 2", "Turns: 3", "Turns: 4", "Turns: 5",
+    "Turns: 6", "Turns: 7", "Turns: 8", "Turns: 9",
+};
+
+/* Uncalibrated movement labels use groups of 100 STEP pulses. */
+static const char *const x_step_labels[] = {
+    "Pulses: 100", "Pulses: 200", "Pulses: 300", "Pulses: 400", "Pulses: 500",
+    "Pulses: 600", "Pulses: 700", "Pulses: 800", "Pulses: 900",
+};
 
 /* Backlight captions follow the order of the saved color enum. */
 static const char *const backlight_colors[FEEDER_BACKLIGHT_COUNT] = {
@@ -136,6 +177,17 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
       /* Cycle through Back, direction and the Start/Stop toggle. */
       ui->value = move(ui->value, SCOPE_Y_BACK, SCOPE_Y_TOGGLE, forward);
       break;
+    case FEEDER_UI_MOTOR_X:
+      /* A click enters or leaves count editing. Otherwise a knob turn
+       * navigates the rows, including during a move.
+       */
+      if (ui->x_edit_count) {
+        ui->x_count = move(ui->x_count, MOTOR_X_FIRST_COUNT,
+                           MOTOR_X_LAST_COUNT, forward);
+      } else {
+        ui->value = move(ui->value, MOTOR_X_BACK, MOTOR_X_MOVE, forward);
+      }
+      break;
     case FEEDER_UI_BACKLIGHT:
       ui->value = move(ui->value, FEEDER_BACKLIGHT_WHITE,
                        BACKLIGHT_CANCEL, forward);
@@ -180,6 +232,14 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       } else if (ui->option == SETUP_SCOPE_Y) {
         ui->value = SCOPE_Y_BACK;
         ui->screen = FEEDER_UI_SCOPE_Y;
+      } else if (ui->option == SETUP_MOTOR_X) {
+        /* Enter at Back with the smallest count selected and no power action. */
+        ui->value = MOTOR_X_BACK;
+        ui->x_count = MOTOR_X_FIRST_COUNT;
+        ui->x_edit_count = false;
+        ui->x_rejected = false;
+        ui->x_uart_failed = false;
+        ui->screen = FEEDER_UI_MOTOR_X;
       } else {
         ui->value = UI_SD_CANCEL;
         ui->screen = FEEDER_UI_SD_CONFIRM;
@@ -206,6 +266,33 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
         return FEEDER_UI_SCOPE_STOP;
       }
       return ui->scope_dir_high ? FEEDER_UI_SCOPE_Y_HIGH : FEEDER_UI_SCOPE_Y_LOW;
+    case FEEDER_UI_MOTOR_X:
+      /* Back releases the motor. Enable and Run both offer a way to
+       * disable an active move. Direction and count edits apply while idle.
+       */
+      ui->x_rejected = false;
+      ui->x_uart_failed = false;
+      switch (ui->value) {
+        case MOTOR_X_BACK:
+          ui->screen = FEEDER_UI_SETUP;
+          return FEEDER_UI_X_DISABLE;
+        case MOTOR_X_ENABLE:
+          return ui->x_enabled || ui->x_configuring ? FEEDER_UI_X_DISABLE
+                                                   : FEEDER_UI_X_ENABLE;
+        case MOTOR_X_DIRECTION:
+          if (!ui->x_running) {
+            ui->x_dir_high = !ui->x_dir_high;
+          }
+          break;
+        case MOTOR_X_COUNT:
+          if (!ui->x_running) {
+            ui->x_edit_count = !ui->x_edit_count;
+          }
+          break;
+        case MOTOR_X_MOVE:
+          return ui->x_running ? FEEDER_UI_X_DISABLE : FEEDER_UI_X_MOVE;
+      }
+      return FEEDER_UI_NO_CHANGE;
     /* Return to Setup and persist a color only if the user selected a real
      * color.
      */
@@ -290,7 +377,8 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
    * displays the screen title.
    */
   line[0] = '\0';
-  if (page == UI_TITLE_PAGE && ui->screen != FEEDER_UI_SCOPE_Y) {
+  if (page == UI_TITLE_PAGE && ui->screen != FEEDER_UI_SCOPE_Y &&
+      ui->screen != FEEDER_UI_MOTOR_X) {
     if (ui->screen == FEEDER_UI_SETUP || ui->screen == FEEDER_UI_SD_CONFIRM ||
         ui->screen == FEEDER_UI_BACKLIGHT) {
       /* Copy the fixed title including its terminator. */
@@ -340,6 +428,50 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
         break;
       case SCOPE_Y_TOGGLE + UI_FIRST_CONTENT_PAGE:
         label = ui->scope_running ? scope_stop : scope_start;
+        break;
+      default: return false;
+    }
+    selected = page == ui->value + UI_FIRST_CONTENT_PAGE;
+  } else if (ui->screen == FEEDER_UI_MOTOR_X) {
+    /* Display the timer and enable state, or acknowledge a rejected request
+     * so a failed click is visible on the panel.
+     */
+    switch (page) {
+      case UI_TITLE_PAGE: label = motor_x_title; break;
+      case MOTOR_X_BACK + UI_FIRST_CONTENT_PAGE: label = back_label; break;
+      case MOTOR_X_ENABLE + UI_FIRST_CONTENT_PAGE:
+        /* A second click during setup cancels before the driver enables. */
+        label = ui->x_enabled || ui->x_configuring ? x_disable_label
+                                                   : x_enable_label;
+        break;
+      case MOTOR_X_DIRECTION + UI_FIRST_CONTENT_PAGE:
+        label = ui->x_dir_high ? scope_dir_high : scope_dir_low;
+        break;
+      case MOTOR_X_COUNT + UI_FIRST_CONTENT_PAGE:
+        label = (ui->x_calibrated ? x_turn_labels : x_step_labels)
+                    [ui->x_count - MOTOR_X_FIRST_COUNT];
+        break;
+      case MOTOR_X_MOVE + UI_FIRST_CONTENT_PAGE:
+        label = ui->x_calibrated ? x_move_label : x_jog_label;
+        if (ui->x_running) {
+          label = x_stop_label;
+        }
+        break;
+      case MOTOR_X_STATUS_PAGE:
+        label = x_disabled_label;
+        if (ui->x_edit_count) {
+          label = x_edit_label;
+        } else if (ui->x_configuring) {
+          label = x_configuring_label;
+        } else if (ui->x_uart_failed) {
+          label = x_uart_failed_label;
+        } else if (ui->x_rejected) {
+          label = x_rejected_label;
+        } else if (ui->x_running) {
+          label = x_running_label;
+        } else if (ui->x_enabled) {
+          label = x_enabled_label;
+        }
         break;
       default: return false;
     }

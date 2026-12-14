@@ -7,9 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Logical channels in board socket order. Values also index the board's
- * verified-enable bit mask, with X at bit zero.
- */
+/* Logical channels in board socket order. */
 typedef enum {
   STEPPER_X,
   STEPPER_Y,
@@ -22,16 +20,8 @@ typedef enum {
 /* Initialize safe pin levels and the idle timer before enabling interrupts. */
 void stepper_initialize(void);
 
-/* Submit from the foreground. Count is in rising STEP edges, period is in
- * microseconds, and dir_high selects the electrical DIR level. With energize
- * false, only STEP and DIR are exercised. Returns false for a busy timer,
- * latched fault, invalid request or unverified driver enable.
- */
-bool stepper_start(stepper_channel_t channel, bool dir_high, uint32_t count,
-                   uint32_t period_us, bool energize);
-
 /* Submit the fixed Y oscilloscope train with the driver held disabled.
- * Returns the same acceptance status as stepper_start.
+ * Returns false if the timer is in use or the board fault is latched.
  */
 bool stepper_start_scope_y(bool dir_high);
 
@@ -44,7 +34,26 @@ bool stepper_continuous_scope_y_running(void);
 /* Cancel only the continuous Y scope request, if active. */
 void stepper_stop_continuous_scope_y(void);
 
-/* Cancel the active burst and return its STEP and ENABLE to idle. Call
+/* X bench controls. Calibrated indicates an available pulse count per turn.
+ * Enabled reports the commanded hold, and
+ * running reports whether a turn request is still emitting pulses.
+ */
+bool stepper_x_bench_calibrated(void);
+bool stepper_x_bench_enabled(void);
+bool stepper_x_bench_running(void);
+
+/* Engage X without emitting steps after the panel verifies the driver
+ * current over UART. Disable cancels a move and releases X.
+ */
+bool stepper_x_bench_enable(void);
+void stepper_x_bench_disable(void);
+
+/* Move an enabled X motor by the specified whole turns if calibrated, or
+ * in units of 100 pulses otherwise. X stays enabled after this finite move.
+ */
+bool stepper_x_bench_move(bool dir_high, uint8_t count);
+
+/* Cancel the active burst and release any independent X hold. Call
  * from the foreground or the board fault handler.
  */
 void stepper_stop(void);

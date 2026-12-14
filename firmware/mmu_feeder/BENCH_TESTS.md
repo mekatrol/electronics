@@ -59,8 +59,26 @@ Probe the socket's logic pins using board ground as the reference.
 4. For each socket, record the driver model, mode, current limit and measured
    STEP, DIR and ENABLE before a powered jog. Once verified, test one motor
    at a time in both directions and record start, completion, cancellation
-   and driver release. The X UART jog is available only in a build with its
-   verified-enable bit set.
+   and driver release. Use the LCD to command the X jog.
+
+### Powered X test
+
+The project owner confirmed that X has a BIGTREETECH TMC2209 V1.2
+intended for driver UART. The board was bought for this project and has no
+previous working configuration. The motor came from the Z axis of a
+Prusa i3 clone. It has a NEMA 17 frame and an unreadable label. The model,
+rated phase current and step angle are unknown. UART routing and
+communication, current limit, input microstep subdivision and powered
+motion remain unverified. The owner prefers to leave the motor connected.
+With the current and enable behavior verified, mark the unloaded shaft and
+try the 100-pulse jog in each DIR setting from **Setup → X motor test**.
+On Enable, verify that X stays inactive during the UART exchange, enables
+only after write confirmation, and stays inactive if the UART link is
+unavailable. Record the observed VREF, current and UART result. The
+firmware requests 16/32 for both run and hold.
+Record observed travel and whether the motor holds after Enable and jog
+completion. Check that Disable, Stop + disable and Back release the motor.
+Once the pulse count per shaft turn is calibrated, repeat with one full turn.
 
 ### Reported Y STEP frequency
 

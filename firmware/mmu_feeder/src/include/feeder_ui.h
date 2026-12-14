@@ -20,7 +20,8 @@ typedef enum {
   FEEDER_UI_SETUP,
   FEEDER_UI_BACKLIGHT,
   FEEDER_UI_SD_CONFIRM,
-  FEEDER_UI_SCOPE_Y /* Signal-only Y test controls. */
+  FEEDER_UI_SCOPE_Y, /* Signal-only Y test controls. */
+  FEEDER_UI_MOTOR_X /* Powered X bench controls. */
 } feeder_screen_t;
 
 /* The channel can equal the channel count on the home screen to represent
@@ -44,7 +45,7 @@ typedef struct {
    */
   uint8_t option;
   /* Pending editor choice. Holds a material, filament or backlight color,
-   * a backlight cancel selection, an SD reset choice, or a Y scope action,
+   * a backlight cancel selection, an SD reset choice, or a bench menu row,
    * depending on screen.
    */
   uint8_t value;
@@ -52,6 +53,24 @@ typedef struct {
   bool scope_dir_high;
   /* Current continuous Y scope state, refreshed from the timer by the panel. */
   bool scope_running;
+  /* X move units, one through nine, each a turn or 100 STEP pulses. */
+  uint8_t x_count;
+  /* True while knob rotation changes the count rather than the menu row. */
+  bool x_edit_count;
+  /* Electrical X DIR level for the next move. */
+  bool x_dir_high;
+  /* Whether X count entries represent measured turns instead of pulse groups. */
+  bool x_calibrated;
+  /* Commanded X driver enable, refreshed from the stepper module. */
+  bool x_enabled;
+  /* True while the driver UART is applying and verifying current. */
+  bool x_configuring;
+  /* Set when the UART receives no valid confirmation. */
+  bool x_uart_failed;
+  /* Whether the timer is emitting steps for a panel X move. */
+  bool x_running;
+  /* Latches a rejected X operation until the next menu click. */
+  bool x_rejected;
 } feeder_ui_t;
 
 void feeder_ui_move(feeder_ui_t *ui, bool forward);
@@ -64,7 +83,10 @@ typedef enum {
   FEEDER_UI_INITIALIZE_SD,
   FEEDER_UI_SCOPE_Y_LOW, /* Start Y STEP with DIR low and ENABLE inactive. */
   FEEDER_UI_SCOPE_Y_HIGH, /* Start Y STEP with DIR high and ENABLE inactive. */
-  FEEDER_UI_SCOPE_STOP /* Cancel the active burst. */
+  FEEDER_UI_SCOPE_STOP, /* Cancel the active scope signal. */
+  FEEDER_UI_X_ENABLE, /* Engage X without moving it. */
+  FEEDER_UI_X_DISABLE, /* Cancel motion and release X. */
+  FEEDER_UI_X_MOVE /* Move the requested turns or pulses with X enabled. */
 } feeder_ui_action_t;
 
 feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui);

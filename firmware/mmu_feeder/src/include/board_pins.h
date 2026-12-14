@@ -36,6 +36,10 @@ enum {
   BOARD_X_STEP_PIN = LPC_PIN(2u, 2u),
   BOARD_X_DIR_PIN = LPC_PIN(2u, 6u),
   BOARD_X_ENABLE_PIN = LPC_PIN(2u, 1u),
+  /* Shared transmit/receive line routed by the driver UART jumper.
+   * TODO: verify on hardware with the TMC2209 V1.2 installed.
+   */
+  BOARD_X_DRIVER_UART_PIN = LPC_PIN(1u, 10u),
   BOARD_Y_STEP_PIN = LPC_PIN(0u, 19u),
   BOARD_Y_DIR_PIN = LPC_PIN(0u, 20u),
   BOARD_Y_ENABLE_PIN = LPC_PIN(2u, 8u),

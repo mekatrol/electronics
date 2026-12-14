@@ -258,7 +258,7 @@ adapter. Send a single character.
 | --- | --- |
 | `y` / `Y` | Send 2,000 Y STEP pulses at nominal 1 kHz with DIR low / high. All driver enables stay at the expected inactive level. |
 | `!` | Cancel the current burst. |
-| `x` / `X` | Request a 100-step X jog at nominal 200 Hz with DIR low / high. The default build rejects powered jogs. |
+| `x` / `X` | Return a rejection reply. Powered X control is on the LCD. |
 
 The scheduler handles one byte per communication pass and replies `+` for an
 accepted command or `-` for a rejected start. Other bytes echo as before. An
@@ -271,11 +271,50 @@ The finite UART train uses a 1 ms setup interval and 20 µs high, 980 µs low.
 See [BENCH_TESTS.md](BENCH_TESTS.md#stepper-signal-and-motion-checks) for
 the capture procedure.
 
-After confirming the X module, pin mapping, active-low enable, current limit
-and safe reset and fault behavior, bit 0 of `VERIFIED_ENABLE_MASK` in
-`src/hal/stepper.c` permits X jogs in a bench build. The firmware assumes
-the module is configured externally for STEP/DIR operation. Actual rotation
-direction depends on motor wiring and driver configuration.
+### X motor test
+
+Open **Setup → X motor test** on the Mini 12864. X starts disabled on boot
+and stays disabled until you select **Enable**.
+
+Before powering the motor, identify the X driver, verify its hardware
+STEP/DIR configuration, confirm the active-low ENABLE and inactive reset/fault
+levels, and set the current limit using the instructions for that driver and
+motor. Switch off motor power before changing driver or motor wiring.
+[SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
+
+The installed X module is a BIGTREETECH TMC2209 V1.2. **Enable** sets both
+run and hold scales to 16/32 (50%) of the carrier's VREF-defined full-scale
+current over the SKR X UART route on P1.10. This is a fraction of the driver
+reference setting. The motor's rated current remains unknown. The firmware
+leaves microstepping unchanged and checks that the driver's accepted-write
+counter increased by two before energizing X. The UART setup expects node
+address 0 (MS1 and MS2 low) and the X driver UART jumper installed.
+**X driver UART error** means configuration was not confirmed and the
+driver remains disabled.
+[SKR driver UART pin map](https://github.com/MarlinFirmware/Marlin/blob/bugfix-2.1.x/Marlin/src/pins/lpc1768/pins_BTT_SKR_V1_4.h)
+[TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf)
+
+With `X_BENCH_STEPS_PER_TURN` at its default of zero, the initial unloaded jog
+is counted in pulses. The motor can
+stay connected throughout if no wiring or module jumpers need changing.
+Use the [TMC2209 V1.2 current and UART documentation](https://github.com/bigtreetech/BIGTREETECH-TMC2209-V1.2)
+to confirm how the carrier is configured before setting a current limit.
+
+1. Mark the unloaded shaft so you can see its travel.
+2. Select **Enable** and wait for **Enabled**. The driver engages without
+   sending STEP pulses.
+3. Select the desired **DIR** level, leave **Pulses: 100** selected for the
+   first test, then click **Jog**. The timer sends 100 pulses at a nominal
+   200 pulses/s. Repeat in the opposite direction.
+4. **Disable**, **Stop + disable**, and **Back** cancel a move and release X.
+   The driver holds after a completed jog until you release it.
+
+The pulse count can be edited in increments of 100. Once you know how many
+input STEP pulses make one shaft turn, set that value in
+`X_BENCH_STEPS_PER_TURN`. For example, 200 full steps at 1/16 microstepping
+is 3,200 STEP pulses per turn. The menu then presents **Turns** and
+**Run turns**. Both modes command open-loop motion. Check observed shaft
+travel against the mark.
 
 ## Program The SKR Firmware
 
