@@ -38,6 +38,11 @@ MMU FEEDER
   DISPLAY READY
 ```
 
+The LCD font lives in `src/display/display_font.c` and includes all 95
+printable ASCII characters. To replace the font, update the column bitmaps
+and, if the glyph width or spacing changes, the dimensions in
+`src/display/display_font.h`. Glyphs fit within one eight-pixel LCD page.
+
 The encoder, button, beeper and expansion SD detect pins are defined but
 unused. Runtime SD access uses the SKR onboard interface on separate pins.
 

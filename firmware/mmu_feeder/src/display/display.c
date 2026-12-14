@@ -4,37 +4,12 @@
 
 #include "board_pins.h"
 #include "display.h"
+#include "display_font.h"
 #include "gpio.h"
 #include "neopixel.h"
 
 #define DISPLAY_WIDTH_PIXELS (128u)
 #define DISPLAY_PAGE_COUNT (8u)
-#define DISPLAY_GLYPH_WIDTH_PIXELS (5u)
-#define DISPLAY_CHARACTER_ADVANCE_PIXELS (6u)
-
-typedef struct {
-  char character;
-  uint8_t columns[DISPLAY_GLYPH_WIDTH_PIXELS];
-} display_glyph_t;
-
-static display_glyph_t const display_glyphs[] = {
-    {' ', {0x00u, 0x00u, 0x00u, 0x00u, 0x00u}},
-    {'A', {0x7Eu, 0x11u, 0x11u, 0x11u, 0x7Eu}},
-    {'C', {0x3Eu, 0x41u, 0x41u, 0x41u, 0x22u}},
-    {'D', {0x7Fu, 0x41u, 0x41u, 0x22u, 0x1Cu}},
-    {'E', {0x7Fu, 0x49u, 0x49u, 0x49u, 0x41u}},
-    {'F', {0x7Fu, 0x09u, 0x09u, 0x09u, 0x01u}},
-    {'I', {0x00u, 0x41u, 0x7Fu, 0x41u, 0x00u}},
-    {'L', {0x7Fu, 0x40u, 0x40u, 0x40u, 0x40u}},
-    {'N', {0x7Fu, 0x02u, 0x04u, 0x08u, 0x7Fu}},
-    {'O', {0x3Eu, 0x41u, 0x41u, 0x41u, 0x3Eu}},
-    {'P', {0x7Fu, 0x09u, 0x09u, 0x09u, 0x06u}},
-    {'R', {0x7Fu, 0x09u, 0x19u, 0x29u, 0x46u}},
-    {'S', {0x46u, 0x49u, 0x49u, 0x49u, 0x31u}},
-    {'T', {0x01u, 0x01u, 0x7Fu, 0x01u, 0x01u}},
-    {'W', {0x3Fu, 0x40u, 0x38u, 0x40u, 0x3Fu}},
-    {'Y', {0x07u, 0x08u, 0x70u, 0x08u, 0x07u}},
-};
 
 static void display_delay(void) {
   /*
@@ -85,17 +60,6 @@ static void display_write_data(uint8_t data) {
   display_write_selected_byte(true, data);
 }
 
-static uint8_t display_glyph_column(char character, uint32_t column) {
-  for (size_t index = 0u;
-       index < (sizeof(display_glyphs) / sizeof(display_glyphs[0])); index++) {
-    if (display_glyphs[index].character == character) {
-      return display_glyphs[index].columns[column];
-    }
-  }
-
-  return 0u;
-}
-
 static void display_write_text_page(uint8_t page, uint8_t start_column,
                                     char const *text, bool inverted) {
   uint32_t current_column = 0u;
@@ -132,14 +96,13 @@ static void display_write_text_page(uint8_t page, uint8_t start_column,
     if (current_column >= start_column) {
       uint32_t const text_column = current_column - start_column;
       uint32_t const character_index =
-          text_column / DISPLAY_CHARACTER_ADVANCE_PIXELS;
-      uint32_t const glyph_column =
-          text_column % DISPLAY_CHARACTER_ADVANCE_PIXELS;
+          text_column / DISPLAY_FONT_ADVANCE_PIXELS;
+      uint32_t const glyph_column = text_column % DISPLAY_FONT_ADVANCE_PIXELS;
 
       if ((character_index < text_length) &&
-          (glyph_column < DISPLAY_GLYPH_WIDTH_PIXELS)) {
+          (glyph_column < DISPLAY_FONT_WIDTH_PIXELS)) {
         uint8_t const glyph =
-            display_glyph_column(text[character_index], glyph_column);
+            display_font_column(text[character_index], glyph_column);
         output = inverted ? (uint8_t)~glyph : glyph;
       }
     }
@@ -154,7 +117,7 @@ static void display_write_text_page(uint8_t page, uint8_t start_column,
 static void display_render_test_screen(void) {
   for (uint8_t page = 0u; page < DISPLAY_PAGE_COUNT; page++) {
     if (page == 2u) {
-      display_write_text_page(page, 16u, "MMU FEEDER", true);
+      display_write_text_page(page, 28u, "MMU FEEDER", true);
     } else if (page == 4u) {
       display_write_text_page(page, 28u, "DISPLAY READY", true);
     } else {

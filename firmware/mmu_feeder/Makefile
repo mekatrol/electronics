@@ -39,7 +39,8 @@ MMU_FEEDER_SRCS_C := src/main.c \
                     src/hal/temperature.c \
                     src/hal/spi.c \
                     src/hal/neopixel.c \
-                    src/display/display.c
+                    src/display/display.c \
+                    src/display/display_font.c
 MMU_FEEDER_SRCS_S := src/startup.s
 
 MMU_FEEDER_OBJS := $(patsubst %.c,$(MMU_FEEDER_BUILD)/%.o,$(MMU_FEEDER_SRCS_C)) \
