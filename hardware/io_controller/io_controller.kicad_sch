@@ -4586,6 +4586,26 @@
 		)
 		(uuid "1bfc8360-1740-4870-bd0e-3f33e61d1fa5")
 	)
+	(label "D1"
+		(at 228.6 44.45 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "4839cd94-cc6f-4f73-9bc1-ef19ec038a12")
+	)
+	(label "D2"
+		(at 228.6 63.5 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "90a45642-0ce7-4118-ba34-6ccd1063f9eb")
+	)
 	(label "OP3"
 		(at 210.82 82.55 0)
 		(effects
@@ -4596,6 +4616,16 @@
 		)
 		(uuid "93ac964a-04e1-4712-a7f6-f99b88fdf7cd")
 	)
+	(label "D4"
+		(at 228.6 105.41 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "989ff748-3ac2-43de-89dc-981449589426")
+	)
 	(label "OP4"
 		(at 210.82 105.41 0)
 		(effects
@@ -4605,6 +4635,16 @@
 			(justify left bottom)
 		)
 		(uuid "a780574b-430b-4b3e-9a22-967470d6e5de")
+	)
+	(label "D3"
+		(at 228.6 82.55 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "d41f3720-6a37-4518-bd2e-4ff0b885c0fc")
 	)
 	(label "OP1"
 		(at 210.82 44.45 0)
@@ -5694,7 +5734,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "TerminalBlock:TerminalBlock_Xinya_XY308-2.54-2P_1x02_P2.54mm_Horizontal"
+		(property "Footprint" "MekatrolCustom:Toponelec_TerminalBlock_TY308-2.54-02P-14-00AH"
 			(at 201.93 143.51 0)
 			(hide yes)
 			(show_name no)
