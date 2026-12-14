@@ -29,13 +29,14 @@ HOST_RUNTIME_CFLAGS := -std=c11 -Wall -Wextra -Werror -Isrc/include
 
 HOST_FEEDER_TEST := build/feeder-tests
 HOST_FEEDER_TEST_SRC := tests/test_feeder.c
-FEEDER_SRCS := src/feeder/feeder_state.c src/menu/feeder_menu.c src/menu/feeder_home.c
+FEEDER_STORAGE_SRCS := src/storage/fat_volume.c src/storage/feeder_settings.c
+FEEDER_SRCS := src/feeder/feeder_state.c src/menu/feeder_menu.c src/menu/feeder_home.c src/menu/feeder_ui.c src/menu/encoder.c
 
 MMU_FEEDER_SRCS_C := src/main.c $(FEEDER_SRCS) \
                     src/runtime/scheduler.c \
                     src/runtime/work_queue.c \
                     src/storage/sd_card.c \
-                    src/storage/fat_volume.c \
+                    $(FEEDER_STORAGE_SRCS) \
                     src/hal/clock.c \
                     src/hal/gpio.c \
                     src/hal/hal.c \
@@ -43,6 +44,7 @@ MMU_FEEDER_SRCS_C := src/main.c $(FEEDER_SRCS) \
                     src/hal/temperature.c \
                     src/hal/spi.c \
                     src/hal/neopixel.c \
+                    src/menu/feeder_panel.c \
                     src/display/display.c \
                     src/display/display_font.c
 MMU_FEEDER_SRCS_S := src/startup.s
@@ -104,9 +106,9 @@ test: $(HOST_RUNTIME_TEST) $(HOST_FEEDER_TEST)
 	$(HOST_RUNTIME_TEST)
 	$(HOST_FEEDER_TEST)
 
-$(HOST_FEEDER_TEST): $(HOST_FEEDER_TEST_SRC) $(FEEDER_SRCS) src/include/feeder_state.h src/include/feeder_menu.h src/include/feeder_home.h src/include/feeder_filament.h
+$(HOST_FEEDER_TEST): $(HOST_FEEDER_TEST_SRC) $(FEEDER_SRCS) $(FEEDER_STORAGE_SRCS) src/include/feeder_state.h src/include/feeder_menu.h src/include/feeder_home.h src/include/feeder_ui.h src/include/encoder.h src/include/feeder_filament.h src/include/feeder_settings.h src/include/sd_card.h src/include/fat_volume.h
 	$(call make_output_dir)
-	$(HOST_CC) $(HOST_RUNTIME_CFLAGS) $(HOST_FEEDER_TEST_SRC) $(FEEDER_SRCS) -o $@
+	$(HOST_CC) $(HOST_RUNTIME_CFLAGS) $(HOST_FEEDER_TEST_SRC) $(FEEDER_SRCS) $(FEEDER_STORAGE_SRCS) -o $@
 
 $(HOST_RUNTIME_TEST): $(HOST_RUNTIME_SRCS)
 	$(call make_output_dir)

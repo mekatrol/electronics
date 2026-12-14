@@ -18,6 +18,14 @@ static const char *const color_labels[FEEDER_COLOR_COUNT] = {
     "Blue", "Purple", "Pink", "Brown", "Clear", "Multi", "Other",
 };
 
+const char *feeder_material_label(feeder_material_t material) {
+  return material_labels[material];
+}
+
+const char *feeder_color_label(feeder_color_t color) {
+  return color_labels[color];
+}
+
 static void put_text(char *column, const char *text, uint8_t width) {
   while (width > 0 && *text != '\0') {
     *column++ = *text++;
@@ -40,8 +48,8 @@ void feeder_home_line(const feeder_controller_t *controller, uint8_t page,
     line[0] = (char)('1' + channel);
     put_text(line + 2, presence_labels[filament->presence], 1);
     put_text(line + 4, state_labels[controller->channels[channel]], 5);
-    put_text(line + 10, material_labels[filament->material], 4);
-    put_text(line + 15, color_labels[filament->color], 6);
+    put_text(line + 10, feeder_material_label(filament->material), 4);
+    put_text(line + 15, feeder_color_label(filament->color), 6);
   } else if (page == FEEDER_CHANNEL_COUNT + 2u) {
     put_text(line, "Y=Loaded  -=Unloaded", FEEDER_HOME_COLUMNS);
   } else if (page == FEEDER_CHANNEL_COUNT + 1u) {

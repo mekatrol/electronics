@@ -2,7 +2,8 @@
 
 #include "clock.h"
 #include "display.h"
-#include "feeder_home.h"
+#include "feeder_panel.h"
+#include "feeder_settings.h"
 #include "hal.h"
 #include "scheduler.h"
 #include "sd_card.h"
@@ -22,15 +23,9 @@ static void service_communication(void) {
   }
 }
 
-static void service_storage(void) { sd_card_service(); }
-
-static void service_display(void) {
-  static uint8_t page;
-  char line[FEEDER_HOME_COLUMNS + 1u];
-  feeder_home_line(&feeder, page, line);
-  display_module_write_text_page(page, line, page == 0u);
-  page = (page + 1u) % DISPLAY_PAGE_COUNT;
-  display_module_run_feedback_tasks();
+static void service_storage(void) {
+  sd_card_service();
+  feeder_settings_service(&feeder);
 }
 
 static void service_health(void) {
@@ -44,7 +39,8 @@ int main(void) {
       {service_control, 10u, 0u, 1u, true},
       {service_communication, 1u, 0u, 2u, true},
       {service_storage, 10u, 0u, 5u, true},
-      {service_display, 30u, 0u, 6u, true},
+      {feeder_panel_input, 1u, 0u, 3u, true},
+      {feeder_panel_display, 10u, 0u, 6u, true},
       {service_health, 100u, 0u, 0u, true},
   };
   runtime_scheduler_t scheduler = {tasks,
@@ -58,6 +54,7 @@ int main(void) {
   temperature_initialize();
   sd_card_initialize();
   display_module_initialize_hardware();
+  feeder_panel_initialize(&feeder);
   runtime_scheduler_initialize(&scheduler, hal_milliseconds());
   hal_initialize_watchdog();
   hal_enable_interrupts();

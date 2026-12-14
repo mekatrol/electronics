@@ -3,9 +3,8 @@
 Board bring-up firmware for the BIGTREETECH SKR 1.4 Turbo (LPC1769) and Mini
 12864 V1.0. The firmware initializes the board clock, GPIO, SysTick and watchdog,
 and runs a cooperative scheduler. It services UART0 diagnostic loopback, the
-onboard temperature ADC, the onboard SD interface and the LCD. FAT32 mount and
-root-sector read routines are present in the source. The startup path services
-SD card initialization.
+onboard temperature ADC, the onboard SD interface and the LCD. The startup path initializes the onboard SD card and loads feeder settings
+from FAT32 when a settings file is present.
 
 Motor control, filament sensing, preload, MMU interaction and USB CDC are
 unimplemented. Physical verification is tracked in [BENCH_TESTS.md](BENCH_TESTS.md).
@@ -30,35 +29,43 @@ bring-up.
 
 The driver uses software SPI mode 3 and a UC1701 initialization sequence.
 It sets the LCD electronic volume to `0x3F` and sets three NeoPixels to dim
-white at startup. The home screen refreshes one LCD page every 30 ms and shows
-all five channels. For example, a channel with confirmed loaded filament might
-show PETG and Orange:
+white at startup. The home screen shows all five channels, and the encoder
+moves the selection marked by `<`. Turn the wheel to move in either direction
+with wraparound. Press it on a channel number to open that feeder's menu.
 
-```text
-# L State Type Color
-1 ? Idle  -    -
-2 Y Idle  PETG Orange
-3 - Idle  -    -
-4 ? Idle  -    -
-5 ? Idle  -    -
-?=Load status unknown
-Y=Loaded  -=Unloaded
+- **Load** and **Unload** record manual filament status and return to the home
+  screen. They do not move motors or verify filament presence.
+- **Material type** and **Material color** open a value picker. Turn the wheel
+  to cycle through values and press to save the selected value.
+- **Back** returns home.
+
+Each feeder defaults to **Unloaded**, **PLA**, and **Black**. Unloading from
+the menu preserves the chosen material and color. The LCD bottom row reports
+SD loading and save status.
+
+### SD settings setup
+
+Use the onboard SKR slot. Before first use, create a 512-byte zero-filled
+`FEEDER.CFG` in the root of a FAT32 card. The firmware updates that file in
+place and requires its directory entry in the first root sector. On a freshly
+formatted card, copy it first, then copy any firmware update. Run this command
+with Python 3 in a scratch directory to create the initial file.
+
+```sh
+python3 -c "from pathlib import Path; Path('FEEDER.CFG').open('xb').write(bytes(512))"
 ```
 
-Each channel starts with unknown filament presence. The control service can
-report presence, material and color with `feeder_report_filament()`. Reporting
-unloaded clears the displayed spool metadata. Returning to Idle does not
-change presence. Material names follow the [Prusa Buddy filament presets](https://github.com/prusa3d/Prusa-Firmware-Buddy/blob/master/src/common/filament.hpp).
-Colors are shown by name on the monochrome LCD. Sensor reporting and on-device
-spool metadata entry are pending the hardware integration.
+Power down before removing or inserting the card. Once the LCD shows
+`SD saved`, the card has reported that the write is complete. Without a
+usable settings file, edits still work in RAM and the LCD reports that the save
+is unavailable. The firmware uses defaults if the record fails validation.
 
 The LCD font lives in `src/display/display_font.c` and includes all 95
 printable ASCII characters. To replace the font, update the column bitmaps
 and, if the glyph width or spacing changes, the dimensions in
 `src/include/display_font.h`. Glyphs fit within one eight-pixel LCD page.
 
-The encoder, button, beeper and expansion SD detect pins are defined but
-unused. Runtime SD access uses the SKR onboard interface on separate pins.
+The beeper and expansion SD detect pins are defined but unused. Runtime SD access uses the SKR onboard interface on separate pins.
 
 | Function | SKR EXP pin | LPC1769 pin |
 |---|---:|---:|
@@ -372,8 +379,9 @@ For example, a status action can use every state and a settings action can
 require Idle. Both are disabled during Load or Unload. The public headers live
 under `src/include/`.
 
-Run `make test` to verify the menu and state transitions on the host. The
-firmware build compiles both modules. TODO: verify on hardware the Phase 2
-bench checks and Phase 3 encoder and display behavior before connecting the
-interactive menu to the encoder and LCD. Physical motion, sensor-driven completion, and
-fault handling still require the feeder control and commissioning work.
+Run `make test` to verify the rotary navigation, manual filament settings,
+FAT32 settings read/write against a simulated card, and controller state
+transitions. The hardware-independent operation API is available for later
+motor and sensor integration. TODO: verify the Phase 2 bench checks and Phase
+3 encoder, display and settings behavior on hardware. Physical motion and
+sensor-driven completion require feeder control and commissioning.

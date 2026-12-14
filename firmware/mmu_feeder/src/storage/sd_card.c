@@ -12,6 +12,9 @@
 static sd_card_state_t state;
 static uint8_t initialization_step;
 static bool high_capacity;
+static uint8_t initialization_attempts;
+static uint8_t write_polls;
+static sd_write_state_t write_state;
 
 static uint8_t command(uint8_t index, uint32_t argument, uint8_t crc) {
   uint8_t response = 0xFFu;
@@ -42,11 +45,28 @@ void sd_card_initialize(void) {
   spi_initialize_sd();
   state = SD_CARD_INITIALIZING;
   initialization_step = 0u;
+  initialization_attempts = 0u;
+  write_state = SD_WRITE_IDLE;
   high_capacity = false;
 }
 
 void sd_card_service(void) {
   uint8_t response;
+  if (write_state == SD_WRITE_BUSY) {
+    if (spi_transfer(0xFFu) == 0xFFu) {
+      deselect();
+      response = command(13u, 0u, 0x01u);
+      uint8_t status = spi_transfer(0xFFu);
+      deselect();
+      write_state = (response == 0u && status == 0u) ? SD_WRITE_DONE
+                                                     : SD_WRITE_ERROR;
+    } else if (++write_polls == 100u) {
+      deselect();
+      state = SD_CARD_ERROR;
+      write_state = SD_WRITE_ERROR;
+    }
+    return;
+  }
   if (state != SD_CARD_INITIALIZING) {
     return;
   }
@@ -91,9 +111,29 @@ void sd_card_service(void) {
   response = command(41u, 0x40000000u, 0x01u);
   deselect();
   if (response == 0u) {
-    high_capacity = true;
+    response = command(58u, 0u, 0x01u);
+    uint8_t ocr = spi_transfer(0xFFu);
+    for (uint8_t index = 0u; index < 3u; ++index) {
+      (void)spi_transfer(0xFFu);
+    }
+    deselect();
+    if (response != 0u || (ocr & 0x80u) == 0u) {
+      state = SD_CARD_ERROR;
+      return;
+    }
+    high_capacity = (ocr & 0x40u) != 0u;
+    if (!high_capacity) {
+      response = command(16u, SD_BLOCK_SIZE, 0x01u);
+      deselect();
+      if (response != 0u) {
+        state = SD_CARD_ERROR;
+        return;
+      }
+    }
     spi_set_slow(false);
     state = SD_CARD_READY;
+  } else if (response != 1u || ++initialization_attempts == 150u) {
+    state = SD_CARD_ERROR;
   }
 }
 
@@ -101,7 +141,7 @@ sd_card_state_t sd_card_state(void) { return state; }
 
 bool sd_card_read_block(uint32_t block, uint8_t *destination) {
   uint16_t timeout = 0xFFFFu;
-  if (state != SD_CARD_READY) {
+  if (state != SD_CARD_READY || write_state == SD_WRITE_BUSY) {
     return false;
   }
   if (command(17u, high_capacity ? block : block * SD_BLOCK_SIZE, 0x01u) !=
@@ -122,4 +162,37 @@ bool sd_card_read_block(uint32_t block, uint8_t *destination) {
   (void)spi_transfer(0xFFu);
   deselect();
   return true;
+}
+
+sd_write_state_t sd_card_write_state(void) { return write_state; }
+
+bool sd_card_start_write(uint32_t block, const uint8_t *source) {
+  if (state != SD_CARD_READY || write_state == SD_WRITE_BUSY ||
+      (!high_capacity && block > UINT32_MAX / SD_BLOCK_SIZE)) {
+    return false;
+  }
+  if (command(24u, high_capacity ? block : block * SD_BLOCK_SIZE, 0x01u) != 0u) {
+    deselect();
+    return false;
+  }
+  (void)spi_transfer(0xFFu);
+  (void)spi_transfer(0xFEu);
+  for (uint16_t index = 0u; index < SD_BLOCK_SIZE; ++index) {
+    (void)spi_transfer(source[index]);
+  }
+  (void)spi_transfer(0xFFu);
+  (void)spi_transfer(0xFFu);
+  for (uint8_t attempt = 0; attempt < SD_RESPONSE_ATTEMPTS; ++attempt) {
+    uint8_t reply = spi_transfer(0xFFu);
+    if ((reply & 0x11u) == 0x01u) {
+      if ((reply & 0x1Fu) == 0x05u) {
+        write_polls = 0u;
+        write_state = SD_WRITE_BUSY;
+        return true;
+      }
+      break;
+    }
+  }
+  deselect();
+  return false;
 }
