@@ -36,14 +36,15 @@ typedef enum {
 } feeder_backlight_t;
 
 /* Store current in 1/32 fractions of the driver's reference limit and
- * jog length in groups of 100 STEP rising edges. The current ceiling
- * preserves the previous X bench limit until motor ratings are confirmed.
+ * jog length in groups of 100 STEP rising edges. Full scale uses the
+ * carrier's hardware reference voltage and sense resistors.
  */
 enum {
-  FEEDER_CURRENT_MIN = 1u, /* Lowest nonzero hardware scale. */
-  FEEDER_CURRENT_MAX = 16u, /* 50% of the analog reference limit. */
-  FEEDER_CURRENT_DEFAULT = FEEDER_CURRENT_MAX,
+  FEEDER_CURRENT_MIN = 0u, /* Zero keeps the driver disabled. */
+  FEEDER_CURRENT_HARDWARE_MIN = 1u, /* Smallest nonzero TMC2209 scale. */
   FEEDER_CURRENT_DIVISOR = 32u, /* Number of TMC2209 current scale levels. */
+  FEEDER_CURRENT_MAX = FEEDER_CURRENT_DIVISOR, /* Full hardware reference. */
+  FEEDER_CURRENT_DEFAULT = 28u, /* Startup and SD reset scale from the shaft stall check. */
   FEEDER_JOG_PULSES_PER_UNIT = 100u, /* Encoder adjustment increment. */
   FEEDER_JOG_MIN = 1u, /* Start at the shortest bench jog. */
   FEEDER_JOG_MAX = 20u, /* 2000 pulses keeps the move bounded. */

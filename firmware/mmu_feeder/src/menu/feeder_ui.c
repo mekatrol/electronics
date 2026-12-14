@@ -114,13 +114,13 @@ static const char motor_current[] = "Max current ";
 static const char motor_pulses[] = "Jog steps ";
 static const char motor_unverified[] = "Driver unverified";
 static const char motor_rejected[] = "Request refused";
+static const char motor_zero_current[] = "Current is zero";
 static const char motor_configuring[] = "Setting current";
 static const char motor_uart_failed[] = "Driver UART error";
 static const char motor_running[] = "Moving";
 static const char motor_edit[] = "Turn, press to save";
 static const char motor_enabled[] = "Enabled";
 static const char motor_disabled[] = "Stepper disabled";
-static const char motor_disable_to_edit[] = "Disable to edit";
 
 /* Backlight captions follow the order of the saved color enum. */
 static const char *const backlight_colors[FEEDER_BACKLIGHT_COUNT] = {
@@ -276,17 +276,23 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
                      ? FEEDER_UI_STEPPER_DISABLE : FEEDER_UI_STEPPER_ENABLE;
         case STEPPER_CURRENT:
         case STEPPER_JOG_COUNT: {
-          /* Freeze edits during motion. Change current only with the hold
-           * released so the saved scale corresponds to the next enable.
+          /* Freeze jog-length edits while a move or enable is in progress.
+           * A current edit can open immediately by releasing the driver.
            */
-          if (ui->stepper_running || ui->stepper_configuring ||
-              (ui->value == STEPPER_CURRENT && ui->stepper_enabled)) {
+          bool const editing_current = ui->value == STEPPER_CURRENT;
+          if (!editing_current && (ui->stepper_running || ui->stepper_configuring)) {
             break;
           }
-          uint8_t *setting = ui->value == STEPPER_CURRENT ? &motor->current : &motor->jog;
+          uint8_t *setting = editing_current ? &motor->current : &motor->jog;
           if (!ui->stepper_editing) {
             ui->stepper_preview = *setting;
             ui->stepper_editing = true;
+            /* Cancel a pending enable or release an active hold before the
+             * operator changes the scale. The next explicit Enable applies it.
+             */
+            if (editing_current && (ui->stepper_enabled || ui->stepper_configuring)) {
+              return FEEDER_UI_STEPPER_DISABLE;
+            }
           } else {
             /* Commit on the second click and skip a redundant card write. */
             ui->stepper_editing = false;
@@ -484,7 +490,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     }
     selected = page == ui->value + UI_FIRST_CONTENT_PAGE;
   } else if (ui->screen == FEEDER_UI_STEPPER) {
-    uint16_t numeric_value = 0u; /* Nonzero for either parameter row. */
+    uint16_t numeric_value = 0u; /* Populated by either parameter row. */
     /* Scroll one row when the Y-only scope entry is highlighted. Keep the
      * title fixed and translate each visible content page to its row.
      */
@@ -505,11 +511,12 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
         } else if (ui->stepper_uart_failed) {
           label = motor_uart_failed;
         } else if (ui->stepper_rejected) {
-          label = motor_rejected;
+          label = ui->controller->stepper[ui->channel].current == FEEDER_CURRENT_MIN
+                      ? motor_zero_current : motor_rejected;
         } else if (ui->stepper_running) {
           label = motor_running;
         } else if (ui->stepper_enabled) {
-          label = ui->value == STEPPER_CURRENT ? motor_disable_to_edit : motor_enabled;
+          label = motor_enabled;
         } else {
           label = motor_disabled;
         }
@@ -546,7 +553,8 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     /* Render the two short numeric rows in place. The fixed prefixes,
      * four-digit pulse count and current fraction fit within 21 columns.
      */
-    if (numeric_value != 0u) {
+    if (row_page == STEPPER_CURRENT + UI_FIRST_CONTENT_PAGE ||
+        row_page == STEPPER_JOG_COUNT + UI_FIRST_CONTENT_PAGE) {
       char *out = line;
       while (*label != '\0') {
         *out++ = *label++;

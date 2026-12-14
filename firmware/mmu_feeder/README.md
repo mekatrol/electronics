@@ -60,7 +60,7 @@ an unpartitioned volume or a primary MBR partition. Open **Setup** below
 Feeder 5 and select **Initialise SD card**. Turn the wheel from **Cancel** to
 **Reset and save**, then press to create a missing `FEEDER.CFG` or reset an
 existing settings record to **Unloaded**, **PLA**, and **Black** for all five
-feeders, a **White** backlight, and each stepper’s defaults of **16/32**
+feeders, a **Blue** backlight, and each stepper’s defaults of **28/32**
 current and **100** jog pulses. The card keeps its format and other files.
 Wait for `SD initialised` before removing power. Creation needs a free data
 cluster and a free slot in the existing root directory.
@@ -287,11 +287,12 @@ jumpers, ENABLE polarity and current limits on those sockets before
 qualifying them for powered operation. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
 
 - **Max current** sets the run and hold limit as a fraction of the carrier’s
-  VREF-defined full-scale current. The range is **1/32–16/32**, with the
-  previous X limit of **16/32 (50%)** as the default and ceiling. The actual
+  VREF-defined full-scale current. The range is **0/32–32/32**, with
+  **28/32** as the default. **0/32** keeps the driver disabled. The actual
   motor current depends on the carrier’s reference voltage and sense
-  resistors. With the driver disabled, press the row, turn to adjust and press
-  again to save. [TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf)
+  resistors. Press the row, turn to adjust and press again to save. Opening
+  the editor stops an active jog, cancels any pending enable and releases the
+  driver. Select **Enable** to apply the saved limit. [TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf)
 - **Jog steps** sets **100–2,000 STEP pulses** in increments of 100. Press,
   turn and press again to save. Mechanical travel depends on the motor and
   input microstep settings.

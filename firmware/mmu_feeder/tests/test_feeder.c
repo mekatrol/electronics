@@ -354,7 +354,7 @@ static void test_panel(void) {
   controller.backlight = FEEDER_BACKLIGHT_CYAN;
   /* Different settings on both ends of the array verify per-feeder layout. */
   controller.stepper[0].current = FEEDER_CURRENT_MIN;
-  controller.stepper[4].current = 8u;
+  controller.stepper[4].current = FEEDER_CURRENT_MAX;
   controller.stepper[4].jog = FEEDER_JOG_MAX;
   feeder_settings_changed();
   feeder_settings_service(&controller);
@@ -368,7 +368,7 @@ static void test_panel(void) {
   assert(settings_sector[TEST_VERSION_OFFSET] == 3u);
   assert(settings_sector[TEST_MOTOR_ONE_OFFSET] == FEEDER_CURRENT_MIN);
   assert(settings_sector[TEST_MOTOR_ONE_OFFSET + TEST_MOTOR_JOG_FIELD] == FEEDER_JOG_MIN);
-  assert(settings_sector[TEST_MOTOR_FIVE_OFFSET] == 8u);
+  assert(settings_sector[TEST_MOTOR_FIVE_OFFSET] == FEEDER_CURRENT_MAX);
   assert(settings_sector[TEST_MOTOR_FIVE_OFFSET + TEST_MOTOR_JOG_FIELD] == FEEDER_JOG_MAX);
   assert(settings_sector[19] == FEEDER_BACKLIGHT_CYAN);
   assert(settings_sector[16] == FEEDER_FILAMENT_LOADED);
@@ -663,22 +663,57 @@ int main(void) {
   assert(!feeder_ui_line(&panel_ui, 0u, setup_line));
   assert(strcmp(setup_line, "Driver UART error") == 0);
 
-  /* Current previews stay out of the controller until clicked. A held
-   * driver cannot accept a new current until it is disabled.
+  /* A current click while jogging enters the editor and requests release.
+   * Current previews stay out of the controller until the save click.
    */
   feeder_ui_move(&panel_ui, true);
   panel_ui.stepper_enabled = true;
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
-  assert(!panel_ui.stepper_editing);
+  panel_ui.stepper_running = true;
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
+  assert(panel_ui.stepper_editing);
   panel_ui.stepper_enabled = false;
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
-  feeder_ui_move(&panel_ui, false);
+  panel_ui.stepper_running = false;
+  feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_line(&panel_ui, 3u, setup_line));
-  assert(strcmp(setup_line, "Max current 15/32") == 0);
+  assert(strcmp(setup_line, "Max current 29/32") == 0);
   assert(menu_controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
-  assert(menu_controller.stepper[4].current == FEEDER_CURRENT_DEFAULT - 1u);
+  assert(menu_controller.stepper[4].current == FEEDER_CURRENT_DEFAULT + 1u);
   assert(menu_controller.stepper[0].current == FEEDER_CURRENT_DEFAULT);
+
+  /* A current click during the UART exchange cancels the pending enable
+   * as it opens the editor. Closing without a change needs no SD write.
+   */
+  panel_ui.stepper_configuring = true;
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
+  assert(panel_ui.stepper_editing);
+  panel_ui.stepper_configuring = false;
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(!panel_ui.stepper_editing);
+
+  /* The editor must reach full scale and clamp there when the knob keeps
+   * turning. Committing it must retain the selected feeder's exact value.
+   */
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  for (uint8_t scale = FEEDER_CURRENT_DEFAULT + 1u; scale <= FEEDER_CURRENT_MAX; ++scale) {
+    feeder_ui_move(&panel_ui, true);
+  }
+  assert(feeder_ui_line(&panel_ui, 3u, setup_line));
+  assert(strcmp(setup_line, "Max current 32/32") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
+  assert(menu_controller.stepper[4].current == FEEDER_CURRENT_MAX);
+
+  /* Zero is a selectable current. Check that it renders as 0/32 and
+   * stays selected when the knob keeps turning toward lower values.
+   */
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  for (uint8_t scale = FEEDER_CURRENT_MIN; scale <= FEEDER_CURRENT_MAX; ++scale) {
+    feeder_ui_move(&panel_ui, false);
+  }
+  assert(feeder_ui_line(&panel_ui, 3u, setup_line));
+  assert(strcmp(setup_line, "Max current 0/32") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
+  assert(menu_controller.stepper[4].current == FEEDER_CURRENT_MIN);
 
   /* Check that knob turns stop at the two jog limits, then verify each
    * jog row's electrical direction and the stop action.

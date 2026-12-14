@@ -183,10 +183,12 @@ bool tmc2209_supported(stepper_channel_t channel) {
 
 bool tmc2209_configure(stepper_channel_t channel, uint8_t current) {
   /* Reject unsupported sockets before driving their UART GPIO. The check
-   * also prevents an invalid index or current register encoding.
+   * also prevents an invalid index or current register encoding. A zero
+   * setting keeps the driver disabled because the scale register starts
+   * at 1/32, encoded as field value zero.
    */
   if (!tmc2209_supported(channel) || stage != CONFIG_IDLE ||
-      hal_fault_latched() || current < FEEDER_CURRENT_MIN ||
+      hal_fault_latched() || current < FEEDER_CURRENT_HARDWARE_MIN ||
       current > FEEDER_CURRENT_MAX) {
     return false;
   }

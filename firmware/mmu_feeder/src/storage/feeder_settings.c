@@ -1,6 +1,6 @@
 /* Store panel preferences, filament metadata and stepper limits in one
- * sector of FEEDER.CFG. The FAT layer supplies the file location and the SD layer
- * moves sectors. A version byte and CRC let this module recognize its own
+ * sector of FEEDER.CFG. The FAT layer supplies the file location and the SD
+ * layer moves sectors. A version byte and CRC let this module recognize its own
  * records and detect corruption.
  */
 
@@ -55,18 +55,22 @@ static bool dirty;
 static bool saving;
 static const char *status = message_sd_starting;
 static const feeder_filament_t defaults = {
-    FEEDER_FILAMENT_UNLOADED, FEEDER_MATERIAL_PLA, FEEDER_COLOR_BLACK,
+    FEEDER_FILAMENT_UNLOADED,
+    FEEDER_MATERIAL_PLA,
+    FEEDER_COLOR_BLACK,
 };
 /* Use the same safe startup values for reset and pre-stepper records. */
 static const feeder_stepper_settings_t stepper_defaults = {
-    FEEDER_CURRENT_DEFAULT, FEEDER_JOG_MIN,
+    FEEDER_CURRENT_DEFAULT,
+    FEEDER_JOG_MIN,
 };
 static const uint8_t signature[] = {'M', 'M', 'U'};
 /* The disk format uses explicit byte offsets so its layout does not depend
  * on the compiler's padding or enum sizes.
  */
 enum {
-  /* Original format with the checksum immediately after the filament records. */
+  /* Original format with the checksum immediately after the filament records.
+   */
   SETTINGS_VERSION_LEGACY = 1u,
   /* Version two added the backlight byte. Version three adds motor settings. */
   SETTINGS_VERSION_BACKLIGHT = 2u,
@@ -84,14 +88,16 @@ enum {
   /* Byte stride between adjacent channel records. */
   FILAMENT_RECORD_BYTES = 3u,
   /* Version two stores the backlight enum after the final channel record. */
-  BACKLIGHT_OFFSET = FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
+  BACKLIGHT_OFFSET =
+      FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
   /* The old version-two checksum byte now starts the motor records. */
   STEPPER_OFFSET = BACKLIGHT_OFFSET + 1u,
   STEPPER_CURRENT_FIELD = 0u, /* Current in 1/32 units. */
-  STEPPER_JOG_FIELD = 1u, /* Jog length in groups of 100 STEP pulses. */
-  STEPPER_RECORD_BYTES = 2u, /* Byte stride between motor records. */
+  STEPPER_JOG_FIELD = 1u,     /* Jog length in groups of 100 STEP pulses. */
+  STEPPER_RECORD_BYTES = 2u,  /* Byte stride between motor records. */
   /* Cover all preceding bytes including both motor fields per feeder. */
-  CHECKSUM_OFFSET = STEPPER_OFFSET + STEPPER_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
+  CHECKSUM_OFFSET =
+      STEPPER_OFFSET + STEPPER_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
   /* Process eight bits for each byte mixed into the checksum. */
   SETTINGS_CRC_BITS = 8u,
   /* The outgoing bit determines whether to apply the polynomial. */
@@ -110,7 +116,7 @@ void feeder_settings_defaults(feeder_controller_t *controller) {
     controller->filament[i] = defaults;
     controller->stepper[i] = stepper_defaults;
   }
-  controller->backlight = FEEDER_BACKLIGHT_WHITE;
+  controller->backlight = FEEDER_BACKLIGHT_BLUE;
 }
 
 /* An eight-bit cyclic redundancy check (CRC) uses polynomial 0x07 to detect
@@ -122,8 +128,9 @@ static uint8_t checksum(uint8_t length) {
   for (uint8_t i = 0; i < length; ++i) {
     crc ^= record[i];
     for (uint8_t bit = 0; bit < SETTINGS_CRC_BITS; ++bit) {
-      crc = (uint8_t)((crc << 1u) ^ ((crc & SETTINGS_CRC_HIGH_BIT)
-                                     ? SETTINGS_CRC_POLYNOMIAL : 0u));
+      crc = (uint8_t)((crc << 1u) ^
+                      ((crc & SETTINGS_CRC_HIGH_BIT) ? SETTINGS_CRC_POLYNOMIAL
+                                                     : 0u));
     }
   }
   return crc;
@@ -162,10 +169,13 @@ static bool restore(feeder_controller_t *controller) {
    */
   bool const legacy = record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY;
   bool const has_stepper = record[VERSION_OFFSET] == SETTINGS_VERSION;
-  uint8_t const checksum_offset = legacy ? BACKLIGHT_OFFSET :
-      (has_stepper ? CHECKSUM_OFFSET : STEPPER_OFFSET);
-  uint8_t const backlight = legacy ? FEEDER_BACKLIGHT_WHITE : record[BACKLIGHT_OFFSET];
-  if (!has_signature() || record[checksum_offset] != checksum(checksum_offset) ||
+  uint8_t const checksum_offset =
+      legacy ? BACKLIGHT_OFFSET
+             : (has_stepper ? CHECKSUM_OFFSET : STEPPER_OFFSET);
+  uint8_t const backlight =
+      legacy ? FEEDER_BACKLIGHT_WHITE : record[BACKLIGHT_OFFSET];
+  if (!has_signature() ||
+      record[checksum_offset] != checksum(checksum_offset) ||
       backlight >= FEEDER_BACKLIGHT_COUNT) {
     return false;
   }
@@ -176,14 +186,15 @@ static bool restore(feeder_controller_t *controller) {
   /* Validate all on-card values before changing any runtime settings.
    */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
-    const uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
+    const uint8_t *fields =
+        record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
     const uint8_t *motor = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
     motors[i] = stepper_defaults;
     if (has_stepper) {
       motors[i].current = motor[STEPPER_CURRENT_FIELD];
       motors[i].jog = motor[STEPPER_JOG_FIELD];
-      if (motors[i].current < FEEDER_CURRENT_MIN ||
-          motors[i].current > FEEDER_CURRENT_MAX ||
+      /* Zero is a valid saved current and keeps the driver disabled. */
+      if (motors[i].current > FEEDER_CURRENT_MAX ||
           motors[i].jog < FEEDER_JOG_MIN || motors[i].jog > FEEDER_JOG_MAX) {
         return false;
       }
@@ -201,11 +212,15 @@ static bool restore(feeder_controller_t *controller) {
    * have passed validation.
    */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
-    const uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
+    const uint8_t *fields =
+        record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
     controller->stepper[i] = motors[i];
-    controller->filament[i].presence = (feeder_filament_presence_t)fields[FILAMENT_PRESENCE_FIELD];
-    controller->filament[i].material = (feeder_material_t)fields[FILAMENT_MATERIAL_FIELD];
-    controller->filament[i].color = (feeder_color_t)fields[FILAMENT_COLOR_FIELD];
+    controller->filament[i].presence =
+        (feeder_filament_presence_t)fields[FILAMENT_PRESENCE_FIELD];
+    controller->filament[i].material =
+        (feeder_material_t)fields[FILAMENT_MATERIAL_FIELD];
+    controller->filament[i].color =
+        (feeder_color_t)fields[FILAMENT_COLOR_FIELD];
   }
   controller->backlight = (feeder_backlight_t)backlight;
   return true;
@@ -239,17 +254,17 @@ static bool read_settings(uint32_t *block, const char **error) {
       return true;
     }
     switch (fat_volume_mount(&volume)) {
-      case FAT_MOUNT_READ_ERROR:
-        *error = message_sd_boot_read_failed;
-        return true;
-      case FAT_MOUNT_UNSUPPORTED:
-        *error = message_use_fat16_or_fat32;
-        return true;
-      case FAT_MOUNT_INVALID:
-        *error = message_invalid_fat_volume;
-        return true;
-      case FAT_MOUNT_OK:
-        break;
+    case FAT_MOUNT_READ_ERROR:
+      *error = message_sd_boot_read_failed;
+      return true;
+    case FAT_MOUNT_UNSUPPORTED:
+      *error = message_use_fat16_or_fat32;
+      return true;
+    case FAT_MOUNT_INVALID:
+      *error = message_invalid_fat_volume;
+      return true;
+    case FAT_MOUNT_OK:
+      break;
     }
     /* Reset the saved cursor and free-slot information for the new search.
      */
@@ -265,23 +280,23 @@ static bool read_settings(uint32_t *block, const char **error) {
       fat_volume_find_settings_block(&volume, &directory_search, block);
   searching = result == FAT_SETTINGS_SEARCHING;
   switch (result) {
-    case FAT_SETTINGS_SEARCHING:
-      return false;
-    case FAT_SETTINGS_MISSING:
-      settings_missing = true;
-      *error = message_feeder_cfg_missing;
-      break;
-    case FAT_SETTINGS_INVALID:
-      *error = message_check_feeder_cfg;
-      break;
-    case FAT_SETTINGS_FOUND:
-      if (!initializing && !sd_card_read_block(*block, record)) {
-        *error = message_sd_read_failed;
-      }
-      break;
-    case FAT_SETTINGS_READ_ERROR:
+  case FAT_SETTINGS_SEARCHING:
+    return false;
+  case FAT_SETTINGS_MISSING:
+    settings_missing = true;
+    *error = message_feeder_cfg_missing;
+    break;
+  case FAT_SETTINGS_INVALID:
+    *error = message_check_feeder_cfg;
+    break;
+  case FAT_SETTINGS_FOUND:
+    if (!initializing && !sd_card_read_block(*block, record)) {
       *error = message_sd_read_failed;
-      break;
+    }
+    break;
+  case FAT_SETTINGS_READ_ERROR:
+    *error = message_sd_read_failed;
+    break;
   }
   return true;
 }
@@ -366,20 +381,20 @@ void feeder_settings_service(feeder_controller_t *controller) {
     creating = false;
     initializing = false;
     switch (result) {
-      case FAT_CREATE_DONE:
-        dirty = false;
-        feeder_settings_defaults(controller);
-        status = message_sd_initialised;
-        break;
-      case FAT_CREATE_NO_SLOT:
-        status = message_sd_root_full;
-        break;
-      case FAT_CREATE_NO_SPACE:
-        status = message_sd_card_full;
-        break;
-      default:
-        status = message_sd_create_failed;
-        break;
+    case FAT_CREATE_DONE:
+      dirty = false;
+      feeder_settings_defaults(controller);
+      status = message_sd_initialised;
+      break;
+    case FAT_CREATE_NO_SLOT:
+      status = message_sd_root_full;
+      break;
+    case FAT_CREATE_NO_SPACE:
+      status = message_sd_card_full;
+      break;
+    default:
+      status = message_sd_create_failed;
+      break;
     }
     return;
   }
@@ -405,8 +420,9 @@ void feeder_settings_service(feeder_controller_t *controller) {
    */
   if (!loaded) {
     loaded = true;
-    status = error ? error :
-        (restore(controller) ? message_sd_settings_loaded : message_using_defaults);
+    status = error ? error
+                   : (restore(controller) ? message_sd_settings_loaded
+                                          : message_using_defaults);
     return;
   }
   /* A missing file can proceed only during explicit initialization. Other
@@ -438,8 +454,8 @@ void feeder_settings_service(feeder_controller_t *controller) {
   }
   record[VERSION_OFFSET] = SETTINGS_VERSION;
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
-    const feeder_filament_t *filament = initializing ? &defaults :
-        &controller->filament[i];
+    const feeder_filament_t *filament =
+        initializing ? &defaults : &controller->filament[i];
     uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
     fields[FILAMENT_PRESENCE_FIELD] = (uint8_t)filament->presence;
     fields[FILAMENT_MATERIAL_FIELD] = (uint8_t)filament->material;
@@ -448,14 +464,14 @@ void feeder_settings_service(feeder_controller_t *controller) {
     /* Encode each motor separately so editing one feeder preserves the
      * preferences of its neighbors.
      */
-    const feeder_stepper_settings_t *motor = initializing ? &stepper_defaults :
-        &controller->stepper[i];
+    const feeder_stepper_settings_t *motor =
+        initializing ? &stepper_defaults : &controller->stepper[i];
     uint8_t *motor_fields = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
     motor_fields[STEPPER_CURRENT_FIELD] = motor->current;
     motor_fields[STEPPER_JOG_FIELD] = motor->jog;
   }
-  record[BACKLIGHT_OFFSET] = initializing ? FEEDER_BACKLIGHT_WHITE :
-      (uint8_t)controller->backlight;
+  record[BACKLIGHT_OFFSET] =
+      initializing ? FEEDER_BACKLIGHT_WHITE : (uint8_t)controller->backlight;
   record[CHECKSUM_OFFSET] = checksum(CHECKSUM_OFFSET);
   /* Ask the FAT layer to allocate and publish the file only when the
    * explicit reset is creating a new record.
