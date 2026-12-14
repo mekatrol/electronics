@@ -5,22 +5,58 @@
 #include <stdint.h>
 
 typedef struct {
-  uint32_t partition_start_block;
   uint32_t fat_start_block;
   uint32_t data_start_block;
+  uint32_t fat_sectors;
+  uint32_t fsinfo_block;
+  uint32_t root_start_block;
   uint32_t root_cluster;
   uint32_t cluster_count;
-  uint32_t sectors_per_fat;
-  uint16_t bytes_per_sector;
+  uint16_t root_sectors;
   uint8_t sectors_per_cluster;
-  uint8_t fat_count;
-  bool mounted;
+  uint8_t fat_copies;
+  bool fat16;
 } fat_volume_t;
 
-bool fat_volume_mount(fat_volume_t *volume);
-bool fat_volume_read_root_sector(const fat_volume_t *volume,
-                                 uint8_t *destination);
+typedef enum {
+  FAT_MOUNT_OK,
+  FAT_MOUNT_READ_ERROR,
+  FAT_MOUNT_UNSUPPORTED,
+  FAT_MOUNT_INVALID
+} fat_mount_result_t;
 
-bool fat_volume_find_settings_block(const fat_volume_t *volume, uint32_t *block);
+fat_mount_result_t fat_volume_mount(fat_volume_t *volume);
+typedef enum {
+  FAT_SETTINGS_SEARCHING,
+  FAT_SETTINGS_FOUND,
+  FAT_SETTINGS_MISSING,
+  FAT_SETTINGS_INVALID,
+  FAT_SETTINGS_READ_ERROR
+} fat_settings_result_t;
+
+typedef struct {
+  uint32_t cluster;
+  uint32_t clusters_visited;
+  uint32_t free_block;
+  uint16_t sector;
+  uint16_t free_offset;
+  uint8_t free_marker;
+} fat_directory_search_t;
+
+fat_settings_result_t fat_volume_find_settings_block(
+    const fat_volume_t *volume, fat_directory_search_t *search, uint32_t *block);
+
+typedef enum {
+  FAT_CREATE_WORKING,
+  FAT_CREATE_DONE,
+  FAT_CREATE_NO_SLOT,
+  FAT_CREATE_NO_SPACE,
+  FAT_CREATE_ERROR
+} fat_create_result_t;
+
+/* Begin once after a completed search reports FAT_SETTINGS_MISSING. */
+void fat_volume_begin_create(void);
+fat_create_result_t fat_volume_service_create(const fat_volume_t *volume,
+    const fat_directory_search_t *search, const uint8_t *record);
 
 #endif

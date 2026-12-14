@@ -20,7 +20,13 @@ provided.
 With motor power disconnected, verify both wheel directions, one menu step
 per detent, one action per press, and wraparound on the home screen and feeder
 menus. Check Load, Unload, Material type and Material color on each feeder.
-Use a provisioned SD card and power-cycle after the LCD shows `SD saved` to
+Start with a formatted FAT16 or FAT32 card without a settings file. Confirm
+**Setup → Initialise SD card** (below Feeder 5) creates `FEEDER.CFG`, preserves other files, and reports
+`SD initialised`. Change feeder settings, confirm initialization again, then
+power-cycle to check that all five sets of defaults persist. Verify that
+**Cancel** preserves the settings. Power-cycle after the LCD shows `SD saved` to
 verify that each feeder restores its own settings. Repeat with a blank
 settings file and with no card to check defaults and visible save failures.
+Measure the onboard SD clock during initialization and transfers to verify
+400 kHz and 15 MHz respectively.
 TODO: verify on hardware.

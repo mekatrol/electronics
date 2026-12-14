@@ -49,40 +49,134 @@ static uint8_t settings_sector[512] = {
 static sd_card_state_t card_state = SD_CARD_INITIALIZING;
 static sd_write_state_t write_state;
 static unsigned writes;
+static bool later_root_sector;
+static bool settings_missing;
+static uint8_t settings_attributes;
+static bool fat16_partition;
+static bool boot_read_failed;
+static bool create_fixture;
+static uint8_t create_root[512];
+static uint8_t create_fat[2][512];
+static uint8_t create_fsinfo[512];
+static uint32_t create_write_order[5];
+static unsigned create_writes;
+
+static uint8_t *create_fixture_sector(uint32_t block) {
+  switch (block) {
+    case 1: return create_fsinfo;
+    case 32: return create_fat[0];
+    case 800: return create_fat[1];
+    case 1568: return create_root;
+    case 1569: return settings_sector;
+    default: return NULL;
+  }
+}
+
+void sd_card_initialize(void) { card_state = SD_CARD_READY; }
 
 sd_card_state_t sd_card_state(void) { return card_state; }
 sd_write_state_t sd_card_write_state(void) { return write_state; }
 
 bool sd_card_read_block(uint32_t block, uint8_t *destination) {
   memset(destination, 0, 512);
+  if (create_fixture && block != 0u) {
+    uint8_t *source = create_fixture_sector(block);
+    assert(source);
+    memcpy(destination, source, 512);
+    return true;
+  }
   switch (block) {
     case 0: {
+      if (boot_read_failed) {
+        return false;
+      }
+      if (fat16_partition) {
+        destination[466] = 0x0Eu; /* Second MBR entry. */
+        destination[470] = 1u;
+        destination[474] = 0x88u;
+        destination[475] = 0x13u; /* 5000 sectors. */
+        destination[510] = 0x55u;
+        destination[511] = 0xAAu;
+        return true;
+      }
       const uint8_t boot[] = {
-          [12] = 2, [13] = 1, [14] = 32, [16] = 1,
+          [0] = 0xEB, [12] = 2, [13] = 1, [14] = 32, [16] = 1,
           [32] = 0x40, [33] = 0x0D, [34] = 1,
           [37] = 3, [44] = 2, [510] = 0x55, [511] = 0xAA,
       };
       memcpy(destination, boot, sizeof(boot));
+      if (create_fixture) {
+        destination[16] = 2u;
+        destination[48] = 1u;
+      } else if (later_root_sector) {
+        destination[13] = 2u;
+        destination[34] = 2u;
+      }
       return true;
     }
+    case 1: {
+      const uint8_t boot[] = {
+          [0] = 0xEB, [12] = 2, [13] = 1, [14] = 1, [16] = 1,
+          [17] = 16, [19] = 0x88, [20] = 0x13, [22] = 20,
+          [510] = 0x55, [511] = 0xAA,
+      };
+      memcpy(destination, boot, sizeof(boot));
+      return fat16_partition;
+    }
+    case 2:
+      memset(destination + 4, 0xFF, 2);
+      return fat16_partition;
+    case 22:
+      memcpy(destination, "FEEDER  CFG", 11);
+      destination[26] = 2u;
+      destination[29] = 2u;
+      return fat16_partition;
+    case 23:
+      memcpy(destination, settings_sector, 512);
+      return fat16_partition;
     case 32:
       memset(destination + 12, 0xFF, 4);
       return true;
     case 800:
-      memcpy(destination, "FEEDER  CFG", 11);
-      destination[26] = 3;
-      destination[29] = 2;
-      return true;
+      if (later_root_sector) {
+        memset(destination, 0xE5, 512);
+        return true;
+      }
+      break;
     case 801:
+      if (later_root_sector) {
+        break;
+      }
       memcpy(destination, settings_sector, 512);
       return true;
+    case 802:
+      memcpy(destination, settings_sector, 512);
+      return true;
+    default:
+      return false;
   }
-  return false;
+  if (!settings_missing) {
+    memcpy(destination, "FEEDER  CFG", 11);
+    destination[11] = settings_attributes;
+    destination[26] = 3;
+    destination[29] = 2;
+  }
+  return true;
 }
 
 bool sd_card_start_write(uint32_t block, const uint8_t *source) {
-  assert(block == 801u);
-  memcpy(settings_sector, source, sizeof(settings_sector));
+  if (create_fixture) {
+    uint8_t *destination = create_fixture_sector(block);
+    assert(destination);
+    if (create_writes < 5u) {
+      create_write_order[create_writes] = block;
+    }
+    ++create_writes;
+    memcpy(destination, source, 512);
+  } else {
+    assert(block == (fat16_partition ? 23u : (later_root_sector ? 802u : 801u)));
+    memcpy(settings_sector, source, sizeof(settings_sector));
+  }
   ++writes;
   write_state = SD_WRITE_BUSY;
   return true;
@@ -126,9 +220,10 @@ static void test_panel(void) {
   assert(controller.filament[4].color == FEEDER_COLOR_ORANGE);
 
   feeder_ui_move(&ui, false);
-  assert(ui.channel == 4);
+  assert(ui.channel == FEEDER_CHANNEL_COUNT);
   feeder_ui_move(&ui, true);
   assert(ui.channel == 0);
+  feeder_ui_move(&ui, false);
   feeder_ui_move(&ui, false);
   assert(!feeder_ui_press(&ui));
   char line[FEEDER_HOME_COLUMNS + 1u];
@@ -137,6 +232,8 @@ static void test_panel(void) {
   feeder_ui_move(&ui, false);
   feeder_ui_line(&ui, 5, line);
   assert(strcmp(line, ">Back") == 0);
+  feeder_ui_line(&ui, 6, line);
+  assert(line[0] == '\0');
   feeder_ui_move(&ui, true);
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui));
@@ -168,10 +265,151 @@ static void test_panel(void) {
   write_state = SD_WRITE_DONE;
   feeder_settings_service(&controller);
   assert(strcmp(feeder_settings_status(), "SD saved") == 0);
+
+  controller.filament[4].color = FEEDER_COLOR_ORANGE;
+  feeder_settings_changed();
+  feeder_settings_service(&controller);
+  assert(writes == 2u);
+  settings_sector[18] = FEEDER_COLOR_YELLOW;
+  write_state = SD_WRITE_DONE;
+  feeder_settings_service(&controller);
+  assert(strcmp(feeder_settings_status(), "SD save failed") == 0);
+
+  feeder_settings_changed();
+  feeder_settings_service(&controller);
+  assert(writes == 3u);
+  controller.filament[4].color = FEEDER_COLOR_BLACK;
+  feeder_settings_changed();
+  write_state = SD_WRITE_ERROR;
+  feeder_settings_service(&controller);
+  assert(writes == 3u);
+  assert(strcmp(feeder_settings_status(), "SD save pending") == 0);
+  feeder_settings_service(&controller);
+  assert(writes == 4u);
+  assert(settings_sector[18] == FEEDER_COLOR_BLACK);
+  write_state = SD_WRITE_DONE;
+  feeder_settings_service(&controller);
+  assert(strcmp(feeder_settings_status(), "SD saved") == 0);
+
+  later_root_sector = true;
+  settings_missing = true;
+  feeder_settings_changed();
+  feeder_settings_service(&controller);
+  assert(strcmp(feeder_settings_status(), "SD save pending") == 0);
+  feeder_settings_service(&controller);
+  assert(strcmp(feeder_settings_status(), "FEEDER.CFG missing") == 0);
+  assert(writes == 4u);
+
+  settings_missing = false;
+  settings_attributes = 1u;
+  feeder_settings_changed();
+  feeder_settings_service(&controller);
+  feeder_settings_service(&controller);
+  assert(strcmp(feeder_settings_status(), "Check FEEDER.CFG") == 0);
+  assert(writes == 4u);
+
+  settings_attributes = 0u;
+  feeder_settings_changed();
+  feeder_settings_service(&controller);
+  feeder_settings_service(&controller);
+  assert(writes == 5u);
+  write_state = SD_WRITE_DONE;
+  feeder_settings_service(&controller);
+  assert(strcmp(feeder_settings_status(), "SD saved") == 0);
+
+  fat16_partition = true;
+  feeder_settings_changed();
+  feeder_settings_service(&controller);
+  assert(writes == 6u);
+  write_state = SD_WRITE_DONE;
+  feeder_settings_service(&controller);
+  assert(strcmp(feeder_settings_status(), "SD saved") == 0);
+
+  boot_read_failed = true;
+  feeder_settings_changed();
+  feeder_settings_service(&controller);
+  assert(writes == 6u);
+  assert(strcmp(feeder_settings_status(), "SD boot read failed") == 0);
+
+  boot_read_failed = false;
+  memset(settings_sector, 0x55, sizeof(settings_sector));
+  feeder_settings_initialize_card();
+  feeder_settings_service(&controller);
+  assert(feeder_settings_loading());
+  feeder_settings_service(&controller);
+  assert(writes == 7u);
+  assert(controller.filament[4].presence == FEEDER_FILAMENT_LOADED);
+  write_state = SD_WRITE_DONE;
+  feeder_settings_service(&controller);
+  assert(strcmp(feeder_settings_status(), "SD initialised") == 0);
+  assert(!feeder_settings_loading());
+  assert(controller.filament[4].presence == FEEDER_FILAMENT_UNLOADED);
+  assert(controller.filament[4].material == FEEDER_MATERIAL_PLA);
+  assert(controller.filament[4].color == FEEDER_COLOR_BLACK);
+
+  create_fixture = true;
+  fat16_partition = false;
+  memcpy(create_root, "OLD     TXT", 11);
+  memcpy(create_fat[0] + 8, "\xFF\xFF\xFF\x0F", 4);
+  memcpy(create_fat[1] + 8, "\xFF\xFF\xFF\x0F", 4);
+  memcpy(create_fsinfo, "RRaA", 4);
+  memcpy(create_fsinfo + 484, "rrAa", 4);
+  create_fsinfo[510] = 0x55u;
+  create_fsinfo[511] = 0xAAu;
+  feeder_settings_initialize_card();
+  for (unsigned i = 0u; i < 40u && feeder_settings_loading(); ++i) {
+    if (write_state == SD_WRITE_BUSY) {
+      write_state = SD_WRITE_DONE;
+    }
+    feeder_settings_service(&controller);
+  }
+  assert(strcmp(feeder_settings_status(), "SD initialised") == 0);
+  const uint32_t expected_order[] = {1, 1569, 800, 32, 1568};
+  assert(create_writes == 5u);
+  assert(memcmp(create_write_order, expected_order, sizeof(expected_order)) == 0);
+  assert(create_fsinfo[488] == 0xFFu && create_fsinfo[492] == 0xFFu);
+  assert(memcmp(create_root, "OLD     TXT", 11) == 0);
+  assert(memcmp(create_root + 32, "FEEDER  CFG", 11) == 0);
+  assert(create_root[32 + 26] == 3u && create_root[32 + 29] == 2u);
+  assert(memcmp(create_fat[0], create_fat[1], 512) == 0);
+  assert(create_fat[0][12] == 0xFFu && create_fat[0][15] == 0x0Fu);
+  assert(settings_sector[16] == FEEDER_FILAMENT_UNLOADED);
+
+  controller.filament[4].color = FEEDER_COLOR_YELLOW;
+  feeder_settings_changed();
+  feeder_settings_service(&controller);
+  assert(create_writes == 6u);
+  write_state = SD_WRITE_DONE;
+  feeder_settings_service(&controller);
+  assert(strcmp(feeder_settings_status(), "SD saved") == 0);
+  assert(settings_sector[18] == FEEDER_COLOR_YELLOW);
 }
 
 int main(void) {
   test_home();
+  feeder_controller_t menu_controller = {0};
+  feeder_ui_t panel_ui = {.controller = &menu_controller, .channel = 4u};
+  char setup_line[FEEDER_HOME_COLUMNS + 1u];
+  feeder_ui_move(&panel_ui, true);
+  feeder_ui_line(&panel_ui, 6u, setup_line);
+  assert(strncmp(setup_line, " <Setup", 7u) == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_line(&panel_ui, 0u, setup_line);
+  assert(strcmp(setup_line, "Setup") == 0);
+  feeder_ui_line(&panel_ui, 1u, setup_line);
+  assert(strcmp(setup_line, ">Initialise SD card") == 0);
+
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(panel_ui.screen == FEEDER_UI_SETUP);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_INITIALIZE_SD);
+  assert(panel_ui.screen == FEEDER_UI_SETUP);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(panel_ui.screen == FEEDER_UI_HOME);
+  assert(panel_ui.channel == FEEDER_CHANNEL_COUNT);
   test_panel();
   feeder_controller_t controller = {0};
   unsigned calls = 0;

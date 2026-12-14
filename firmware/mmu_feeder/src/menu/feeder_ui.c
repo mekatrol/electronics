@@ -5,6 +5,8 @@ static const char *const options[] = {
 };
 
 enum { LOAD, UNLOAD, MATERIAL, COLOR, BACK };
+enum { SETUP_INITIALIZE_SD, SETUP_BACK };
+static const char *const setup_options[] = {"Initialise SD card", "Back"};
 
 static uint8_t move(uint8_t value, uint8_t first, uint8_t last, bool forward) {
   if (forward) {
@@ -16,7 +18,7 @@ static uint8_t move(uint8_t value, uint8_t first, uint8_t last, bool forward) {
 void feeder_ui_move(feeder_ui_t *ui, bool forward) {
   switch (ui->screen) {
     case FEEDER_UI_HOME:
-      ui->channel = move(ui->channel, 0, FEEDER_CHANNEL_COUNT - 1u, forward);
+      ui->channel = move(ui->channel, 0, FEEDER_CHANNEL_COUNT, forward);
       break;
     case FEEDER_UI_MENU:
       ui->option = move(ui->option, LOAD, BACK, forward);
@@ -24,6 +26,12 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
     case FEEDER_UI_MATERIAL:
       ui->value = move(ui->value, FEEDER_MATERIAL_PLA,
                        FEEDER_MATERIAL_COUNT - 1u, forward);
+      break;
+    case FEEDER_UI_SETUP:
+      ui->option = move(ui->option, SETUP_INITIALIZE_SD, SETUP_BACK, forward);
+      break;
+    case FEEDER_UI_SD_CONFIRM:
+      ui->value = forward;
       break;
     case FEEDER_UI_COLOR:
       ui->value = move(ui->value, FEEDER_COLOR_BLACK,
@@ -33,23 +41,44 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
 }
 
 /* Load and unload record manual filament status during board bring-up. */
-bool feeder_ui_press(feeder_ui_t *ui) {
-  feeder_filament_t *filament = &ui->controller->filament[ui->channel];
+feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
   switch (ui->screen) {
     case FEEDER_UI_HOME:
-      ui->option = LOAD;
-      ui->screen = FEEDER_UI_MENU;
-      return false;
+      if (ui->channel == FEEDER_CHANNEL_COUNT) {
+        ui->option = SETUP_INITIALIZE_SD;
+        ui->screen = FEEDER_UI_SETUP;
+      } else {
+        ui->option = LOAD;
+        ui->screen = FEEDER_UI_MENU;
+      }
+      return FEEDER_UI_NO_CHANGE;
+    case FEEDER_UI_SETUP:
+      if (ui->option == SETUP_BACK) {
+        ui->screen = FEEDER_UI_HOME;
+      } else {
+        ui->value = 0u;
+        ui->screen = FEEDER_UI_SD_CONFIRM;
+      }
+      return FEEDER_UI_NO_CHANGE;
+    case FEEDER_UI_SD_CONFIRM:
+      ui->screen = FEEDER_UI_SETUP;
+      return ui->value ? FEEDER_UI_INITIALIZE_SD : FEEDER_UI_NO_CHANGE;
     case FEEDER_UI_MATERIAL:
-      filament->material = (feeder_material_t)ui->value;
-      ui->screen = FEEDER_UI_MENU;
-      return true;
     case FEEDER_UI_COLOR:
-      filament->color = (feeder_color_t)ui->value;
-      ui->screen = FEEDER_UI_MENU;
-      return true;
     case FEEDER_UI_MENU:
       break;
+  }
+
+  feeder_filament_t *filament = &ui->controller->filament[ui->channel];
+  if (ui->screen == FEEDER_UI_MATERIAL) {
+    filament->material = (feeder_material_t)ui->value;
+    ui->screen = FEEDER_UI_MENU;
+    return FEEDER_UI_SAVE;
+  }
+  if (ui->screen == FEEDER_UI_COLOR) {
+    filament->color = (feeder_color_t)ui->value;
+    ui->screen = FEEDER_UI_MENU;
+    return FEEDER_UI_SAVE;
   }
 
   switch (ui->option) {
@@ -58,7 +87,7 @@ bool feeder_ui_press(feeder_ui_t *ui) {
       filament->presence = ui->option == LOAD ? FEEDER_FILAMENT_LOADED
                                              : FEEDER_FILAMENT_UNLOADED;
       ui->screen = FEEDER_UI_HOME;
-      return true;
+      return FEEDER_UI_SAVE;
     case MATERIAL:
       ui->value = filament->material ? filament->material : FEEDER_MATERIAL_PLA;
       ui->screen = FEEDER_UI_MATERIAL;
@@ -71,7 +100,7 @@ bool feeder_ui_press(feeder_ui_t *ui) {
       ui->screen = FEEDER_UI_HOME;
       break;
   }
-  return false;
+  return FEEDER_UI_NO_CHANGE;
 }
 
 void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
@@ -86,6 +115,13 @@ void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
 
   line[0] = '\0';
   if (page == 0u) {
+    if (ui->screen == FEEDER_UI_SETUP || ui->screen == FEEDER_UI_SD_CONFIRM) {
+      const char title[] = "Setup";
+      for (uint8_t i = 0; i < sizeof(title); ++i) {
+        line[i] = title[i];
+      }
+      return;
+    }
     const char title[] = "Feeder ";
     for (uint8_t i = 0; i < sizeof(title) - 1u; ++i) {
       line[i] = title[i];
@@ -100,6 +136,19 @@ void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
   if (ui->screen == FEEDER_UI_MENU && page <= BACK + 1u) {
     label = options[page - 1u];
     selected = page == ui->option + 1u;
+  } else if (ui->screen == FEEDER_UI_SETUP) {
+    if (page > SETUP_BACK + 1u) {
+      return;
+    }
+    label = setup_options[page - 1u];
+    selected = page == ui->option + 1u;
+  } else if (ui->screen == FEEDER_UI_SD_CONFIRM) {
+    switch (page) {
+      case 1u: label = "Reset all 5 feeders?"; break;
+      case 2u: label = "Cancel"; selected = !ui->value; break;
+      case 3u: label = "Reset and save"; selected = ui->value; break;
+      default: return;
+    }
   } else if (ui->screen != FEEDER_UI_MENU && page == 1u) {
     label = options[ui->option];
   } else if (ui->screen != FEEDER_UI_MENU && page == 2u) {

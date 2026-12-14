@@ -50,9 +50,7 @@ void feeder_home_line(const feeder_controller_t *controller, uint8_t page,
     put_text(line + 4, state_labels[controller->channels[channel]], 5);
     put_text(line + 10, feeder_material_label(filament->material), 4);
     put_text(line + 15, feeder_color_label(filament->color), 6);
-  } else if (page == FEEDER_CHANNEL_COUNT + 2u) {
-    put_text(line, "Y=Loaded  -=Unloaded", FEEDER_HOME_COLUMNS);
   } else if (page == FEEDER_CHANNEL_COUNT + 1u) {
-    put_text(line, "?=Load status unknown", FEEDER_HOME_COLUMNS);
+    put_text(line + 2, "Setup", FEEDER_HOME_COLUMNS - 2u);
   }
 }

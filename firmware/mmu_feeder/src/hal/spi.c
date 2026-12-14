@@ -14,7 +14,9 @@
 
 void spi_initialize_sd(void) {
   PCONP |= 1u << 10u;
-  PCLKSEL0 = (PCLKSEL0 & ~(3u << 20u)) | (1u << 20u);
+  /* SSP1 uses CCLK / 2 (60 MHz with the 120 MHz core clock). */
+  PCLKSEL0 = (PCLKSEL0 & ~(3u << 20u)) | (2u << 20u);
+  SSP1CR1 = 0u;
   PINSEL0 = (PINSEL0 & ~((3u << 14u) | (3u << 16u) | (3u << 18u))) |
             (2u << 14u) | (2u << 16u) | (2u << 18u);
   SSP1CR0 = 7u;

@@ -4,7 +4,7 @@ Board bring-up firmware for the BIGTREETECH SKR 1.4 Turbo (LPC1769) and Mini
 12864 V1.0. The firmware initializes the board clock, GPIO, SysTick and watchdog,
 and runs a cooperative scheduler. It services UART0 diagnostic loopback, the
 onboard temperature ADC, the onboard SD interface and the LCD. The startup path initializes the onboard SD card and loads feeder settings
-from FAT32 when a settings file is present.
+from FAT16 or FAT32 when a settings file is present.
 
 Motor control, filament sensing, preload, MMU interaction and USB CDC are
 unimplemented. Physical verification is tracked in [BENCH_TESTS.md](BENCH_TESTS.md).
@@ -32,6 +32,7 @@ It sets the LCD electronic volume to `0x3F` and sets three NeoPixels to dim
 white at startup. The home screen shows all five channels, and the encoder
 moves the selection marked by `<`. Turn the wheel to move in either direction
 with wraparound. Press it on a channel number to open that feeder's menu.
+Select **Setup** below Feeder 5 to open the shared settings menu.
 
 - **Load** and **Unload** record manual filament status and return to the home
   screen. They do not move motors or verify filament presence.
@@ -45,20 +46,41 @@ SD loading and save status.
 
 ### SD settings setup
 
-Use the onboard SKR slot. Before first use, create a 512-byte zero-filled
-`FEEDER.CFG` in the root of a FAT32 card. The firmware updates that file in
-place and requires its directory entry in the first root sector. On a freshly
-formatted card, copy it first, then copy any firmware update. Run this command
-with Python 3 in a scratch directory to create the initial file.
+Use the onboard SKR slot with a FAT16 or FAT32 card. The firmware supports
+an unpartitioned volume or a primary MBR partition. Open **Setup** below
+Feeder 5 and select **Initialise SD card**. Turn the wheel from **Cancel** to
+**Reset and save**, then press to create a missing `FEEDER.CFG` or reset an
+existing settings record to **Unloaded**, **PLA**, and **Black** for all five
+feeders. The card keeps its format and other files. Wait for `SD initialised`
+before removing power. Creation needs a free data cluster and a free slot in
+the existing root directory.
 
-```sh
-python3 -c "from pathlib import Path; Path('FEEDER.CFG').open('xb').write(bytes(512))"
-```
+Power down before removing or inserting the card. The firmware starts the
+onboard card in SPI mode at 400 kHz and switches to 15 MHz after initialization.
+Load, Unload, and confirmations in the material and color pickers queue a
+save of all five feeders. The LCD shows `SD saved` after the card reports
+completion and the firmware reads back and verifies the written sector.
+`SD init failed` indicates that the card did not initialize at boot. Edits
+still work in RAM if the card or settings file is unavailable. The firmware
+uses defaults if the record fails validation.
 
-Power down before removing or inserting the card. Once the LCD shows
-`SD saved`, the card has reported that the write is complete. Without a
-usable settings file, edits still work in RAM and the LCD reports that the save
-is unavailable. The firmware uses defaults if the record fails validation.
+- `SD boot read failed` means the firmware could not read the card’s first
+  sector or the partition’s boot sector. Try reseating the card with power off.
+- `Use FAT16 or FAT32` means the card layout is unsupported. A card formatted
+  as exFAT or partitioned with GPT needs a compatible layout for settings.
+- `Invalid FAT volume` means the firmware read the boot data but its FAT
+  geometry or signature failed validation.
+- `FEEDER.CFG missing` means the settings file has yet to be created.
+  Choose **Setup → Initialise SD card**.
+- `Check FEEDER.CFG` means the file has an unexpected size or allocation,
+  is read-only, or contains unrecognized settings data. Initialization can
+  reset a writable 512-byte settings file with unrecognized data.
+- `SD root full` or `SD card full` means creation needs a free directory
+  entry or data cluster, respectively.
+- `SD create failed` means firmware could not complete and verify creation.
+  If a write failed or power was lost during creation, check the volume
+  for filesystem errors before retrying.
+- `SD read failed` means the card initialized but a settings-sector read failed.
 
 The LCD font lives in `src/display/display_font.c` and includes all 95
 printable ASCII characters. To replace the font, update the column bitmaps

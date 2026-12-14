@@ -1,20 +1,32 @@
+#include <stddef.h>
+
 #include "fat_volume.h"
 #include "feeder_settings.h"
 #include "sd_card.h"
 
 static uint8_t record[512];
+static uint8_t readback[sizeof(record)];
+static uint32_t saving_block;
+static fat_volume_t volume;
+static fat_directory_search_t directory_search;
+static bool initialize_requested;
+static bool initializing;
+static bool creating;
+static bool settings_missing;
+static bool searching;
 static bool loaded;
 static bool dirty;
 static bool saving;
 static const char *status = "SD starting";
+static const feeder_filament_t defaults = {
+    FEEDER_FILAMENT_UNLOADED, FEEDER_MATERIAL_PLA, FEEDER_COLOR_BLACK,
+};
 static const uint8_t signature[] = {'M', 'M', 'U', 1u};
 #define CHECKSUM_OFFSET (sizeof(signature) + 3u * FEEDER_CHANNEL_COUNT)
 
 void feeder_settings_defaults(feeder_controller_t *controller) {
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
-    controller->filament[i].presence = FEEDER_FILAMENT_UNLOADED;
-    controller->filament[i].material = FEEDER_MATERIAL_PLA;
-    controller->filament[i].color = FEEDER_COLOR_BLACK;
+    controller->filament[i] = defaults;
   }
 }
 
@@ -69,11 +81,68 @@ static bool restore(feeder_controller_t *controller) {
   return true;
 }
 
-static bool read_settings(uint32_t *block) {
-  fat_volume_t volume;
-  return fat_volume_mount(&volume) &&
-         fat_volume_find_settings_block(&volume, block) &&
-         sd_card_read_block(*block, record);
+static bool verify_saved_record(void) {
+  if (!sd_card_read_block(saving_block, readback)) {
+    return false;
+  }
+  for (uint16_t i = 0; i < sizeof(record); ++i) {
+    if (readback[i] != record[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* Return false while there are more directory sectors to search. */
+static bool read_settings(uint32_t *block, const char **error) {
+  *error = NULL;
+  settings_missing = false;
+  if (!searching) {
+    if (sd_card_state() != SD_CARD_READY) {
+      *error = "SD init failed";
+      return true;
+    }
+    switch (fat_volume_mount(&volume)) {
+      case FAT_MOUNT_READ_ERROR:
+        *error = "SD boot read failed";
+        return true;
+      case FAT_MOUNT_UNSUPPORTED:
+        *error = "Use FAT16 or FAT32";
+        return true;
+      case FAT_MOUNT_INVALID:
+        *error = "Invalid FAT volume";
+        return true;
+      case FAT_MOUNT_OK:
+        break;
+    }
+    directory_search.cluster = 0u;
+    directory_search.clusters_visited = 0u;
+    directory_search.sector = 0u;
+    directory_search.free_block = 0u;
+  }
+  fat_settings_result_t result =
+      fat_volume_find_settings_block(&volume, &directory_search, block);
+  searching = result == FAT_SETTINGS_SEARCHING;
+  switch (result) {
+    case FAT_SETTINGS_SEARCHING:
+      return false;
+    case FAT_SETTINGS_MISSING:
+      settings_missing = true;
+      *error = "FEEDER.CFG missing";
+      break;
+    case FAT_SETTINGS_INVALID:
+      *error = "Check FEEDER.CFG";
+      break;
+    case FAT_SETTINGS_FOUND:
+      if (!initializing && !sd_card_read_block(*block, record)) {
+        *error = "SD read failed";
+      }
+      break;
+    case FAT_SETTINGS_READ_ERROR:
+      *error = "SD read failed";
+      break;
+  }
+  return true;
 }
 
 void feeder_settings_changed(void) {
@@ -81,7 +150,14 @@ void feeder_settings_changed(void) {
   status = "SD save pending";
 }
 
-bool feeder_settings_loading(void) { return !loaded; }
+void feeder_settings_initialize_card(void) {
+  initialize_requested = true;
+  status = "SD init pending";
+}
+
+bool feeder_settings_loading(void) {
+  return !loaded || initialize_requested || initializing;
+}
 
 const char *feeder_settings_status(void) { return status; }
 
@@ -93,46 +169,122 @@ void feeder_settings_service(feeder_controller_t *controller) {
       return;
     }
     saving = false;
-    if (write != SD_WRITE_DONE) {
-      dirty = false;
-      status = "SD save failed";
-      return;
-    }
-    status = dirty ? "SD save pending" : "SD saved";
-  }
-
-  if (!loaded) {
-    if (sd_card_state() == SD_CARD_INITIALIZING) {
-      return;
-    }
-    loaded = true;
-    if (read_settings(&block)) {
-      status = restore(controller) ? "SD settings loaded" : "Using defaults";
+    bool verified = write == SD_WRITE_DONE && verify_saved_record();
+    if (initializing) {
+      initializing = false;
+      if (verified) {
+        feeder_settings_defaults(controller);
+      }
+      status = verified ? "SD initialised" : "SD reset failed";
+    } else if (initialize_requested) {
+      status = "SD init pending";
+    } else if (dirty) {
+      status = "SD save pending";
     } else {
-      status = "SD settings missing";
+      status = verified ? "SD saved" : "SD save failed";
     }
     return;
   }
-  if (!dirty) {
+
+  if (initialize_requested) {
+    initialize_requested = false;
+    initializing = true;
+    dirty = false;
+    searching = false;
+    sd_card_initialize();
+    status = "SD initialising";
     return;
   }
-  dirty = false;
-
-  /* Re-resolve the file before writing so a stale sector is never reused. */
-  if (!read_settings(&block) || (!has_signature() && !blank_record())) {
-    status = "SD save unavailable";
+  if (creating) {
+    fat_create_result_t result =
+        fat_volume_service_create(&volume, &directory_search, record);
+    if (result == FAT_CREATE_WORKING) {
+      return;
+    }
+    creating = false;
+    initializing = false;
+    switch (result) {
+      case FAT_CREATE_DONE:
+        dirty = false;
+        feeder_settings_defaults(controller);
+        status = "SD initialised";
+        break;
+      case FAT_CREATE_NO_SLOT:
+        status = "SD root full";
+        break;
+      case FAT_CREATE_NO_SPACE:
+        status = "SD card full";
+        break;
+      default:
+        status = "SD create failed";
+        break;
+    }
     return;
+  }
+  if (!loaded || initializing) {
+    sd_card_state_t card = sd_card_state();
+    if (card == SD_CARD_INITIALIZING || card == SD_CARD_UNINITIALIZED) {
+      return;
+    }
+  } else if (!dirty) {
+    return;
+  }
+
+  /* Resolve the directory entry again before each save. */
+  const char *error;
+  if (!read_settings(&block, &error)) {
+    return;
+  }
+  if (!loaded) {
+    loaded = true;
+    status = error ? error :
+        (restore(controller) ? "SD settings loaded" : "Using defaults");
+    return;
+  }
+  if (error && !(initializing && settings_missing)) {
+    dirty = false;
+    initializing = false;
+    status = error;
+    return;
+  }
+  if (!initializing && !has_signature() && !blank_record()) {
+    dirty = false;
+    status = "Check FEEDER.CFG";
+    return;
+  }
+  if (initializing) {
+    for (uint16_t i = 0u; i < sizeof(record); ++i) {
+      record[i] = 0u;
+    }
   }
   for (uint8_t i = 0; i < sizeof(signature); ++i) {
     record[i] = signature[i];
   }
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
+    const feeder_filament_t *filament = initializing ? &defaults :
+        &controller->filament[i];
     uint8_t *fields = record + sizeof(signature) + 3u * i;
-    fields[0] = (uint8_t)controller->filament[i].presence;
-    fields[1] = (uint8_t)controller->filament[i].material;
-    fields[2] = (uint8_t)controller->filament[i].color;
+    fields[0] = (uint8_t)filament->presence;
+    fields[1] = (uint8_t)filament->material;
+    fields[2] = (uint8_t)filament->color;
   }
   record[CHECKSUM_OFFSET] = checksum();
-  saving = sd_card_start_write(block, record);
+  if (initializing && settings_missing) {
+    fat_volume_begin_create();
+    creating = true;
+    saving = false;
+    status = "Creating FEEDER.CFG";
+    return;
+  }
+  if (!initializing) {
+    dirty = false;
+  }
+  saving_block = block;
+  saving = sd_card_start_write(saving_block, record);
   status = saving ? "SD saving" : "SD save failed";
+  if (!saving) {
+    initializing = false;
+  } else if (initializing) {
+    dirty = false;
+  }
 }

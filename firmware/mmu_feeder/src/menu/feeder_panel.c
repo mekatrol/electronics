@@ -34,8 +34,15 @@ void feeder_panel_input(void) {
     feeder_ui_move(&ui, direction > 0);
   }
   if (click && !feeder_settings_loading()) {
-    if (feeder_ui_press(&ui)) {
-      feeder_settings_changed();
+    switch (feeder_ui_press(&ui)) {
+      case FEEDER_UI_SAVE:
+        feeder_settings_changed();
+        break;
+      case FEEDER_UI_INITIALIZE_SD:
+        feeder_settings_initialize_card();
+        break;
+      case FEEDER_UI_NO_CHANGE:
+        break;
     }
     page = 0u;
   }
