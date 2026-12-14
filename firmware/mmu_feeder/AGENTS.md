@@ -33,6 +33,9 @@ or a completed bench test.
 
 ## Phase 1 - Project and build
 
+The Phase 1 Linux build exit check is recorded in [README.md](README.md#build).
+The Phase 2 bench checks remain open.
+
 Maintain root Makefile targets `mainboard`, `all`, `clean`, and `print-config`
 for Windows and Linux. Keep startup, linker and pins under `boards/mainboard/`
 and the passive display under `src/display/`. Build `firmware.bin` at the
@@ -46,7 +49,8 @@ Exit check: `make clean all` with `arm-none-eabi-gcc` succeeds and produces
 Verify clocks, tick, watchdog, bounded scheduler, UART, USB CDC and SD access.
 Identify and verify five motor driver connections and safe reset/fault states.
 Implement non-blocking I2C and ADS1015 access after verifying wiring, addresses,
-voltage levels and channel allocation. Keep unused outputs safe.
+voltage levels and channel allocation. Keep unused outputs safe. Verify output levels through reset, boot, watchdog
+reset and unhandled faults. Verify ADS1015 readings against known inputs.
 
 Exit check: record physical tests of timing, communication, SD, sensor ADC
 access and safe output states; motors remain disconnected during initial tests.
@@ -55,7 +59,9 @@ access and safe output states; motors remain disconnected during initial tests.
 
 Verify EXP mapping and display hardware. Implement bounded display updates,
 debounced input and feedback, then a five-channel status and preload UI.
-Keep motion and safety decisions outside the display driver.
+Keep motion and safety decisions outside the display driver. Verify the LCD
+contrast and orientation, encoder and button, RGB LEDs, and the sounder if
+present. Review SPI transaction timing and any shared-bus use.
 
 Exit check: display, controls and feedback pass bench tests with motors disabled.
 
@@ -72,12 +78,13 @@ handling for all five channels and representative sensor implementations.
 
 ## Phase 5 - Safety and commissioning
 
-Verify motor direction, enable polarity and current limits with safe test
+Verify motor pin mapping, direction, enable polarity and current limits with safe test
 setups. Test sensor ranges and disconnection, mechanical travel, stalled or
 heavy spools, timeouts, reset and watchdog behavior. Establish safe responses
 to invalid sensor data and motion faults; require deliberate recovery where
-appropriate. Record actual setup, results and remaining risks in
-`docs/BENCH_TESTS.md`.
+appropriate. Confirm preload, feed, retract and travel limits on the assembled
+mechanism. Record actual setup, results and remaining risks in
+`BENCH_TESTS.md`.
 
 Exit check: supervised bench tests demonstrate safe fault handling and reliable
 feed/retract with representative empty and full spools.

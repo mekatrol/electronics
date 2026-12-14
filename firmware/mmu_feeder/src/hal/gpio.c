@@ -1,7 +1,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "mainboard_gpio.h"
+#include "gpio.h"
 
 #define LPC_PIN_CONNECT_BASE_ADDRESS (0x4002C000u)
 #define LPC_FAST_GPIO_BASE_ADDRESS (0x2009C000u)
@@ -14,13 +14,11 @@
 static uint32_t pin_port(uint32_t pin);
 static uint32_t pin_bit(uint32_t pin);
 
-static volatile uint32_t *register_at(uint32_t address)
-{
+static volatile uint32_t *register_at(uint32_t address) {
   return (volatile uint32_t *)address;
 }
 
-void mainboard_gpio_configure_input(uint32_t pin, bool pull_up)
-{
+void gpio_configure_input(uint32_t pin, bool pull_up) {
   uint32_t const port = pin_port(pin);
   uint32_t const bit = pin_bit(pin);
   uint32_t const select_index = pin / 16u;
@@ -38,12 +36,10 @@ void mainboard_gpio_configure_input(uint32_t pin, bool pull_up)
 
   *select &= ~(3u << select_shift);
   *direction &= ~(1u << bit);
-  *mode = (*mode & ~(3u << mode_shift)) |
-          ((pull_up ? 0u : 2u) << mode_shift);
+  *mode = (*mode & ~(3u << mode_shift)) | ((pull_up ? 0u : 2u) << mode_shift);
 }
 
-bool mainboard_gpio_read(uint32_t pin)
-{
+bool gpio_read(uint32_t pin) {
   uint32_t const port_address =
       LPC_FAST_GPIO_BASE_ADDRESS +
       (pin_port(pin) * LPC_FAST_GPIO_PORT_STRIDE_BYTES);
@@ -51,18 +47,11 @@ bool mainboard_gpio_read(uint32_t pin)
           (1u << pin_bit(pin))) != 0u;
 }
 
-static uint32_t pin_port(uint32_t pin)
-{
-  return pin / 32u;
-}
+static uint32_t pin_port(uint32_t pin) { return pin / 32u; }
 
-static uint32_t pin_bit(uint32_t pin)
-{
-  return pin % 32u;
-}
+static uint32_t pin_bit(uint32_t pin) { return pin % 32u; }
 
-void mainboard_gpio_configure_output(uint32_t pin, bool initial_high)
-{
+void gpio_configure_output(uint32_t pin, bool initial_high) {
   uint32_t const port = pin_port(pin);
   uint32_t const bit = pin_bit(pin);
   uint32_t const pin_select_index = pin / 16u;
@@ -79,12 +68,11 @@ void mainboard_gpio_configure_output(uint32_t pin, bool initial_high)
    * latch level first so chip-select and reset do not glitch active.
    */
   *pin_select &= ~(3u << pin_select_shift);
-  mainboard_gpio_write(pin, initial_high);
+  gpio_write(pin, initial_high);
   *direction |= 1u << bit;
 }
 
-void mainboard_gpio_write(uint32_t pin, bool high)
-{
+void gpio_write(uint32_t pin, bool high) {
   uint32_t const port_address =
       LPC_FAST_GPIO_BASE_ADDRESS +
       (pin_port(pin) * LPC_FAST_GPIO_PORT_STRIDE_BYTES);

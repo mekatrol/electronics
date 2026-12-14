@@ -1,28 +1,61 @@
 # MMU Feeder
 
-Independent filament feeder firmware for the BIGTREETECH SKR 1.4 Turbo
-(LPC1769) and Mini 12864 V1.0 display. The intended system actively feeds and
-retracts filament across five stepper-driven channels, reducing the space needed
-for a passive buffer. It is intended to work with an MMU independently of the
-printer. The LCD will provide a preload workflow to feed filament up to its
-sensor and onward to the MMU.
+Board bring-up firmware for the BIGTREETECH SKR 1.4 Turbo (LPC1769) and Mini
+12864 V1.0. The firmware initializes the board clock, GPIO, SysTick and watchdog,
+and runs a cooperative scheduler. It services UART0 diagnostic loopback, the
+onboard temperature ADC, the onboard SD interface and the LCD. FAT32 mount and
+root-sector read routines are present in the source. The startup path services
+SD card initialization.
 
-Initial sensor hardware is planned around ADS1015 ADC boards and KY-035 magnetic
-sensors detecting filament tension and compression. The sensor interface should
-allow other sensor types. Motor drivers, wiring, voltages, calibration and
-control strategy remain to be verified. The mechanics must handle heavy full
-spools as well as lighter ones.
+Motor control, filament sensing, preload, MMU interaction and USB CDC are
+unimplemented. Physical verification is tracked in [BENCH_TESTS.md](BENCH_TESTS.md).
 
-This is a board bring-up foundation, not yet a functional feeder: motor
-control, filament sensing, preload and the MMU control strategy are not
-implemented. It contains a scheduler, work queue, tick, watchdog, UART loopback,
-SD/FAT32 read support, LCD bring-up, and board ADC code. USB CDC is
-not implemented. Hardware checks for this project remain open. Unused heater
-outputs are held low by the safety code; do not attach loads until
-reset states and wiring are verified.
+## Mainboard
 
-The Mini 12864 connects directly to the SKR and has no processor of its own;
-there is one firmware image. The phased plan is in [AGENTS.md](AGENTS.md).
+- LPC1769 with an Arm Cortex-M3 core and 512 KiB of internal flash.
+- The application links at `0x00004000`, after the factory BTT bootloader.
+- The linker uses 32 KiB of local SRAM.
+- The firmware configures the core clock for 120 MHz.
+- Startup and the linker script are in `src/`. Board pin definitions and HAL
+  headers are in `src/include/`, with HAL implementations in `src/hal/`.
+
+TODO: verify startup, clock timing and the memory layout on hardware.
+
+## Mini 12864 V1.0
+
+The passive display connects directly to EXP1 and EXP2. Its driver is built
+into the same `firmware.bin` as the mainboard code. With power removed, connect
+EXP1 to EXP1 and EXP2 to EXP2. Keep motor power and loads disconnected during
+bring-up.
+
+The driver uses software SPI mode 3 and a UC1701 initialization sequence.
+It sets the LCD electronic volume to `0x3F`, sets three NeoPixels to dim
+white at startup and redraws the test screen every 250 ms:
+
+```text
+MMU FEEDER
+
+  DISPLAY READY
+```
+
+The encoder, button, beeper and expansion SD detect pins are defined but
+unused. Runtime SD access uses the SKR onboard interface on separate pins.
+
+| Function | SKR EXP pin | LPC1769 pin |
+|---|---:|---:|
+| LCD clock | EXP2-2 | P0.15 |
+| LCD MOSI | EXP2-6 | P0.18 |
+| Encoder button | EXP1-2 | P0.28 |
+| LCD chip select | EXP1-3 | P1.18 |
+| LCD data/command | EXP1-4 | P1.19 |
+| LCD reset | EXP1-5 | P1.20 |
+| NeoPixel data | EXP1-6 | P1.21 |
+| Beeper | EXP1-1 | P1.30 |
+| SD detect | EXP2-7 | P1.31 |
+| Encoder A | EXP2-3 | P3.26 |
+| Encoder B | EXP2-5 | P3.25 |
+
+TODO: verify connector mapping, timing, contrast and orientation on hardware.
 
 ## Prerequisites
 
@@ -68,7 +101,8 @@ Folder in WSL**. Install the recommended clangd and Makefile Tools extensions
 in the environment where you build. The workspace disables Microsoft C/C++
 IntelliSense to avoid duplicate diagnostics.
 
-From the project directory, generate the compilation database:
+From the project directory, run `make` to generate the compilation database
+and build the firmware. To refresh the database by itself, run:
 
 ```sh
 make compile-db
@@ -80,12 +114,13 @@ list and flags for firmware C files and the host test. Generating the database
 requires Python 3 and does not build the firmware. If native Windows exposes
 Python 3 as `python`, use `make compile-db PYTHON=python`.
 
-The database is ignored by Git because it contains local paths. Regenerate
-it after changing source locations, build flags or toolchain settings. Pass
+The database is ignored by Git because it contains local paths. The default
+build refreshes it with the current source locations and compiler flags. Pass
 the same Make overrides you use to build, and generate it inside WSL when
 using the WSL extension. If diagnostics remain stale, run **clangd: Restart
-language server** from the command palette. `make clean` clears firmware
-and test outputs while keeping the editor database available.
+language server** from the command palette. `make clean` removes firmware
+and test outputs and `compile_commands.json`. The next default build
+recreates the database.
 
 Use **Ctrl+Shift+B** to build, or **Terminal → Run Task** for Clean and build,
 Clean, Test, and Flash. Flash requires a connected ST-Link and OpenOCD. See the
@@ -99,7 +134,8 @@ From this directory:
 make
 ```
 
-`make mainboard` is an explicit alias for the default build.
+`make` and `make all` build the firmware and refresh the clangd compilation
+database. `make mainboard` builds the firmware image only.
 
 Useful commands:
 
@@ -109,22 +145,22 @@ make print-config
 make test
 ```
 
-Outputs:
-
-- `build/mainboard/btt_skr_1_4_turbo/firmware.bin`
+On 14 December 2026, `make clean all` with `arm-none-eabi-gcc` produced
+`build/mainboard/btt_skr_1_4_turbo/firmware.bin` on Linux. The host runtime
+tests passed with `make test`.
 
 The image is linked after the factory BTT bootloader. Copy `firmware.bin` to a
 FAT32 SD card, then follow the SKR update procedure. Verify the pin map and reset-state behavior before connecting motor power or loads.
 
-The Phase 2 diagnostic UART is UART0 at 115200 8N1 and performs bounded
-one-byte loopback. Connect EXP1 to EXP1 and EXP2 to EXP2 with
-power removed. After flashing and resetting, the LCD should show `MMU FEEDER` and `DISPLAY READY`. Keep motor power and loads disconnected during this test.
+The diagnostic UART is UART0 at 115200 8N1. The scheduler echoes up to one
+byte per communication task run.
 
 ## Program The SKR Firmware
 
 ### Recommended: BTT SD-Card Bootloader
 
-1. Run `wsl make clean all`.
+1. Run `make clean all` from Linux or native Windows, or `wsl make clean all`
+   from PowerShell when building in WSL.
 2. Format a microSD card as FAT32.
 3. Copy
    `build/mainboard/btt_skr_1_4_turbo/firmware.bin`
@@ -291,12 +327,11 @@ for the next programming session.
 
 ## Current Safety Behavior
 
-The current firmware drives the board heater outputs low and provides no motor
-control. Verify all output reset states on the actual board before attaching
-loads. No feeder behavior or safety function has yet been commissioned.
+The firmware drives both heater outputs, the heated-bed output and the fan
+output low during GPIO initialization and in the fault handler.
+TODO: verify output polarity and reset states on hardware before attaching loads.
 
 ## Documentation
 
-- [AGENTS.md](AGENTS.md) - project instructions and phased plan.
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) - foundation and development map.
-- [docs/BENCH_TESTS.md](docs/BENCH_TESTS.md) - hardware verification checklist.
+- [AGENTS.md](AGENTS.md) documents project instructions and the phased plan.
+- [BENCH_TESTS.md](BENCH_TESTS.md) records physical verification.

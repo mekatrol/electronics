@@ -17,8 +17,8 @@ MAINBOARD_NAME := btt_skr_1_4_turbo
 
 MAINBOARD_BUILD := build/mainboard/$(MAINBOARD_NAME)
 
-MAINBOARD_ELF := $(MAINBOARD_BUILD)/$(PROJECT_NAME)-mainboard.elf
-MAINBOARD_MAP := $(MAINBOARD_BUILD)/$(PROJECT_NAME)-mainboard.map
+MAINBOARD_ELF := $(MAINBOARD_BUILD)/$(PROJECT_NAME).elf
+MAINBOARD_MAP := $(MAINBOARD_BUILD)/$(PROJECT_NAME).map
 MAINBOARD_BIN := $(MAINBOARD_BUILD)/firmware.bin
 HOST_RUNTIME_TEST := build/runtime-tests
 HOST_RUNTIME_TEST_SRC := tests/test_runtime.c
@@ -32,15 +32,15 @@ MAINBOARD_SRCS_C := src/main.c \
                     src/runtime/runtime_work_queue.c \
                     src/storage/sd_card.c \
                     src/storage/fat_volume.c \
-                    boards/mainboard/mainboard_clock.c \
-                    boards/mainboard/mainboard_gpio.c \
-                    boards/mainboard/mainboard_hal.c \
-                    boards/mainboard/mainboard_uart.c \
-                    boards/mainboard/mainboard_temperature.c \
-                    boards/mainboard/mainboard_spi.c \
-                    boards/mainboard/mainboard_neopixel.c \
-                    src/display/mainboard_display_module.c
-MAINBOARD_SRCS_S := boards/mainboard/startup.s
+                    src/hal/clock.c \
+                    src/hal/gpio.c \
+                    src/hal/hal.c \
+                    src/hal/uart.c \
+                    src/hal/temperature.c \
+                    src/hal/spi.c \
+                    src/hal/neopixel.c \
+                    src/display/display.c
+MAINBOARD_SRCS_S := src/startup.s
 
 MAINBOARD_OBJS := $(patsubst %.c,$(MAINBOARD_BUILD)/%.o,$(MAINBOARD_SRCS_C)) \
                   $(patsubst %.s,$(MAINBOARD_BUILD)/%.o,$(MAINBOARD_SRCS_S))
@@ -52,12 +52,12 @@ COMMON_ASFLAGS := $(CPUFLAGS) -ffreestanding
 COMMON_LDFLAGS := $(CPUFLAGS) -nostdlib -Wl,--gc-sections
 
 MAINBOARD_CFLAGS := $(COMMON_CFLAGS) \
-                    -Iboards/mainboard/include \
+                    -Isrc/include \
                     -Isrc/display \
                     -Isrc/runtime \
                     -Isrc/storage
 
-MAINBOARD_LINKER := boards/mainboard/linker.ld
+MAINBOARD_LINKER := src/linker.ld
 
 ifeq ($(OS),Windows_NT)
   define make_output_dir
@@ -66,6 +66,9 @@ ifeq ($(OS),Windows_NT)
   define remove_build_dir
 	@if exist "build" rmdir /S /Q "build"
   endef
+  define remove_compile_db
+	@if exist "compile_commands.json" del /Q "compile_commands.json"
+  endef
 else
   define make_output_dir
 	@mkdir -p "$(@D)"
@@ -73,13 +76,16 @@ else
   define remove_build_dir
 	@rm -rf "build"
   endef
+  define remove_compile_db
+	@rm -f "compile_commands.json"
+  endef
 endif
 
 .DEFAULT_GOAL := all
 
 .PHONY: all mainboard flash clean print-config toolchain-check test compile-db
 
-all: mainboard
+all: compile-db mainboard
 
 mainboard: $(MAINBOARD_BIN)
 	$(SIZE) $(MAINBOARD_ELF)
@@ -125,6 +131,7 @@ $(MAINBOARD_BUILD)/%.o: %.s
 
 clean:
 	$(call remove_build_dir)
+	$(call remove_compile_db)
 
 print-config:
 	@echo PROJECT_NAME=$(PROJECT_NAME)

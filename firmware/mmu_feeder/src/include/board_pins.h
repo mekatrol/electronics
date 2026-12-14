@@ -1,5 +1,5 @@
-#ifndef BTT_SKR_1_4_TURBO_BOARD_PINS_H
-#define BTT_SKR_1_4_TURBO_BOARD_PINS_H
+#ifndef PINS_H
+#define PINS_H
 
 /*
  * LPC1769 pins are encoded as (port * 32 + bit). These assignments follow the
@@ -8,8 +8,7 @@
  */
 #define LPC_PIN(port, bit) (((port) * 32u) + (bit))
 
-enum
-{
+enum {
   BOARD_DISPLAY_SPI_CLOCK_PIN = LPC_PIN(0u, 15u),
   BOARD_DISPLAY_SPI_MOSI_PIN = LPC_PIN(0u, 18u),
   BOARD_DISPLAY_ENCODER_BUTTON_PIN = LPC_PIN(0u, 28u),
@@ -37,4 +36,4 @@ enum
   BOARD_SD_DETECT_PIN = LPC_PIN(0u, 27u),
 };
 
-#endif // BTT_SKR_1_4_TURBO_BOARD_PINS_H
+#endif // PINS_H

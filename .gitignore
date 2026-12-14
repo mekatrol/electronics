@@ -7,6 +7,7 @@
 /firmware/led-controller/.led-controller-board
 /firmware/.vscode/*.log
 /firmware/.vscode/.cortex-debug.*.state.json
+firmware/**/.cache
 
 # Python caches
 **/__pycache__/
@@ -64,3 +65,4 @@
 
 # Ignore minified SPA
 hardware/kicad/tools_app/src/kicad_tools_app/static/
+
