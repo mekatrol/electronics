@@ -2,7 +2,7 @@
 #define DISPLAY_H
 
 /*
- * Interface for the Mini 12864 panel attached directly to the SKR mainboard.
+ * Interface for the Mini 12864 panel attached directly to the SKR 1.4 Turbo.
  * The module has no MCU, startup code, linker script, scheduler, or separate
  * firmware image.
  */

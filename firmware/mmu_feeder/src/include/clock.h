@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define MAINBOARD_CORE_CLOCK_HZ (120000000u)
+#define MMU_FEEDER_CORE_CLOCK_HZ (120000000u)
 
 void clock_initialize(void);
 

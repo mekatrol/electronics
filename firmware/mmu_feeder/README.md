@@ -10,7 +10,7 @@ SD card initialization.
 Motor control, filament sensing, preload, MMU interaction and USB CDC are
 unimplemented. Physical verification is tracked in [BENCH_TESTS.md](BENCH_TESTS.md).
 
-## Mainboard
+## SKR 1.4 Turbo
 
 - LPC1769 with an Arm Cortex-M3 core and 512 KiB of internal flash.
 - The application links at `0x00004000`, after the factory BTT bootloader.
@@ -23,8 +23,8 @@ TODO: verify startup, clock timing and the memory layout on hardware.
 
 ## Mini 12864 V1.0
 
-The passive display connects directly to EXP1 and EXP2. Its driver is built
-into the same `firmware.bin` as the mainboard code. With power removed, connect
+The passive display connects directly to EXP1 and EXP2. Its driver is included
+in the SKR firmware image. With power removed, connect
 EXP1 to EXP1 and EXP2 to EXP2. Keep motor power and loads disconnected during
 bring-up.
 
@@ -90,7 +90,7 @@ wsl make clean all
 The build output is:
 
 ```text
-build/mainboard/btt_skr_1_4_turbo/firmware.bin
+build/mmu_feeder/btt_skr_1_4_turbo/firmware.bin
 ```
 
 ## VS Code and clangd
@@ -135,7 +135,7 @@ make
 ```
 
 `make` and `make all` build the firmware and refresh the clangd compilation
-database. `make mainboard` builds the firmware image only.
+database. `make mmu_feeder` builds the firmware image only.
 
 Useful commands:
 
@@ -146,7 +146,7 @@ make test
 ```
 
 On 14 December 2026, `make clean all` with `arm-none-eabi-gcc` produced
-`build/mainboard/btt_skr_1_4_turbo/firmware.bin` on Linux. The host runtime
+`build/mmu_feeder/btt_skr_1_4_turbo/firmware.bin` on Linux. The host runtime
 tests passed with `make test`.
 
 The image is linked after the factory BTT bootloader. Copy `firmware.bin` to a
@@ -163,7 +163,7 @@ byte per communication task run.
    from PowerShell when building in WSL.
 2. Format a microSD card as FAT32.
 3. Copy
-   `build/mainboard/btt_skr_1_4_turbo/firmware.bin`
+   `build/mmu_feeder/btt_skr_1_4_turbo/firmware.bin`
    to the card root as `firmware.bin`.
 4. Turn off the SKR and disconnect motor power.
 5. Insert the card, then power-cycle the SKR.

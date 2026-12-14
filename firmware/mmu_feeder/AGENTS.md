@@ -36,13 +36,14 @@ or a completed bench test.
 The Phase 1 Linux build exit check is recorded in [README.md](README.md#build).
 The Phase 2 bench checks remain open.
 
-Maintain root Makefile targets `mainboard`, `all`, `clean`, and `print-config`
-for Windows and Linux. Keep startup, linker and pins under `boards/mainboard/`
-and the passive display under `src/display/`. Build `firmware.bin` at the
+Maintain root Makefile targets `mmu_feeder`, `all`, `clean`, and `print-config`
+for Windows and Linux. Keep startup and the linker script under `src/`, board
+pin definitions under `src/include/`, and the passive display under
+`src/display/`. Build `firmware.bin` at the
 BTT bootloader application offset. Document the toolchain and build commands.
 
 Exit check: `make clean all` with `arm-none-eabi-gcc` succeeds and produces
-`build/mainboard/btt_skr_1_4_turbo/firmware.bin`.
+`build/mmu_feeder/btt_skr_1_4_turbo/firmware.bin`.
 
 ## Phase 2 - Runtime and safe board IO
 
