@@ -21,18 +21,26 @@ static const char *status = "SD starting";
 static const feeder_filament_t defaults = {
     FEEDER_FILAMENT_UNLOADED, FEEDER_MATERIAL_PLA, FEEDER_COLOR_BLACK,
 };
-static const uint8_t signature[] = {'M', 'M', 'U', 1u};
-#define CHECKSUM_OFFSET (sizeof(signature) + 3u * FEEDER_CHANNEL_COUNT)
+static const uint8_t signature[] = {'M', 'M', 'U'};
+enum {
+  SETTINGS_VERSION_LEGACY = 1,
+  SETTINGS_VERSION = 2,
+  VERSION_OFFSET = sizeof(signature),
+  FILAMENT_OFFSET = VERSION_OFFSET + 1u,
+  BACKLIGHT_OFFSET = FILAMENT_OFFSET + 3u * FEEDER_CHANNEL_COUNT,
+  CHECKSUM_OFFSET = BACKLIGHT_OFFSET + 1u,
+};
 
 void feeder_settings_defaults(feeder_controller_t *controller) {
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
     controller->filament[i] = defaults;
   }
+  controller->backlight = FEEDER_BACKLIGHT_WHITE;
 }
 
-static uint8_t checksum(void) {
+static uint8_t checksum(uint8_t length) {
   uint8_t crc = 0u;
-  for (uint8_t i = 0; i < CHECKSUM_OFFSET; ++i) {
+  for (uint8_t i = 0; i < length; ++i) {
     crc ^= record[i];
     for (uint8_t bit = 0; bit < 8u; ++bit) {
       crc = (uint8_t)((crc << 1u) ^ ((crc & 0x80u) ? 0x07u : 0u));
@@ -47,7 +55,8 @@ static bool has_signature(void) {
       return false;
     }
   }
-  return true;
+  return record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY ||
+         record[VERSION_OFFSET] == SETTINGS_VERSION;
 }
 
 static bool blank_record(void) {
@@ -60,11 +69,15 @@ static bool blank_record(void) {
 }
 
 static bool restore(feeder_controller_t *controller) {
-  if (!has_signature() || record[CHECKSUM_OFFSET] != checksum()) {
+  bool const legacy = record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY;
+  uint8_t const checksum_offset = legacy ? BACKLIGHT_OFFSET : CHECKSUM_OFFSET;
+  uint8_t const backlight = legacy ? FEEDER_BACKLIGHT_WHITE : record[BACKLIGHT_OFFSET];
+  if (!has_signature() || record[checksum_offset] != checksum(checksum_offset) ||
+      backlight >= FEEDER_BACKLIGHT_COUNT) {
     return false;
   }
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
-    const uint8_t *fields = record + sizeof(signature) + 3u * i;
+    const uint8_t *fields = record + FILAMENT_OFFSET + 3u * i;
     if ((fields[0] != FEEDER_FILAMENT_LOADED &&
          fields[0] != FEEDER_FILAMENT_UNLOADED) ||
         fields[1] == 0u || fields[1] >= FEEDER_MATERIAL_COUNT ||
@@ -73,11 +86,12 @@ static bool restore(feeder_controller_t *controller) {
     }
   }
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
-    const uint8_t *fields = record + sizeof(signature) + 3u * i;
+    const uint8_t *fields = record + FILAMENT_OFFSET + 3u * i;
     controller->filament[i].presence = (feeder_filament_presence_t)fields[0];
     controller->filament[i].material = (feeder_material_t)fields[1];
     controller->filament[i].color = (feeder_color_t)fields[2];
   }
+  controller->backlight = (feeder_backlight_t)backlight;
   return true;
 }
 
@@ -260,15 +274,18 @@ void feeder_settings_service(feeder_controller_t *controller) {
   for (uint8_t i = 0; i < sizeof(signature); ++i) {
     record[i] = signature[i];
   }
+  record[VERSION_OFFSET] = SETTINGS_VERSION;
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
     const feeder_filament_t *filament = initializing ? &defaults :
         &controller->filament[i];
-    uint8_t *fields = record + sizeof(signature) + 3u * i;
+    uint8_t *fields = record + FILAMENT_OFFSET + 3u * i;
     fields[0] = (uint8_t)filament->presence;
     fields[1] = (uint8_t)filament->material;
     fields[2] = (uint8_t)filament->color;
   }
-  record[CHECKSUM_OFFSET] = checksum();
+  record[BACKLIGHT_OFFSET] = initializing ? FEEDER_BACKLIGHT_WHITE :
+      (uint8_t)controller->backlight;
+  record[CHECKSUM_OFFSET] = checksum(CHECKSUM_OFFSET);
   if (initializing && settings_missing) {
     fat_volume_begin_create();
     creating = true;

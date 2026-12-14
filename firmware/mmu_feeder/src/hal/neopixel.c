@@ -1,6 +1,6 @@
-#include <stdbool.h>
 #include <stdint.h>
 
+#include "clock.h"
 #include "gpio.h"
 #include "neopixel.h"
 
@@ -9,34 +9,20 @@
 #define LPC_FAST_GPIO_SET_OFFSET (0x18u)
 #define LPC_FAST_GPIO_CLEAR_OFFSET (0x1Cu)
 
-#define NEOPIXEL_ZERO_HIGH_CYCLES (42u)
-#define NEOPIXEL_ONE_HIGH_CYCLES (84u)
-#define NEOPIXEL_ZERO_LOW_CYCLES (84u)
-#define NEOPIXEL_ONE_LOW_CYCLES (42u)
-#define NEOPIXEL_LATCH_DELAY_LOOPS (12000u)
+#define CORE_DEMCR (*(volatile uint32_t *)0xE000EDFCu)
+#define CORE_DEMCR_TRCENA (1u << 24u)
+#define DWT_CTRL (*(volatile uint32_t *)0xE0001000u)
+#define DWT_CTRL_CYCCNTENA (1u << 0u)
+#define DWT_CYCCNT (*(volatile uint32_t *)0xE0001004u)
 
-static void delay_cycles(volatile uint32_t cycles) {
-  while (cycles-- != 0u) {
-    __asm volatile("nop");
-    __asm volatile("" ::: "memory");
-  }
-}
+#define CORE_CYCLES_PER_US (MMU_FEEDER_CORE_CLOCK_HZ / 1000000u)
+#define NEOPIXEL_ZERO_HIGH_CYCLES (CORE_CYCLES_PER_US * 3u / 10u)
+#define NEOPIXEL_ONE_HIGH_CYCLES (CORE_CYCLES_PER_US * 7u / 10u)
+#define NEOPIXEL_BIT_CYCLES (CORE_CYCLES_PER_US * 6u / 5u)
+#define NEOPIXEL_RESET_CYCLES (CORE_CYCLES_PER_US * 300u)
 
-static void write_bit(volatile uint32_t *set_register,
-                      volatile uint32_t *clear_register, uint32_t mask,
-                      bool one) {
-  *set_register = mask;
-  delay_cycles(one ? NEOPIXEL_ONE_HIGH_CYCLES : NEOPIXEL_ZERO_HIGH_CYCLES);
-  *clear_register = mask;
-  delay_cycles(one ? NEOPIXEL_ONE_LOW_CYCLES : NEOPIXEL_ZERO_LOW_CYCLES);
-}
-
-static void write_byte(volatile uint32_t *set_register,
-                       volatile uint32_t *clear_register, uint32_t mask,
-                       uint8_t value) {
-  for (uint32_t bit = 0u; bit < 8u; bit++) {
-    write_bit(set_register, clear_register, mask, (value & 0x80u) != 0u);
-    value <<= 1u;
+static inline void wait_cycles(uint32_t start, uint32_t cycles) {
+  while ((uint32_t)(DWT_CYCCNT - start) < cycles) {
   }
 }
 
@@ -52,14 +38,29 @@ void neopixel_write_rgb_chain(uint32_t pin, uint8_t red, uint8_t green,
       (volatile uint32_t *)(port_address + LPC_FAST_GPIO_CLEAR_OFFSET);
 
   gpio_configure_output(pin, false);
-  delay_cycles(NEOPIXEL_LATCH_DELAY_LOOPS);
-
-  for (uint32_t pixel = 0u; pixel < pixel_count; pixel++) {
-    /* BTT Mini 12864 V1.0 NeoPixels receive bytes in GRB order. */
-    write_byte(set_register, clear_register, mask, green);
-    write_byte(set_register, clear_register, mask, red);
-    write_byte(set_register, clear_register, mask, blue);
+  CORE_DEMCR |= CORE_DEMCR_TRCENA;
+  DWT_CTRL |= DWT_CTRL_CYCCNTENA;
+  uint32_t const reset_start = DWT_CYCCNT;
+  if (DWT_CYCCNT == reset_start) {
+    return;
   }
+  wait_cycles(reset_start, NEOPIXEL_RESET_CYCLES);
 
-  delay_cycles(NEOPIXEL_LATCH_DELAY_LOOPS);
+  /* On the connected panel, a green command sent in GRB order lit red. */
+  uint32_t const rgb = ((uint32_t)red << 16u) | ((uint32_t)green << 8u) | blue;
+  uint32_t primask;
+  /* A tick between edges would corrupt the frame. Leave the line low to latch. */
+  __asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
+  for (uint32_t pixel = 0u; pixel < pixel_count; ++pixel) {
+    for (uint32_t bit = 1u << 23u; bit != 0u; bit >>= 1u) {
+      uint32_t const high_cycles = (rgb & bit) != 0u ?
+          NEOPIXEL_ONE_HIGH_CYCLES : NEOPIXEL_ZERO_HIGH_CYCLES;
+      uint32_t const start = DWT_CYCCNT;
+      *set_register = mask;
+      wait_cycles(start, high_cycles);
+      *clear_register = mask;
+      wait_cycles(start, NEOPIXEL_BIT_CYCLES);
+    }
+  }
+  __asm volatile("msr primask, %0" :: "r"(primask) : "memory");
 }

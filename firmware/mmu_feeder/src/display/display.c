@@ -112,8 +112,6 @@ void display_module_write_text_page(uint8_t page, const char *text,
 }
 
 void display_module_initialize_hardware(void) {
-  neopixel_write_rgb_chain(BOARD_DISPLAY_NEOPIXEL_DATA_PIN, 32u, 32u, 32u, 3u);
-
   gpio_configure_output(BOARD_DISPLAY_CHIP_SELECT_PIN, true);
   gpio_configure_output(BOARD_DISPLAY_DATA_COMMAND_PIN, false);
   gpio_configure_output(BOARD_DISPLAY_RESET_PIN, false);
@@ -159,6 +157,12 @@ void display_module_initialize_hardware(void) {
 
 }
 
-void display_module_run_feedback_tasks(void) {
-  /* NeoPixels and sounder remain unconfigured during safe bring-up. */
+void display_module_set_backlight(uint8_t red, uint8_t green, uint8_t blue) {
+  static uint32_t applied_rgb = UINT32_MAX;
+  uint32_t const rgb = ((uint32_t)red << 16u) | ((uint32_t)green << 8u) | blue;
+  if (rgb != applied_rgb) {
+    /* TODO: verify on hardware the NeoPixel timing during scheduler operation. */
+    neopixel_write_rgb_chain(BOARD_DISPLAY_NEOPIXEL_DATA_PIN, red, green, blue, 3u);
+    applied_rgb = rgb;
+  }
 }

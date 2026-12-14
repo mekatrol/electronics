@@ -9,6 +9,7 @@ typedef enum {
   FEEDER_UI_MATERIAL,
   FEEDER_UI_COLOR,
   FEEDER_UI_SETUP,
+  FEEDER_UI_BACKLIGHT,
   FEEDER_UI_SD_CONFIRM
 } feeder_screen_t;
 
@@ -28,6 +29,7 @@ typedef enum {
 } feeder_ui_action_t;
 
 feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui);
+feeder_backlight_t feeder_ui_backlight(const feeder_ui_t *ui);
 void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
                     char line[FEEDER_HOME_COLUMNS + 1u]);
 

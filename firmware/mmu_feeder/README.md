@@ -28,11 +28,15 @@ EXP1 to EXP1 and EXP2 to EXP2. Keep motor power and loads disconnected during
 bring-up.
 
 The driver uses software SPI mode 3 and a UC1701 initialization sequence.
-It sets the LCD electronic volume to `0x3F` and sets three NeoPixels to dim
-white at startup. The home screen shows all five channels, and the encoder
+It sets the LCD electronic volume to `0x3F` and starts the three NeoPixels
+at white with a level of 64 out of 255 per active color component. The home screen shows all five channels, and the encoder
 moves the selection marked by `<`. Turn the wheel to move in either direction
 with wraparound. Press it on a channel number to open that feeder's menu.
-Select **Setup** below Feeder 5 to open the shared settings menu.
+Select **Setup**, marked with a spanner icon below Feeder 5, to open the shared settings menu.
+In **Setup → Backlight color**, turn the encoder to preview white, red, green,
+blue, yellow, cyan, or magenta. Press the encoder to confirm the color and
+queue a save to SD. Select **Cancel** to restore the previous color and press
+to return to Setup. The firmware restores the saved color at startup.
 
 - **Load** and **Unload** record manual filament status and return to the home
   screen. They do not move motors or verify filament presence.
@@ -51,15 +55,17 @@ an unpartitioned volume or a primary MBR partition. Open **Setup** below
 Feeder 5 and select **Initialise SD card**. Turn the wheel from **Cancel** to
 **Reset and save**, then press to create a missing `FEEDER.CFG` or reset an
 existing settings record to **Unloaded**, **PLA**, and **Black** for all five
-feeders. The card keeps its format and other files. Wait for `SD initialised`
-before removing power. Creation needs a free data cluster and a free slot in
-the existing root directory.
+feeders and a **White** backlight. The card keeps its format and other files.
+Wait for `SD initialised` before removing power. Creation needs a free data
+cluster and a free slot in the existing root directory.
 
 Power down before removing or inserting the card. The firmware starts the
 onboard card in SPI mode at 400 kHz and switches to 15 MHz after initialization.
-Load, Unload, and confirmations in the material and color pickers queue a
-save of all five feeders. The LCD shows `SD saved` after the card reports
-completion and the firmware reads back and verifies the written sector.
+Load, Unload, and changes in the pickers queue a save of all five feeders and
+the backlight color. Existing settings files without a backlight color start
+with white and gain the new setting on the next save. The LCD shows `SD saved`
+after the card reports completion and the firmware reads back and verifies the
+written sector.
 `SD init failed` indicates that the card did not initialize at boot. Edits
 still work in RAM if the card or settings file is unavailable. The firmware
 uses defaults if the record fails validation.

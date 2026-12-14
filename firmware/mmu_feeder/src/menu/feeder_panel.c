@@ -10,6 +10,17 @@ static encoder_t encoder;
 static feeder_ui_t ui;
 static uint8_t page;
 
+enum { BACKLIGHT_LEVEL = 64u };
+static const uint8_t backlight_rgb[FEEDER_BACKLIGHT_COUNT][3] = {
+    [FEEDER_BACKLIGHT_WHITE] = {BACKLIGHT_LEVEL, BACKLIGHT_LEVEL, BACKLIGHT_LEVEL},
+    [FEEDER_BACKLIGHT_RED] = {BACKLIGHT_LEVEL, 0u, 0u},
+    [FEEDER_BACKLIGHT_GREEN] = {0u, BACKLIGHT_LEVEL, 0u},
+    [FEEDER_BACKLIGHT_BLUE] = {0u, 0u, BACKLIGHT_LEVEL},
+    [FEEDER_BACKLIGHT_YELLOW] = {BACKLIGHT_LEVEL, BACKLIGHT_LEVEL, 0u},
+    [FEEDER_BACKLIGHT_CYAN] = {0u, BACKLIGHT_LEVEL, BACKLIGHT_LEVEL},
+    [FEEDER_BACKLIGHT_MAGENTA] = {BACKLIGHT_LEVEL, 0u, BACKLIGHT_LEVEL},
+};
+
 static uint8_t encoder_pins(void) {
   return (gpio_read(BOARD_DISPLAY_ENCODER_A_PIN) << 1u) |
          gpio_read(BOARD_DISPLAY_ENCODER_B_PIN);
@@ -49,6 +60,9 @@ void feeder_panel_input(void) {
 }
 
 void feeder_panel_display(void) {
+  const uint8_t *rgb = backlight_rgb[feeder_ui_backlight(&ui)];
+  display_module_set_backlight(rgb[0], rgb[1], rgb[2]);
+
   char line[FEEDER_HOME_COLUMNS + 1u];
   const char *text = line;
   if (page == DISPLAY_PAGE_COUNT - 1u) {
@@ -58,5 +72,4 @@ void feeder_panel_display(void) {
   }
   display_module_write_text_page(page, text, page == 0u);
   page = (page + 1u) % DISPLAY_PAGE_COUNT;
-  display_module_run_feedback_tasks();
 }

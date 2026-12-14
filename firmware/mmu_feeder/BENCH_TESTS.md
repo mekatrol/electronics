@@ -29,4 +29,13 @@ verify that each feeder restores its own settings. Repeat with a blank
 settings file and with no card to check defaults and visible save failures.
 Measure the onboard SD clock during initialization and transfers to verify
 400 kHz and 15 MHz respectively.
+
+In **Setup → Backlight color**, verify that the on-screen color name and panel
+lighting follow each detent. Check that **Cancel** restores the previous
+color, and that saving a different color restores it after a power cycle.
+The connected panel was reported to show red when green was selected with
+GRB byte order. Verify red, green, blue, and white with the RGB byte order
+and increased brightness.
+If the name changes without a lighting change, capture the NeoPixel data
+signal at the panel and check the byte order, pulse widths, and low latch interval.
 TODO: verify on hardware.

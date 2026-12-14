@@ -16,9 +16,21 @@ typedef enum {
   FEEDER_STATE_COUNT
 } feeder_state_t;
 
+typedef enum {
+  FEEDER_BACKLIGHT_WHITE,
+  FEEDER_BACKLIGHT_RED,
+  FEEDER_BACKLIGHT_GREEN,
+  FEEDER_BACKLIGHT_BLUE,
+  FEEDER_BACKLIGHT_YELLOW,
+  FEEDER_BACKLIGHT_CYAN,
+  FEEDER_BACKLIGHT_MAGENTA,
+  FEEDER_BACKLIGHT_COUNT
+} feeder_backlight_t;
+
 typedef struct {
   feeder_state_t channels[FEEDER_CHANNEL_COUNT];
   feeder_filament_t filament[FEEDER_CHANNEL_COUNT];
+  feeder_backlight_t backlight;
 } feeder_controller_t;
 
 /* Initialize with {0}. Call from one service context, outside interrupts. */

@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "display_font.h"
 #include "encoder.h"
 #include "feeder_ui.h"
 #include "feeder_settings.h"
@@ -218,6 +219,7 @@ static void test_panel(void) {
   assert(controller.filament[4].presence == FEEDER_FILAMENT_LOADED);
   assert(controller.filament[4].material == FEEDER_MATERIAL_PETG);
   assert(controller.filament[4].color == FEEDER_COLOR_ORANGE);
+  assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
 
   feeder_ui_move(&ui, false);
   assert(ui.channel == FEEDER_CHANNEL_COUNT);
@@ -254,9 +256,12 @@ static void test_panel(void) {
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui));
 
+  controller.backlight = FEEDER_BACKLIGHT_CYAN;
   feeder_settings_changed();
   feeder_settings_service(&controller);
   assert(writes == 1u);
+  assert(settings_sector[3] == 2u);
+  assert(settings_sector[19] == FEEDER_BACKLIGHT_CYAN);
   assert(settings_sector[16] == FEEDER_FILAMENT_LOADED);
   assert(settings_sector[17] == FEEDER_MATERIAL_PLA);
   assert(settings_sector[18] == FEEDER_COLOR_YELLOW);
@@ -346,6 +351,8 @@ static void test_panel(void) {
   assert(controller.filament[4].presence == FEEDER_FILAMENT_UNLOADED);
   assert(controller.filament[4].material == FEEDER_MATERIAL_PLA);
   assert(controller.filament[4].color == FEEDER_COLOR_BLACK);
+  assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
+  assert(settings_sector[19] == FEEDER_BACKLIGHT_WHITE);
 
   create_fixture = true;
   fat16_partition = false;
@@ -392,7 +399,8 @@ int main(void) {
   char setup_line[FEEDER_HOME_COLUMNS + 1u];
   feeder_ui_move(&panel_ui, true);
   feeder_ui_line(&panel_ui, 6u, setup_line);
-  assert(strncmp(setup_line, " <Setup", 7u) == 0);
+  const char setup_prefix[] = DISPLAY_FONT_ICON_SPANNER "<- Setup";
+  assert(strncmp(setup_line, setup_prefix, sizeof(setup_prefix) - 1u) == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   feeder_ui_line(&panel_ui, 0u, setup_line);
   assert(strcmp(setup_line, "Setup") == 0);
@@ -406,6 +414,31 @@ int main(void) {
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_INITIALIZE_SD);
   assert(panel_ui.screen == FEEDER_UI_SETUP);
+  feeder_ui_move(&panel_ui, true);
+  feeder_ui_line(&panel_ui, 2u, setup_line);
+  assert(strcmp(setup_line, ">Backlight color") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_move(&panel_ui, true);
+  feeder_ui_line(&panel_ui, 2u, setup_line);
+  assert(strcmp(setup_line, ">Red") == 0);
+  assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_RED);
+  assert(menu_controller.backlight == FEEDER_BACKLIGHT_WHITE);
+  feeder_ui_move(&panel_ui, false);
+  feeder_ui_move(&panel_ui, false);
+  feeder_ui_line(&panel_ui, 2u, setup_line);
+  assert(strcmp(setup_line, ">Cancel") == 0);
+  assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_WHITE);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(panel_ui.screen == FEEDER_UI_SETUP);
+  assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_WHITE);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
+  assert(panel_ui.screen == FEEDER_UI_SETUP);
+  assert(menu_controller.backlight == FEEDER_BACKLIGHT_RED);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_RED);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(panel_ui.screen == FEEDER_UI_HOME);

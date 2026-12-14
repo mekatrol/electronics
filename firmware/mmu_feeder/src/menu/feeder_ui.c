@@ -5,8 +5,21 @@ static const char *const options[] = {
 };
 
 enum { LOAD, UNLOAD, MATERIAL, COLOR, BACK };
-enum { SETUP_INITIALIZE_SD, SETUP_BACK };
-static const char *const setup_options[] = {"Initialise SD card", "Back"};
+enum { SETUP_INITIALIZE_SD, SETUP_BACKLIGHT, SETUP_BACK };
+enum { BACKLIGHT_CANCEL = FEEDER_BACKLIGHT_COUNT };
+static const char *const setup_options[] = {
+    "Initialise SD card", "Backlight color", "Back",
+};
+static const char *const backlight_colors[FEEDER_BACKLIGHT_COUNT] = {
+    "White", "Red", "Green", "Blue", "Yellow", "Cyan", "Magenta",
+};
+
+feeder_backlight_t feeder_ui_backlight(const feeder_ui_t *ui) {
+  if (ui->screen == FEEDER_UI_BACKLIGHT && ui->value != BACKLIGHT_CANCEL) {
+    return (feeder_backlight_t)ui->value;
+  }
+  return ui->controller->backlight;
+}
 
 static uint8_t move(uint8_t value, uint8_t first, uint8_t last, bool forward) {
   if (forward) {
@@ -29,6 +42,10 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
       break;
     case FEEDER_UI_SETUP:
       ui->option = move(ui->option, SETUP_INITIALIZE_SD, SETUP_BACK, forward);
+      break;
+    case FEEDER_UI_BACKLIGHT:
+      ui->value = move(ui->value, FEEDER_BACKLIGHT_WHITE,
+                       BACKLIGHT_CANCEL, forward);
       break;
     case FEEDER_UI_SD_CONFIRM:
       ui->value = forward;
@@ -55,11 +72,21 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
     case FEEDER_UI_SETUP:
       if (ui->option == SETUP_BACK) {
         ui->screen = FEEDER_UI_HOME;
+      } else if (ui->option == SETUP_BACKLIGHT) {
+        ui->value = ui->controller->backlight;
+        ui->screen = FEEDER_UI_BACKLIGHT;
       } else {
         ui->value = 0u;
         ui->screen = FEEDER_UI_SD_CONFIRM;
       }
       return FEEDER_UI_NO_CHANGE;
+    case FEEDER_UI_BACKLIGHT:
+      ui->screen = FEEDER_UI_SETUP;
+      if (ui->value == BACKLIGHT_CANCEL) {
+        return FEEDER_UI_NO_CHANGE;
+      }
+      ui->controller->backlight = (feeder_backlight_t)ui->value;
+      return FEEDER_UI_SAVE;
     case FEEDER_UI_SD_CONFIRM:
       ui->screen = FEEDER_UI_SETUP;
       return ui->value ? FEEDER_UI_INITIALIZE_SD : FEEDER_UI_NO_CHANGE;
@@ -115,7 +142,8 @@ void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
 
   line[0] = '\0';
   if (page == 0u) {
-    if (ui->screen == FEEDER_UI_SETUP || ui->screen == FEEDER_UI_SD_CONFIRM) {
+    if (ui->screen == FEEDER_UI_SETUP || ui->screen == FEEDER_UI_SD_CONFIRM ||
+        ui->screen == FEEDER_UI_BACKLIGHT) {
       const char title[] = "Setup";
       for (uint8_t i = 0; i < sizeof(title); ++i) {
         line[i] = title[i];
@@ -144,9 +172,21 @@ void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     selected = page == ui->option + 1u;
   } else if (ui->screen == FEEDER_UI_SD_CONFIRM) {
     switch (page) {
-      case 1u: label = "Reset all 5 feeders?"; break;
+      case 1u: label = "Reset all settings?"; break;
       case 2u: label = "Cancel"; selected = !ui->value; break;
       case 3u: label = "Reset and save"; selected = ui->value; break;
+      default: return;
+    }
+  } else if (ui->screen == FEEDER_UI_BACKLIGHT) {
+    switch (page) {
+      case 1u: label = setup_options[SETUP_BACKLIGHT]; break;
+      case 2u:
+        label = ui->value == BACKLIGHT_CANCEL ? "Cancel" : backlight_colors[ui->value];
+        selected = true;
+        break;
+      case 4u:
+        label = ui->value == BACKLIGHT_CANCEL ? "Press to go back" : "Press to save";
+        break;
       default: return;
     }
   } else if (ui->screen != FEEDER_UI_MENU && page == 1u) {

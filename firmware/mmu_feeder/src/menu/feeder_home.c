@@ -1,7 +1,11 @@
 #include "feeder_home.h"
 
+#include "display_font.h"
+
 static const char *const presence_labels[FEEDER_FILAMENT_PRESENCE_COUNT] = {
-    "?", "-", "Y",
+    "?",
+    "-",
+    "Y",
 };
 
 static const char *const state_labels[FEEDER_STATE_COUNT] = {
@@ -9,13 +13,13 @@ static const char *const state_labels[FEEDER_STATE_COUNT] = {
 };
 
 static const char *const material_labels[FEEDER_MATERIAL_COUNT] = {
-    "-", "PLA", "PETG", "ASA", "PC", "PVB", "ABS", "HIPS",
-    "PP", "FLEX", "PA", "PPS", "PPA", "PVA", "BVOH", "Misc",
+    "-",  "PLA",  "PETG", "ASA", "PC",  "PVB", "ABS",  "HIPS",
+    "PP", "FLEX", "PA",   "PPS", "PPA", "PVA", "BVOH", "Misc",
 };
 
 static const char *const color_labels[FEEDER_COLOR_COUNT] = {
-    "-", "Black", "White", "Gray", "Red", "Orange", "Yellow", "Green",
-    "Blue", "Purple", "Pink", "Brown", "Clear", "Multi", "Other",
+    "-",    "Black",  "White", "Gray",  "Red",   "Orange", "Yellow", "Green",
+    "Blue", "Purple", "Pink",  "Brown", "Clear", "Multi",  "Other",
 };
 
 const char *feeder_material_label(feeder_material_t material) {
@@ -51,6 +55,6 @@ void feeder_home_line(const feeder_controller_t *controller, uint8_t page,
     put_text(line + 10, feeder_material_label(filament->material), 4);
     put_text(line + 15, feeder_color_label(filament->color), 6);
   } else if (page == FEEDER_CHANNEL_COUNT + 1u) {
-    put_text(line + 2, "Setup", FEEDER_HOME_COLUMNS - 2u);
+    put_text(line, DISPLAY_FONT_ICON_SPANNER " - Setup", FEEDER_HOME_COLUMNS);
   }
 }

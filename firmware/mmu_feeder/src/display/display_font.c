@@ -1,7 +1,7 @@
 #include "display_font.h"
 
 #define DISPLAY_FONT_FIRST (0x20u)
-#define DISPLAY_FONT_LAST (0x7Eu)
+#define DISPLAY_FONT_LAST (0x7Fu)
 
 /* One byte per column, with bit 0 at the top of the LCD page. */
 static uint8_t const glyphs[DISPLAY_FONT_LAST - DISPLAY_FONT_FIRST + 1u]
@@ -101,6 +101,7 @@ static uint8_t const glyphs[DISPLAY_FONT_LAST - DISPLAY_FONT_FIRST + 1u]
     ['|' - DISPLAY_FONT_FIRST] = {0x00u, 0x00u, 0x7Fu, 0x00u, 0x00u},
     ['}' - DISPLAY_FONT_FIRST] = {0x00u, 0x41u, 0x41u, 0x36u, 0x08u},
     ['~' - DISPLAY_FONT_FIRST] = {0x08u, 0x04u, 0x08u, 0x10u, 0x08u},
+    [DISPLAY_FONT_LAST - DISPLAY_FONT_FIRST] = {0x07u, 0x0Cu, 0x1Fu, 0x30u, 0x60u},
 };
 
 uint8_t display_font_column(char character, uint32_t column) {

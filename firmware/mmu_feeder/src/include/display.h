@@ -18,7 +18,7 @@ void display_module_initialize_hardware(void);
 void display_module_write_text_page(uint8_t page, const char *text,
                                     bool inverted);
 
-/* Run bounded buzzer, RGB LED, or backlight feedback work. */
-void display_module_run_feedback_tasks(void);
+/* Update the panel NeoPixels if their RGB value has changed. */
+void display_module_set_backlight(uint8_t red, uint8_t green, uint8_t blue);
 
 #endif
