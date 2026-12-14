@@ -26,10 +26,26 @@ typedef enum {
  * Setup. Option and value depend on the current screen.
  */
 typedef struct {
+  /* Caller-owned controller shared with storage. Keep it valid while the
+   * panel uses this view to read and commit settings.
+   */
   feeder_controller_t *controller;
+  /* Active screen. Determines how the encoder input and the selection
+   * fields are interpreted.
+   */
   feeder_screen_t screen;
+  /* Zero-based channel selection. FEEDER_CHANNEL_COUNT selects Setup on
+   * the home screen and is outside the channel arrays.
+   */
   uint8_t channel;
+  /* Zero-based highlighted entry in the active channel or Setup menu.
+   * Retained when opening a submenu so the highlight can be restored.
+   */
   uint8_t option;
+  /* Pending editor choice. Holds a material, filament or backlight color,
+   * a backlight cancel selection, or the SD reset confirmation choice,
+   * depending on screen.
+   */
   uint8_t value;
 } feeder_ui_t;
 

@@ -39,8 +39,15 @@ typedef enum {
  * panel preference.
  */
 typedef struct {
+  /* Current operation state for each zero-based feeder channel. The
+   * controller uses these states to arbitrate new operations.
+   */
   feeder_state_t channels[FEEDER_CHANNEL_COUNT];
+  /* Reported presence and spool metadata per channel, using the same
+   * indices as channels.
+   */
   feeder_filament_t filament[FEEDER_CHANNEL_COUNT];
+  /* Committed panel backlight color used when no edit preview is active. */
   feeder_backlight_t backlight;
 } feeder_controller_t;
 

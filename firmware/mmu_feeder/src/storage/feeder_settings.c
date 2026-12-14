@@ -10,10 +10,37 @@
 #include "feeder_settings.h"
 #include "sd_card.h"
 
+/* Panel messages describe the outcome of each settings operation. */
+static const char message_sd_starting[] = "SD starting";
+static const char message_sd_init_failed[] = "SD init failed";
+static const char message_sd_boot_read_failed[] = "SD boot read failed";
+static const char message_use_fat16_or_fat32[] = "Use FAT16 or FAT32";
+static const char message_invalid_fat_volume[] = "Invalid FAT volume";
+static const char message_feeder_cfg_missing[] = "FEEDER.CFG missing";
+static const char message_check_feeder_cfg[] = "Check FEEDER.CFG";
+static const char message_sd_read_failed[] = "SD read failed";
+static const char message_sd_save_pending[] = "SD save pending";
+static const char message_sd_init_pending[] = "SD init pending";
+static const char message_sd_initialised[] = "SD initialised";
+static const char message_sd_reset_failed[] = "SD reset failed";
+static const char message_sd_saved[] = "SD saved";
+static const char message_sd_save_failed[] = "SD save failed";
+static const char message_sd_initialising[] = "SD initialising";
+static const char message_sd_root_full[] = "SD root full";
+static const char message_sd_card_full[] = "SD card full";
+static const char message_sd_create_failed[] = "SD create failed";
+static const char message_sd_settings_loaded[] = "SD settings loaded";
+static const char message_using_defaults[] = "Using defaults";
+static const char message_creating_feeder_cfg[] = "Creating FEEDER.CFG";
+static const char message_sd_saving[] = "SD saving";
+
+/* The settings file occupies one 512-byte logical sector. */
+enum { SETTINGS_SECTOR_BYTES = 512u };
+
 /* Keep the intended sector and readback separate so a completed write can be
  * verified.
  */
-static uint8_t record[512];
+static uint8_t record[SETTINGS_SECTOR_BYTES];
 static uint8_t readback[sizeof(record)];
 static uint32_t saving_block;
 static fat_volume_t volume;
@@ -26,7 +53,7 @@ static bool searching;
 static bool loaded;
 static bool dirty;
 static bool saving;
-static const char *status = "SD starting";
+static const char *status = message_sd_starting;
 static const feeder_filament_t defaults = {
     FEEDER_FILAMENT_UNLOADED, FEEDER_MATERIAL_PLA, FEEDER_COLOR_BLACK,
 };
@@ -35,12 +62,32 @@ static const uint8_t signature[] = {'M', 'M', 'U'};
  * on the compiler's padding or enum sizes.
  */
 enum {
-  SETTINGS_VERSION_LEGACY = 1,
-  SETTINGS_VERSION = 2,
+  /* Original format with the checksum immediately after the filament records. */
+  SETTINGS_VERSION_LEGACY = 1u,
+  /* Current format with a backlight byte before the checksum. */
+  SETTINGS_VERSION = 2u,
+  /* The version occupies one byte immediately after the file signature. */
   VERSION_OFFSET = sizeof(signature),
+  /* The first channel record starts immediately after the version byte. */
   FILAMENT_OFFSET = VERSION_OFFSET + 1u,
-  BACKLIGHT_OFFSET = FILAMENT_OFFSET + 3u * FEEDER_CHANNEL_COUNT,
+  /* First byte of a channel record, storing reported filament presence. */
+  FILAMENT_PRESENCE_FIELD = 0u,
+  /* Second byte of a channel record, storing the filament material enum. */
+  FILAMENT_MATERIAL_FIELD = 1u,
+  /* Third byte of a channel record, storing the filament color enum. */
+  FILAMENT_COLOR_FIELD = 2u,
+  /* Byte stride between adjacent channel records. */
+  FILAMENT_RECORD_BYTES = 3u,
+  /* Version two stores the backlight enum after the final channel record. */
+  BACKLIGHT_OFFSET = FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
+  /* The checksum follows the backlight byte and covers all preceding bytes. */
   CHECKSUM_OFFSET = BACKLIGHT_OFFSET + 1u,
+  /* Process eight bits for each byte mixed into the checksum. */
+  SETTINGS_CRC_BITS = 8u,
+  /* The outgoing bit determines whether to apply the polynomial. */
+  SETTINGS_CRC_HIGH_BIT = 1u << 7u,
+  /* Low terms of the CRC-8 polynomial x^8 + x^2 + x + 1. */
+  SETTINGS_CRC_POLYNOMIAL = 0x07u,
 };
 
 /* Populate each channel with the startup defaults and select the default
@@ -63,8 +110,9 @@ static uint8_t checksum(uint8_t length) {
   uint8_t crc = 0u;
   for (uint8_t i = 0; i < length; ++i) {
     crc ^= record[i];
-    for (uint8_t bit = 0; bit < 8u; ++bit) {
-      crc = (uint8_t)((crc << 1u) ^ ((crc & 0x80u) ? 0x07u : 0u));
+    for (uint8_t bit = 0; bit < SETTINGS_CRC_BITS; ++bit) {
+      crc = (uint8_t)((crc << 1u) ^ ((crc & SETTINGS_CRC_HIGH_BIT)
+                                     ? SETTINGS_CRC_POLYNOMIAL : 0u));
     }
   }
   return crc;
@@ -110,11 +158,13 @@ static bool restore(feeder_controller_t *controller) {
   /* Validate all on-card enum values before changing any runtime settings.
    */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
-    const uint8_t *fields = record + FILAMENT_OFFSET + 3u * i;
-    if ((fields[0] != FEEDER_FILAMENT_LOADED &&
-         fields[0] != FEEDER_FILAMENT_UNLOADED) ||
-        fields[1] == 0u || fields[1] >= FEEDER_MATERIAL_COUNT ||
-        fields[2] == 0u || fields[2] >= FEEDER_COLOR_COUNT) {
+    const uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
+    if ((fields[FILAMENT_PRESENCE_FIELD] != FEEDER_FILAMENT_LOADED &&
+         fields[FILAMENT_PRESENCE_FIELD] != FEEDER_FILAMENT_UNLOADED) ||
+        fields[FILAMENT_MATERIAL_FIELD] == FEEDER_MATERIAL_UNKNOWN ||
+        fields[FILAMENT_MATERIAL_FIELD] >= FEEDER_MATERIAL_COUNT ||
+        fields[FILAMENT_COLOR_FIELD] == FEEDER_COLOR_UNKNOWN ||
+        fields[FILAMENT_COLOR_FIELD] >= FEEDER_COLOR_COUNT) {
       return false;
     }
   }
@@ -122,10 +172,10 @@ static bool restore(feeder_controller_t *controller) {
    * have passed validation.
    */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
-    const uint8_t *fields = record + FILAMENT_OFFSET + 3u * i;
-    controller->filament[i].presence = (feeder_filament_presence_t)fields[0];
-    controller->filament[i].material = (feeder_material_t)fields[1];
-    controller->filament[i].color = (feeder_color_t)fields[2];
+    const uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
+    controller->filament[i].presence = (feeder_filament_presence_t)fields[FILAMENT_PRESENCE_FIELD];
+    controller->filament[i].material = (feeder_material_t)fields[FILAMENT_MATERIAL_FIELD];
+    controller->filament[i].color = (feeder_color_t)fields[FILAMENT_COLOR_FIELD];
   }
   controller->backlight = (feeder_backlight_t)backlight;
   return true;
@@ -155,18 +205,18 @@ static bool read_settings(uint32_t *block, const char **error) {
    */
   if (!searching) {
     if (sd_card_state() != SD_CARD_READY) {
-      *error = "SD init failed";
+      *error = message_sd_init_failed;
       return true;
     }
     switch (fat_volume_mount(&volume)) {
       case FAT_MOUNT_READ_ERROR:
-        *error = "SD boot read failed";
+        *error = message_sd_boot_read_failed;
         return true;
       case FAT_MOUNT_UNSUPPORTED:
-        *error = "Use FAT16 or FAT32";
+        *error = message_use_fat16_or_fat32;
         return true;
       case FAT_MOUNT_INVALID:
-        *error = "Invalid FAT volume";
+        *error = message_invalid_fat_volume;
         return true;
       case FAT_MOUNT_OK:
         break;
@@ -189,18 +239,18 @@ static bool read_settings(uint32_t *block, const char **error) {
       return false;
     case FAT_SETTINGS_MISSING:
       settings_missing = true;
-      *error = "FEEDER.CFG missing";
+      *error = message_feeder_cfg_missing;
       break;
     case FAT_SETTINGS_INVALID:
-      *error = "Check FEEDER.CFG";
+      *error = message_check_feeder_cfg;
       break;
     case FAT_SETTINGS_FOUND:
       if (!initializing && !sd_card_read_block(*block, record)) {
-        *error = "SD read failed";
+        *error = message_sd_read_failed;
       }
       break;
     case FAT_SETTINGS_READ_ERROR:
-      *error = "SD read failed";
+      *error = message_sd_read_failed;
       break;
   }
   return true;
@@ -210,14 +260,14 @@ static bool read_settings(uint32_t *block, const char **error) {
  */
 void feeder_settings_changed(void) {
   dirty = true;
-  status = "SD save pending";
+  status = message_sd_save_pending;
 }
 
 /* Queue an explicit reset request so it can wait for existing writes.
  */
 void feeder_settings_initialize_card(void) {
   initialize_requested = true;
-  status = "SD init pending";
+  status = message_sd_init_pending;
 }
 
 /* Tell the panel to suspend clicks until initial loading or requested
@@ -251,13 +301,13 @@ void feeder_settings_service(feeder_controller_t *controller) {
       if (verified) {
         feeder_settings_defaults(controller);
       }
-      status = verified ? "SD initialised" : "SD reset failed";
+      status = verified ? message_sd_initialised : message_sd_reset_failed;
     } else if (initialize_requested) {
-      status = "SD init pending";
+      status = message_sd_init_pending;
     } else if (dirty) {
-      status = "SD save pending";
+      status = message_sd_save_pending;
     } else {
-      status = verified ? "SD saved" : "SD save failed";
+      status = verified ? message_sd_saved : message_sd_save_failed;
     }
     return;
   }
@@ -271,7 +321,7 @@ void feeder_settings_service(feeder_controller_t *controller) {
     dirty = false;
     searching = false;
     sd_card_initialize();
-    status = "SD initialising";
+    status = message_sd_initialising;
     return;
   }
   /* Advance file creation and show the specific capacity or write result
@@ -289,16 +339,16 @@ void feeder_settings_service(feeder_controller_t *controller) {
       case FAT_CREATE_DONE:
         dirty = false;
         feeder_settings_defaults(controller);
-        status = "SD initialised";
+        status = message_sd_initialised;
         break;
       case FAT_CREATE_NO_SLOT:
-        status = "SD root full";
+        status = message_sd_root_full;
         break;
       case FAT_CREATE_NO_SPACE:
-        status = "SD card full";
+        status = message_sd_card_full;
         break;
       default:
-        status = "SD create failed";
+        status = message_sd_create_failed;
         break;
     }
     return;
@@ -326,7 +376,7 @@ void feeder_settings_service(feeder_controller_t *controller) {
   if (!loaded) {
     loaded = true;
     status = error ? error :
-        (restore(controller) ? "SD settings loaded" : "Using defaults");
+        (restore(controller) ? message_sd_settings_loaded : message_using_defaults);
     return;
   }
   /* A missing file can proceed only during explicit initialization. Other
@@ -342,7 +392,7 @@ void feeder_settings_service(feeder_controller_t *controller) {
    */
   if (!initializing && !has_signature() && !blank_record()) {
     dirty = false;
-    status = "Check FEEDER.CFG";
+    status = message_check_feeder_cfg;
     return;
   }
   if (initializing) {
@@ -360,10 +410,10 @@ void feeder_settings_service(feeder_controller_t *controller) {
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
     const feeder_filament_t *filament = initializing ? &defaults :
         &controller->filament[i];
-    uint8_t *fields = record + FILAMENT_OFFSET + 3u * i;
-    fields[0] = (uint8_t)filament->presence;
-    fields[1] = (uint8_t)filament->material;
-    fields[2] = (uint8_t)filament->color;
+    uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
+    fields[FILAMENT_PRESENCE_FIELD] = (uint8_t)filament->presence;
+    fields[FILAMENT_MATERIAL_FIELD] = (uint8_t)filament->material;
+    fields[FILAMENT_COLOR_FIELD] = (uint8_t)filament->color;
   }
   record[BACKLIGHT_OFFSET] = initializing ? FEEDER_BACKLIGHT_WHITE :
       (uint8_t)controller->backlight;
@@ -375,7 +425,7 @@ void feeder_settings_service(feeder_controller_t *controller) {
     fat_volume_begin_create();
     creating = true;
     saving = false;
-    status = "Creating FEEDER.CFG";
+    status = message_creating_feeder_cfg;
     return;
   }
   if (!initializing) {
@@ -386,7 +436,7 @@ void feeder_settings_service(feeder_controller_t *controller) {
    */
   saving_block = block;
   saving = sd_card_start_write(saving_block, record);
-  status = saving ? "SD saving" : "SD save failed";
+  status = saving ? message_sd_saving : message_sd_save_failed;
   if (!saving) {
     initializing = false;
   } else if (initializing) {

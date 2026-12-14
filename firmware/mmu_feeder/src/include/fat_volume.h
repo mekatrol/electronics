@@ -14,16 +14,41 @@
  * card.
  */
 typedef struct {
+  /* Absolute SD block of the first allocation table this driver uses. With
+   * FAT32 mirroring disabled, this is the selected active table.
+   */
   uint32_t fat_start_block;
+  /* Absolute SD block where the data area starts, corresponding to cluster
+   * two.
+   */
   uint32_t data_start_block;
+  /* Number of logical sectors occupied by one allocation table copy. */
   uint32_t fat_sectors;
+  /* Absolute block of the optional FAT32 FSInfo allocation-hint sector.
+   * Zero means no usable hints sector.
+   */
   uint32_t fsinfo_block;
+  /* Absolute block of the first root directory sector. */
   uint32_t root_start_block;
+  /* First cluster in the FAT32 root directory chain. Zero for the fixed
+   * FAT16 root.
+   */
   uint32_t root_cluster;
+  /* Number of data clusters in the volume. Used to validate cluster
+   * numbers and limit chain traversal.
+   */
   uint32_t cluster_count;
+  /* Length of the fixed FAT16 root in sectors, or the number of sectors in
+   * one FAT32 root cluster.
+   */
   uint16_t root_sectors;
+  /* Number of consecutive logical sectors per allocation cluster. */
   uint8_t sectors_per_cluster;
+  /* Number of allocation table copies to update. One when FAT32 mirroring
+   * is disabled.
+   */
   uint8_t fat_copies;
+  /* True for the FAT16 layout and false for the FAT32 layout. */
   bool fat16;
 } fat_volume_t;
 
@@ -47,11 +72,30 @@ typedef enum {
  * identify a free root slot for creation.
  */
 typedef struct {
+  /* Current FAT32 directory cluster. Zero starts a new search at the root
+   * and is also used for the fixed FAT16 root.
+   */
   uint32_t cluster;
+  /* Number of FAT32 chain hops attempted. Bounded by the data-cluster
+   * count to reject cyclic chains.
+   */
   uint32_t clusters_visited;
+  /* Absolute SD block containing the first reusable directory slot. Zero
+   * means no slot has been found.
+   */
   uint32_t free_block;
+  /* Zero-based sector index within the FAT16 root area or the current
+   * FAT32 root cluster.
+   */
   uint16_t sector;
+  /* Byte offset of the reusable directory slot within free_block. Used
+   * once free_block identifies a slot.
+   */
   uint16_t free_offset;
+  /* Original first byte of the reusable slot. Zero marks an unused slot
+   * and 0xE5 marks a deleted entry. Creation rechecks this byte before
+   * writing.
+   */
   uint8_t free_marker;
 } fat_directory_search_t;
 

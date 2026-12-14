@@ -6,19 +6,71 @@
 
 #include "feeder_ui.h"
 
-/* The channel menu label positions follow the option enum order used by
- * navigation and activation.
- */
-static const char *const options[] = {
-    "Load", "Unload", "Material type", "Material color", "Sensor", "Back",
+/* Channel menu options are ordered for navigation and index the labels. */
+enum {
+  CHANNEL_LOAD,     /* Record filament as loaded and return home. */
+  CHANNEL_UNLOAD,   /* Record filament as unloaded and return home. */
+  CHANNEL_MATERIAL, /* Open the material editor for the selected channel. */
+  CHANNEL_COLOR,    /* Open the filament color editor. */
+  CHANNEL_SENSOR,   /* Open the sensor diagnostic view. */
+  CHANNEL_BACK,     /* Return home. */
 };
 
-enum { LOAD, UNLOAD, MATERIAL, COLOR, SENSOR, BACK };
-enum { SETUP_INITIALIZE_SD, SETUP_BACKLIGHT, SETUP_BACK };
-enum { BACKLIGHT_CANCEL = FEEDER_BACKLIGHT_COUNT };
-static const char *const setup_options[] = {
-    "Initialise SD card", "Backlight color", "Back",
+/* Setup options are ordered for navigation and index the setup labels. */
+enum {
+  SETUP_INITIALIZE_SD, /* Ask for confirmation before resetting settings. */
+  SETUP_BACKLIGHT,     /* Preview and choose a panel backlight color. */
+  SETUP_BACK,          /* Return home. */
 };
+
+enum {
+  /* Place Cancel after the last color so it cannot index the color table. */
+  BACKLIGHT_CANCEL = FEEDER_BACKLIGHT_COUNT,
+  /* Place Setup after the five channel selections on the home screen. */
+  UI_SETUP_SELECTION = FEEDER_CHANNEL_COUNT,
+  /* Reserve the first LCD text page for the screen title. */
+  UI_TITLE_PAGE = 0u,
+  /* Begin options and prompts on the page below the title. */
+  UI_FIRST_CONTENT_PAGE = 1u,
+  /* Display the selected editor value below its label. */
+  UI_VALUE_PAGE = 2u,
+  /* Display the safe default choice below the SD reset prompt. */
+  UI_SD_CANCEL_PAGE = 2u,
+  /* Display the reset action below the cancel choice. */
+  UI_SD_CONFIRM_PAGE = 3u,
+  /* Leave a blank row after an editor value before the button hint. */
+  UI_HINT_PAGE = 4u,
+  /* Select cancellation by default and when turning backward. */
+  UI_SD_CANCEL = 0u,
+  /* Select reset when turning forward. */
+  UI_SD_CONFIRM = 1u,
+};
+
+/* Shared captions keep the same wording across menus and editors. */
+static const char back_label[] = "Back";
+static const char cancel_label[] = "Cancel";
+static const char return_hint[] = "Press to go back";
+static const char save_hint[] = "Press to save";
+static const char setup_title[] = "Setup";
+static const char feeder_title_prefix[] = "Feeder ";
+static const char sd_reset_prompt[] = "Reset all settings?";
+static const char sd_reset_label[] = "Reset and save";
+
+/* Designated indexes keep the captions tied to their actions. */
+static const char *const options[] = {
+    [CHANNEL_LOAD] = "Load",
+    [CHANNEL_UNLOAD] = "Unload",
+    [CHANNEL_MATERIAL] = "Material type",
+    [CHANNEL_COLOR] = "Material color",
+    [CHANNEL_SENSOR] = "Sensor",
+    [CHANNEL_BACK] = back_label,
+};
+static const char *const setup_options[] = {
+    [SETUP_INITIALIZE_SD] = "Initialise SD card",
+    [SETUP_BACKLIGHT] = "Backlight color",
+    [SETUP_BACK] = back_label,
+};
+/* Backlight captions follow the order of the saved color enum. */
 static const char *const backlight_colors[FEEDER_BACKLIGHT_COUNT] = {
     "White", "Red", "Green", "Blue", "Yellow", "Cyan", "Magenta",
 };
@@ -37,6 +89,7 @@ feeder_backlight_t feeder_ui_backlight(const feeder_ui_t *ui) {
  * in either direction.
  */
 static uint8_t move(uint8_t value, uint8_t first, uint8_t last, bool forward) {
+  /* Wrap at the end in the direction selected by the encoder. */
   if (forward) {
     return value == last ? first : value + 1u;
   }
@@ -51,10 +104,10 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
     case FEEDER_UI_SENSOR:
       break;
     case FEEDER_UI_HOME:
-      ui->channel = move(ui->channel, 0, FEEDER_CHANNEL_COUNT, forward);
+      ui->channel = move(ui->channel, 0u, UI_SETUP_SELECTION, forward);
       break;
     case FEEDER_UI_MENU:
-      ui->option = move(ui->option, LOAD, BACK, forward);
+      ui->option = move(ui->option, CHANNEL_LOAD, CHANNEL_BACK, forward);
       break;
     case FEEDER_UI_MATERIAL:
       ui->value = move(ui->value, FEEDER_MATERIAL_PLA,
@@ -71,7 +124,7 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
      * direction.
      */
     case FEEDER_UI_SD_CONFIRM:
-      ui->value = forward;
+      ui->value = forward ? UI_SD_CONFIRM : UI_SD_CANCEL;
       break;
     case FEEDER_UI_COLOR:
       ui->value = move(ui->value, FEEDER_COLOR_BLACK,
@@ -87,11 +140,11 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
    */
   switch (ui->screen) {
     case FEEDER_UI_HOME:
-      if (ui->channel == FEEDER_CHANNEL_COUNT) {
+      if (ui->channel == UI_SETUP_SELECTION) {
         ui->option = SETUP_INITIALIZE_SD;
         ui->screen = FEEDER_UI_SETUP;
       } else {
-        ui->option = LOAD;
+        ui->option = CHANNEL_LOAD;
         ui->screen = FEEDER_UI_MENU;
       }
       return FEEDER_UI_NO_CHANGE;
@@ -105,7 +158,7 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
         ui->value = ui->controller->backlight;
         ui->screen = FEEDER_UI_BACKLIGHT;
       } else {
-        ui->value = 0u;
+        ui->value = UI_SD_CANCEL;
         ui->screen = FEEDER_UI_SD_CONFIRM;
       }
       return FEEDER_UI_NO_CHANGE;
@@ -124,7 +177,8 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
      */
     case FEEDER_UI_SD_CONFIRM:
       ui->screen = FEEDER_UI_SETUP;
-      return ui->value ? FEEDER_UI_INITIALIZE_SD : FEEDER_UI_NO_CHANGE;
+      return ui->value == UI_SD_CONFIRM ? FEEDER_UI_INITIALIZE_SD
+                                        : FEEDER_UI_NO_CHANGE;
     case FEEDER_UI_SENSOR:
       ui->screen = FEEDER_UI_MENU;
       return FEEDER_UI_NO_CHANGE;
@@ -154,24 +208,24 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
    * home.
    */
   switch (ui->option) {
-    case LOAD:
-    case UNLOAD:
-      filament->presence = ui->option == LOAD ? FEEDER_FILAMENT_LOADED
+    case CHANNEL_LOAD:
+    case CHANNEL_UNLOAD:
+      filament->presence = ui->option == CHANNEL_LOAD ? FEEDER_FILAMENT_LOADED
                                              : FEEDER_FILAMENT_UNLOADED;
       ui->screen = FEEDER_UI_HOME;
       return FEEDER_UI_SAVE;
-    case MATERIAL:
+    case CHANNEL_MATERIAL:
       ui->value = filament->material ? filament->material : FEEDER_MATERIAL_PLA;
       ui->screen = FEEDER_UI_MATERIAL;
       break;
-    case COLOR:
+    case CHANNEL_COLOR:
       ui->value = filament->color ? filament->color : FEEDER_COLOR_BLACK;
       ui->screen = FEEDER_UI_COLOR;
       break;
-    case SENSOR:
+    case CHANNEL_SENSOR:
       ui->screen = FEEDER_UI_SENSOR;
       break;
-    case BACK:
+    case CHANNEL_BACK:
       ui->screen = FEEDER_UI_HOME;
       break;
   }
@@ -185,28 +239,28 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
    */
   if (ui->screen == FEEDER_UI_HOME) {
     feeder_home_line(ui->controller, page, line);
-    return page == ui->channel + 1u;
+    return page == ui->channel + UI_FIRST_CONTENT_PAGE;
   }
 
   /* Start with an empty row so unassigned pages clear old text. Page zero
    * displays the screen title.
    */
   line[0] = '\0';
-  if (page == 0u) {
+  if (page == UI_TITLE_PAGE) {
     if (ui->screen == FEEDER_UI_SETUP || ui->screen == FEEDER_UI_SD_CONFIRM ||
         ui->screen == FEEDER_UI_BACKLIGHT) {
-      const char title[] = "Setup";
-      for (uint8_t i = 0; i < sizeof(title); ++i) {
-        line[i] = title[i];
+      /* Copy the fixed title including its terminator. */
+      for (uint8_t i = 0; i < sizeof(setup_title); ++i) {
+        line[i] = setup_title[i];
       }
       return false;
     }
-    const char title[] = "Feeder ";
-    for (uint8_t i = 0; i < sizeof(title) - 1u; ++i) {
-      line[i] = title[i];
+    /* Leave room for the one-based channel digit and terminator. */
+    for (uint8_t i = 0; i < sizeof(feeder_title_prefix) - 1u; ++i) {
+      line[i] = feeder_title_prefix[i];
     }
-    line[sizeof(title) - 1u] = (char)('1' + ui->channel);
-    line[sizeof(title)] = '\0';
+    line[sizeof(feeder_title_prefix) - 1u] = (char)('1' + ui->channel);
+    line[sizeof(feeder_title_prefix)] = '\0';
     return false;
   }
 
@@ -215,49 +269,49 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
    */
   const char *label;
   bool selected = false;
-  if (ui->screen == FEEDER_UI_MENU && page <= BACK + 1u) {
-    label = options[page - 1u];
-    selected = page == ui->option + 1u;
+  if (ui->screen == FEEDER_UI_MENU && page <= CHANNEL_BACK + UI_FIRST_CONTENT_PAGE) {
+    label = options[page - UI_FIRST_CONTENT_PAGE];
+    selected = page == ui->option + UI_FIRST_CONTENT_PAGE;
   } else if (ui->screen == FEEDER_UI_SENSOR) {
     switch (page) {
-      case 1u: label = "Sensor"; break;
-      case 4u: label = "Press to go back"; break;
+      case UI_FIRST_CONTENT_PAGE: label = options[CHANNEL_SENSOR]; break;
+      case UI_HINT_PAGE: label = return_hint; break;
       default: return false;
     }
   } else if (ui->screen == FEEDER_UI_SETUP) {
-    if (page > SETUP_BACK + 1u) {
+    if (page > SETUP_BACK + UI_FIRST_CONTENT_PAGE) {
       return false;
     }
-    label = setup_options[page - 1u];
-    selected = page == ui->option + 1u;
+    label = setup_options[page - UI_FIRST_CONTENT_PAGE];
+    selected = page == ui->option + UI_FIRST_CONTENT_PAGE;
   } else if (ui->screen == FEEDER_UI_SD_CONFIRM) {
     switch (page) {
-      case 1u: label = "Reset all settings?"; break;
-      case 2u: label = "Cancel"; selected = !ui->value; break;
-      case 3u: label = "Reset and save"; selected = ui->value; break;
+      case UI_FIRST_CONTENT_PAGE: label = sd_reset_prompt; break;
+      case UI_SD_CANCEL_PAGE: label = cancel_label; selected = ui->value == UI_SD_CANCEL; break;
+      case UI_SD_CONFIRM_PAGE: label = sd_reset_label; selected = ui->value == UI_SD_CONFIRM; break;
       default: return false;
     }
   } else if (ui->screen == FEEDER_UI_BACKLIGHT) {
     switch (page) {
-      case 1u: label = setup_options[SETUP_BACKLIGHT]; break;
-      case 2u:
-        label = ui->value == BACKLIGHT_CANCEL ? "Cancel" : backlight_colors[ui->value];
+      case UI_FIRST_CONTENT_PAGE: label = setup_options[SETUP_BACKLIGHT]; break;
+      case UI_VALUE_PAGE:
+        label = ui->value == BACKLIGHT_CANCEL ? cancel_label : backlight_colors[ui->value];
         selected = true;
         break;
-      case 4u:
-        label = ui->value == BACKLIGHT_CANCEL ? "Press to go back" : "Press to save";
+      case UI_HINT_PAGE:
+        label = ui->value == BACKLIGHT_CANCEL ? return_hint : save_hint;
         break;
       default: return false;
     }
-  } else if (ui->screen != FEEDER_UI_MENU && page == 1u) {
+  } else if (ui->screen != FEEDER_UI_MENU && page == UI_FIRST_CONTENT_PAGE) {
     label = options[ui->option];
-  } else if (ui->screen != FEEDER_UI_MENU && page == 2u) {
+  } else if (ui->screen != FEEDER_UI_MENU && page == UI_VALUE_PAGE) {
     label = ui->screen == FEEDER_UI_MATERIAL
                 ? feeder_material_label((feeder_material_t)ui->value)
                 : feeder_color_label((feeder_color_t)ui->value);
     selected = true;
-  } else if (ui->screen != FEEDER_UI_MENU && page == 4u) {
-    label = "Press to save";
+  } else if (ui->screen != FEEDER_UI_MENU && page == UI_HINT_PAGE) {
+    label = save_hint;
   } else {
     return false;
   }

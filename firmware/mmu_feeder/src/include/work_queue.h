@@ -14,7 +14,9 @@ typedef void (*runtime_work_callback_t)(uint32_t argument);
 /* Each item pairs a function with the argument passed to it when dequeued.
  */
 typedef struct {
+  /* Function to invoke after this item is removed from the queue. */
   runtime_work_callback_t callback;
+  /* Caller-supplied 32-bit value passed unchanged to the callback. */
   uint32_t argument;
 } runtime_work_item_t;
 
@@ -22,9 +24,17 @@ typedef struct {
  * items.
  */
 typedef struct {
+  /* Caller-owned, writable storage for the circular queue. Keep it valid
+   * until the queue is retired or reinitialized.
+   */
   runtime_work_item_t *items;
+  /* Number of slots in items. Zero capacity rejects every push. */
   uint8_t capacity;
+  /* Index of the oldest queued item when count is positive. Wraps at
+   * capacity.
+   */
   uint8_t read_index;
+  /* Number of pending items, from zero through capacity inclusive. */
   uint8_t count;
 } runtime_work_queue_t;
 

@@ -9,7 +9,45 @@
 #include "hal.h"
 #include "i2c.h"
 
-enum { CONVERSION_WAIT_MS = 2u, RETRY_INTERVAL_MS = 1000u };
+enum {
+  /* Wait for a 1600-sample/second conversion with millisecond tick granularity. */
+  CONVERSION_WAIT_MS = 2u,
+  /* Wait one second before trying a failed channel again. */
+  RETRY_INTERVAL_MS = 1000u,
+  /* Seven-bit I2C address when the ADDR pin is strapped to ground. */
+  ADC_ADDRESS_GND = 0x48u,
+  /* Seven-bit I2C address when ADDR is strapped to the supply. */
+  ADC_ADDRESS_VDD = 0x49u,
+  /* Pointer value for the register that holds the most recent result. */
+  ADC_CONVERSION_REGISTER = 0u,
+  /* Pointer value for the register that controls conversion settings. */
+  ADC_CONFIG_REGISTER = 1u,
+  /* High-byte bit that starts one conversion when written in single-shot mode. */
+  ADC_CONFIG_START = 1u << 7u,
+  /* High-byte multiplexer base encoding for input AIN0 relative to ground. */
+  ADC_CONFIG_SINGLE_ENDED = 1u << 6u,
+  /* Insert the input index into the high byte to select AIN0 through AIN3. */
+  ADC_CONFIG_INPUT_SHIFT = 4u,
+  /* High-byte gain field for a full-scale range of plus or minus 4.096 V.
+   * This sets the count scale. The supply still limits the input voltage. */
+  ADC_CONFIG_GAIN_4V096 = 1u << 1u,
+  /* High-byte operating-mode bit for one conversion per start command. */
+  ADC_CONFIG_SINGLE_SHOT = 1u,
+  /* Low-byte data-rate field for 1600 samples per second. */
+  ADC_CONFIG_RATE_1600 = 1u << 7u,
+  /* Low-byte comparator queue field that disables the alert output. */
+  ADC_CONFIG_COMPARATOR_OFF = 3u,
+  /* The configuration high byte follows the register pointer in a write. */
+  ADC_CONFIG_HIGH_INDEX = 1u,
+  /* The result register is transferred as two bytes, most significant first. */
+  ADC_RESULT_BYTES = 2u,
+  /* The low byte contains four result bits above four padding bits. */
+  ADC_RESULT_NIBBLE_BITS = 4u,
+  /* Bit 11 marks a negative result after removing the padding. */
+  ADC_RESULT_SIGN = 1u << 11u,
+  /* Subtract this modulus to decode a negative 12-bit two’s complement result. */
+  ADC_RESULT_WRAP = 1u << 12u,
+};
 
 /* Each phase corresponds to a separate bus or conversion step so foreground
  * polling can yield between events.
@@ -23,15 +61,29 @@ typedef enum {
 
 /* TODO: verify on hardware the full channel mapping and second ADC strap. */
 static const struct {
+  /* Seven-bit I2C address of the ADC assigned to this feeder channel. */
   uint8_t address;
+  /* Analog input index from 0 to 3 on that ADC, measured relative to
+   * ground.
+   */
   uint8_t input;
 } feeder_inputs[FEEDER_CHANNEL_COUNT] = {
-    {0x48u, 0u}, {0x48u, 1u}, {0x48u, 2u}, {0x48u, 3u}, {0x49u, 0u},
+    {ADC_ADDRESS_GND, 0u}, {ADC_ADDRESS_GND, 1u},
+    {ADC_ADDRESS_GND, 2u}, {ADC_ADDRESS_GND, 3u}, {ADC_ADDRESS_VDD, 0u},
 };
 
 static struct {
+  /* Latest outcome for this feeder channel. Only ADS1015_READY makes
+   * counts available to callers.
+   */
   ads1015_status_t status;
+  /* Raw signed 12-bit ADC result, in converter counts at the configured
+   * gain.
+   */
   int16_t counts;
+  /* Wrapping millisecond tick of the last attempt completion. Used to
+   * delay retries after an error.
+   */
   uint32_t retry_started;
 } samples[FEEDER_CHANNEL_COUNT];
 
@@ -46,9 +98,10 @@ static uint32_t conversion_started;
  * bytes. The low byte selects 1600 samples per second and disables the
  * comparator output, which this driver does not use.
  */
-static const uint8_t conversion_register = 0x00u;
-static uint8_t config[3] = {0x01u, 0u, 0x83u};
-static uint8_t conversion[2];
+static const uint8_t conversion_register = ADC_CONVERSION_REGISTER;
+static uint8_t config[] = {ADC_CONFIG_REGISTER, 0u,
+                           ADC_CONFIG_RATE_1600 | ADC_CONFIG_COMPARATOR_OFF};
+static uint8_t conversion[ADC_RESULT_BYTES];
 
 /* Publish the outcome for this feeder and continue round-robin so one
  * failing input does not stop the other channels.
@@ -61,6 +114,7 @@ static void finish_sample(ads1015_status_t status, uint32_t now) {
 }
 
 void ads1015_service(void) {
+  /* Snapshot the tick and resolve the current channel’s device address. */
   uint32_t now = hal_milliseconds();
   uint8_t address = feeder_inputs[channel].address;
 
@@ -74,12 +128,14 @@ void ads1015_service(void) {
         channel = (channel + 1u) % FEEDER_CHANNEL_COUNT;
         return;
       }
-      /* AINx vs GND, ±4.096 V, start one conversion at 1600 SPS. */
       /* Set the converter input selector and start bit. The gain setting
        * defines the scale of the returned count. It does not raise the
        * permitted electrical input voltage.
        */
-      config[1] = 0xC3u | (feeder_inputs[channel].input << 4u);
+      config[ADC_CONFIG_HIGH_INDEX] =
+          ADC_CONFIG_START | ADC_CONFIG_SINGLE_ENDED | ADC_CONFIG_GAIN_4V096 |
+          ADC_CONFIG_SINGLE_SHOT |
+          (feeder_inputs[channel].input << ADC_CONFIG_INPUT_SHIFT);
       if (i2c_start(address, config, sizeof(config), 0, 0u, now)) {
         phase = WRITE_CONFIG;
       } else {
@@ -94,7 +150,7 @@ void ads1015_service(void) {
       if (now - conversion_started < CONVERSION_WAIT_MS) {
         return;
       }
-      if (i2c_start(address, &conversion_register, 1u, conversion,
+      if (i2c_start(address, &conversion_register, sizeof(conversion_register), conversion,
                     sizeof(conversion), now)) {
         phase = READ_CONVERSION;
       } else {
@@ -123,9 +179,10 @@ void ads1015_service(void) {
      * significant byte first. Subtract 4096 when the sign bit is set to
      * sign-extend the result.
      */
-    uint16_t raw = ((uint16_t)conversion[0] << 4u) | (conversion[1] >> 4u);
+    uint16_t raw = ((uint16_t)conversion[0] << ADC_RESULT_NIBBLE_BITS) |
+                   (conversion[1] >> ADC_RESULT_NIBBLE_BITS);
     samples[channel].counts =
-        (int16_t)((int32_t)raw - ((raw & 0x800u) ? 4096 : 0));
+        (int16_t)((int32_t)raw - ((raw & ADC_RESULT_SIGN) ? ADC_RESULT_WRAP : 0));
     finish_sample(ADS1015_READY, now);
   }
 }

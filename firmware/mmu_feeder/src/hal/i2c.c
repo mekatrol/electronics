@@ -25,30 +25,103 @@
  * identifies the event, DAT carries a byte, and SCLH/SCLL specify the number
  * of peripheral clock cycles spent high and low on the bus clock.
  */
-/* SI marks a hardware event that needs software attention. Clearing it lets
- * the controller proceed after software prepares the next action.
- */
 enum {
-  ACK = 1u << 2u,
-  SI = 1u << 3u,
-  STOP = 1u << 4u,
-  START = 1u << 5u,
-  ENABLE = 1u << 6u,
-  TRANSFER_TIMEOUT_MS = 30u,
+  /* Set to acknowledge the next received byte and request another byte.
+   * Clear to send a negative acknowledgement (NACK) on the final byte. */
+  I2C_ASSERT_ACK = 1u << 2u,
+  /* The serial interrupt (SI) flag holds the controller at a bus event.
+   * Poll this flag and clear it after selecting the next action. */
+  I2C_EVENT_PENDING = 1u << 3u,
+  /* Request the bus STOP condition. Hardware clears this bit once sent. */
+  I2C_REQUEST_STOP = 1u << 4u,
+  /* Request START, or repeated START when this controller owns the bus. */
+  I2C_REQUEST_START = 1u << 5u,
+  /* Enable the I2C peripheral after clearing its previous control state. */
+  I2C_CONTROLLER_ENABLE = 1u << 6u,
+  /* Limit elapsed time for an entire transaction, including STOP.
+   * This is a firmware limit used to recover from a stalled bus event. */
+  I2C_TRANSFER_TIMEOUT_MS = 30u,
+  /* PCONP bit that supplies power to the I2C1 peripheral. */
+  I2C1_POWER = 1u << 19u,
+  /* Clear the two PCLKSEL1 bits for I2C1 to select core clock divided by four. */
+  I2C1_CLOCK_FIELD = 3u << 6u,
+  /* Core-to-peripheral clock divisor selected by the cleared field. */
+  I2C1_CLOCK_DIVISOR = 4u,
+  /* Target bus clock in hertz for Standard-mode I2C. */
+  I2C_BUS_HZ = 100000u,
+  /* Split each clock period equally between high and low. */
+  I2C_CLOCK_PHASE_COUNT = 2u,
+  /* PINSEL0 and PINMODE0 assign two configuration bits to each pin. */
+  PIN_FIELD_BITS = 2u,
+  /* Unshifted mask covering both configuration bits for one pin. */
+  PIN_FIELD_MASK = 3u,
+  /* Disable internal pull resistors because the bus uses external pull-ups. */
+  PIN_MODE_NO_PULL = 2u,
+  /* Select I2C1 on the board SDA (data) and SCL (clock) pins. */
+  PIN_FUNCTION_I2C1 = 3u,
+  /* Shift the seven-bit device address above the low read/write bit. */
+  I2C_ADDRESS_SHIFT = 1u,
+};
+
+/* I2C_STAT codes reported while the serial interrupt flag is set. */
+enum {
+  /* START was transmitted. Send the address and direction next. */
+  I2C_STATUS_START_SENT = 0x08u,
+  /* Repeated START was transmitted. Send the address in the new direction. */
+  I2C_STATUS_RESTART_SENT = 0x10u,
+  /* The device acknowledged its address with the write direction. */
+  I2C_STATUS_WRITE_ADDRESS_ACKED = 0x18u,
+  /* The device acknowledged an outgoing data byte. */
+  I2C_STATUS_WRITE_DATA_ACKED = 0x28u,
+  /* Another controller won arbitration and owns the bus. */
+  I2C_STATUS_ARBITRATION_LOST = 0x38u,
+  /* The device acknowledged its address with the read direction. */
+  I2C_STATUS_READ_ADDRESS_ACKED = 0x40u,
+  /* This controller received a byte and sent ACK to request more. */
+  I2C_STATUS_READ_DATA_ACKED = 0x50u,
+  /* This controller received a byte and sent NACK to end the read. */
+  I2C_STATUS_READ_DATA_NACKED = 0x58u,
 };
 
 /* Keep buffer pointers and byte counts across polls. The caller owns the
  * buffers and must keep them valid until the transfer ends.
  */
 static struct {
+  /* Next outgoing byte in the caller-owned buffer. Advances as bytes are
+   * loaded into the controller.
+   */
   const uint8_t *write_data;
+  /* Next destination in the caller-owned buffer. Advances as intermediate
+   * bytes are stored.
+   */
   uint8_t *read_data;
+  /* Wrapping millisecond tick captured before requesting START. The
+   * timeout uses elapsed time from this tick.
+   */
   uint32_t started;
+  /* Seven-bit device address before the driver appends the read or write
+   * direction bit.
+   */
   uint8_t address;
+  /* Number of outgoing data bytes still to load into the controller,
+   * excluding the address byte.
+   */
   uint8_t write_remaining;
+  /* Number of incoming data bytes still expected during the read. Used to
+   * decide when to send the final negative acknowledgement.
+   */
   uint8_t read_remaining;
+  /* True after STOP is requested while the driver waits for hardware to
+   * release the bus.
+   */
   bool stopping;
+  /* Outcome queued when requesting STOP. True if the transfer should
+   * report an error once STOP completes.
+   */
   bool failed;
+  /* Status returned by polling. Remains I2C_BUSY while the transfer or its
+   * STOP condition is in progress.
+   */
   i2c_result_t result;
 } transfer;
 
@@ -56,27 +129,28 @@ static struct {
  * transaction.
  */
 static void enable_controller(void) {
-  I2C_CONCLR = ENABLE | START | SI | ACK;
-  I2C_CONSET = ENABLE;
+  I2C_CONCLR = I2C_CONTROLLER_ENABLE | I2C_REQUEST_START | I2C_EVENT_PENDING | I2C_ASSERT_ACK;
+  I2C_CONSET = I2C_CONTROLLER_ENABLE;
 }
 
 void i2c_initialize(void) {
-  const uint32_t sda = 2u * BOARD_I2C_SDA_PIN;
-  const uint32_t scl = 2u * BOARD_I2C_SCL_PIN;
-  const uint32_t pin_mask = (3u << sda) | (3u << scl);
-  /* =|Power I2C1 and set both halves of the 100 kHz clock from the divided
+  /* Locate the two-bit fields for the board pins before changing them. */
+  const uint32_t sda = PIN_FIELD_BITS * BOARD_I2C_SDA_PIN;
+  const uint32_t scl = PIN_FIELD_BITS * BOARD_I2C_SCL_PIN;
+  const uint32_t pin_mask = (PIN_FIELD_MASK << sda) | (PIN_FIELD_MASK << scl);
+  /* Power I2C1 and set both halves of the 100 kHz clock from the divided
    * CPU clock.
    */
-  PCONP |= 1u << 19u;
-  PCLKSEL1 &= ~(3u << 6u); /* I2C1 peripheral clock = core clock / 4. */
-  I2C_SCLH = MMU_FEEDER_CORE_CLOCK_HZ / (4u * 2u * 100000u);
+  PCONP |= I2C1_POWER;
+  PCLKSEL1 &= ~I2C1_CLOCK_FIELD; /* I2C1 peripheral clock = core clock / 4. */
+  I2C_SCLH = MMU_FEEDER_CORE_CLOCK_HZ / (I2C1_CLOCK_DIVISOR * I2C_CLOCK_PHASE_COUNT * I2C_BUS_HZ);
   I2C_SCLL = I2C_SCLH;
   /* Select open-drain pins, which pull the bus low or release it. External
    * pull-up resistors must bring both lines high. TODO: verify on hardware.
    */
-  PINMODE0 = (PINMODE0 & ~pin_mask) | (2u << sda) | (2u << scl);
+  PINMODE0 = (PINMODE0 & ~pin_mask) | (PIN_MODE_NO_PULL << sda) | (PIN_MODE_NO_PULL << scl);
   PINMODE_OD0 |= (1u << BOARD_I2C_SDA_PIN) | (1u << BOARD_I2C_SCL_PIN);
-  PINSEL0 = (PINSEL0 & ~pin_mask) | (3u << sda) | (3u << scl);
+  PINSEL0 = (PINSEL0 & ~pin_mask) | (PIN_FUNCTION_I2C1 << sda) | (PIN_FUNCTION_I2C1 << scl);
   enable_controller();
   transfer.result = I2C_DONE;
 }
@@ -86,7 +160,7 @@ bool i2c_start(uint8_t address, const uint8_t *write_data, uint8_t write_length,
   /* Refuse a new request until the old transfer and its STOP condition have
    * completed.
    */
-  if (transfer.result == I2C_BUSY || (I2C_CONSET & STOP) != 0u) {
+  if (transfer.result == I2C_BUSY || (I2C_CONSET & I2C_REQUEST_STOP) != 0u) {
     return false;
   }
   /* Record the work before requesting START, the bus transition that begins
@@ -101,7 +175,7 @@ bool i2c_start(uint8_t address, const uint8_t *write_data, uint8_t write_length,
   transfer.stopping = false;
   transfer.failed = false;
   transfer.result = I2C_BUSY;
-  I2C_CONSET = START;
+  I2C_CONSET = I2C_REQUEST_START;
   return true;
 }
 
@@ -109,19 +183,21 @@ bool i2c_start(uint8_t address, const uint8_t *write_data, uint8_t write_length,
  * bus.
  */
 static void stop_transfer(bool failed) {
+  /* The next poll reports this result after the hardware clears STOP. */
   transfer.failed = failed;
   transfer.stopping = true;
-  I2C_CONSET = STOP;
+  I2C_CONSET = I2C_REQUEST_STOP;
 }
 
 i2c_result_t i2c_poll(uint32_t now) {
+  /* Leave the controller untouched when there is no active transfer. */
   if (transfer.result != I2C_BUSY) {
     return transfer.result;
   }
   /* The hardware clears STOP after sending it. Report completion only after
    * that point.
    */
-  if (transfer.stopping && (I2C_CONSET & STOP) == 0u) {
+  if (transfer.stopping && (I2C_CONSET & I2C_REQUEST_STOP) == 0u) {
     transfer.result = transfer.failed ? I2C_ERROR : I2C_DONE;
     return transfer.result;
   }
@@ -129,29 +205,29 @@ i2c_result_t i2c_poll(uint32_t now) {
    * arrives. Re-enable the controller and tell the caller the transfer
    * failed.
    */
-  if (now - transfer.started >= TRANSFER_TIMEOUT_MS) {
+  if (now - transfer.started >= I2C_TRANSFER_TIMEOUT_MS) {
     enable_controller();
     transfer.result = I2C_ERROR;
     return I2C_ERROR;
   }
   /* Return promptly until the peripheral has an event ready for software.
    */
-  if (transfer.stopping || (I2C_CONSET & SI) == 0u) {
+  if (transfer.stopping || (I2C_CONSET & I2C_EVENT_PENDING) == 0u) {
     return I2C_BUSY;
   }
 
   switch (I2C_STAT) {
-    case 0x08u: /* START */
-    case 0x10u: /* Repeated START */
+    case I2C_STATUS_START_SENT:
+    case I2C_STATUS_RESTART_SENT:
       /* The low bit of the address byte selects the direction. A register
        * read can first send a write address and then change direction with a
        * repeated START.
        */
-      I2C_DAT = (transfer.address << 1u) | (transfer.write_remaining == 0u);
-      I2C_CONCLR = START;
+      I2C_DAT = (transfer.address << I2C_ADDRESS_SHIFT) | (transfer.write_remaining == 0u);
+      I2C_CONCLR = I2C_REQUEST_START;
       break;
-    case 0x18u: /* Address + write acknowledged */
-    case 0x28u: /* Data acknowledged */
+    case I2C_STATUS_WRITE_ADDRESS_ACKED:
+    case I2C_STATUS_WRITE_DATA_ACKED:
       /* Send the next byte while the device is acknowledging. When the
        * outbound bytes are exhausted, restart for a read or finish a write.
        */
@@ -159,7 +235,7 @@ i2c_result_t i2c_poll(uint32_t now) {
         I2C_DAT = *transfer.write_data++;
         --transfer.write_remaining;
       } else if (transfer.read_remaining > 0u) {
-        I2C_CONSET = START;
+        I2C_CONSET = I2C_REQUEST_START;
       } else {
         stop_transfer(false);
       }
@@ -168,29 +244,30 @@ i2c_result_t i2c_poll(uint32_t now) {
      * next one. The address-read event uses the same acknowledgement rule
      * without consuming data.
      */
-    case 0x50u: /* Received a byte and returned ACK */
+    case I2C_STATUS_READ_DATA_ACKED:
       *transfer.read_data++ = (uint8_t)I2C_DAT;
       --transfer.read_remaining;
       /* fall through */
-    case 0x40u: /* Address + read acknowledged */
+    case I2C_STATUS_READ_ADDRESS_ACKED:
       /* Acknowledge intermediate bytes to request more data. NACK the final
        * byte so the device releases the data line for STOP.
        */
       if (transfer.read_remaining > 1u) {
-        I2C_CONSET = ACK;
+        I2C_CONSET = I2C_ASSERT_ACK;
       } else {
-        I2C_CONCLR = ACK;
+        I2C_CONCLR = I2C_ASSERT_ACK;
       }
       break;
     /* The controller has already sent NACK for the last byte. Store that
      * byte before requesting STOP to release the bus.
      */
-    case 0x58u: /* Received the last byte and returned NACK */
+    case I2C_STATUS_READ_DATA_NACKED:
       *transfer.read_data = (uint8_t)I2C_DAT;
       stop_transfer(false);
       break;
-    case 0x38u: /* Arbitration lost. The bus belongs to another master. */
-      I2C_CONCLR = START | SI | ACK;
+    case I2C_STATUS_ARBITRATION_LOST:
+      /* Release the event without requesting STOP on a bus we lost. */
+      I2C_CONCLR = I2C_REQUEST_START | I2C_EVENT_PENDING | I2C_ASSERT_ACK;
       transfer.result = I2C_ERROR;
       return I2C_ERROR;
     /* Treat unhandled bus or device responses as failures and request STOP.
@@ -202,6 +279,6 @@ i2c_result_t i2c_poll(uint32_t now) {
   /* Release the event hold so the hardware can carry out the action selected
    * above.
    */
-  I2C_CONCLR = SI;
+  I2C_CONCLR = I2C_EVENT_PENDING;
   return I2C_BUSY;
 }

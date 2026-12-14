@@ -17,6 +17,25 @@
 #include "temperature.h"
 #include "uart.h"
 
+/* Periods are measured in milliseconds. Priorities are ordered from most
+ * urgent to least urgent because the scheduler dispatches lower values first.
+ */
+enum {
+  BRINGUP_INPUT_PERIOD_MS = 1u, /* Poll UART, encoder and I2C each tick. */
+  BRINGUP_SERVICE_PERIOD_MS = 10u, /* Spread analog, SD and LCD work out. */
+  WATCHDOG_SERVICE_PERIOD_MS = 100u, /* Check health well before expiry. */
+};
+
+enum {
+  PRIORITY_WATCHDOG, /* Check the fault latch before foreground services. */
+  PRIORITY_CONTROL,  /* Run the board analog diagnostics. */
+  PRIORITY_UART,     /* Advance diagnostic loopback. */
+  PRIORITY_ENCODER,  /* Apply input changes before refreshing the display. */
+  PRIORITY_SENSOR,   /* Advance the external analog converter. */
+  PRIORITY_STORAGE,  /* Advance storage and update the panel's SD status. */
+  PRIORITY_DISPLAY,  /* Draw one page using the latest state. */
+};
+
 /* The same controller holds channel and display preferences for the panel
  * and SD settings service.
  */
@@ -54,16 +73,16 @@ static void service_health(void) {
 
 int main(void) {
   /* Each entry supplies a callback, period in milliseconds, next deadline,
-   * priority and enable flag. Smaller priorities run first.
+   * priority and enable flag. The scheduler initializes the zero deadlines.
    */
   static runtime_task_t tasks[] = {
-      {service_control, 10u, 0u, 1u, true},
-      {service_communication, 1u, 0u, 2u, true},
-      {ads1015_service, 1u, 0u, 4u, true},
-      {service_storage, 10u, 0u, 5u, true},
-      {feeder_panel_input, 1u, 0u, 3u, true},
-      {feeder_panel_display, 10u, 0u, 6u, true},
-      {service_health, 100u, 0u, 0u, true},
+      {service_control, BRINGUP_SERVICE_PERIOD_MS, 0u, PRIORITY_CONTROL, true},
+      {service_communication, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_UART, true},
+      {ads1015_service, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_SENSOR, true},
+      {service_storage, BRINGUP_SERVICE_PERIOD_MS, 0u, PRIORITY_STORAGE, true},
+      {feeder_panel_input, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_ENCODER, true},
+      {feeder_panel_display, BRINGUP_SERVICE_PERIOD_MS, 0u, PRIORITY_DISPLAY, true},
+      {service_health, WATCHDOG_SERVICE_PERIOD_MS, 0u, PRIORITY_WATCHDOG, true},
   };
   runtime_scheduler_t scheduler = {tasks,
                                    (uint8_t)(sizeof(tasks) / sizeof(tasks[0]))};

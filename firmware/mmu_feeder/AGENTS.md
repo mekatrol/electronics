@@ -95,6 +95,14 @@ feed/retract with representative empty and full spools.
 - State the active phase at the start of work; do not silently skip exit checks.
 - Update README and relevant Markdown when behavior or setup changes.
 - Keep `main.c` small, interrupts short and work bounded and non-blocking.
+- Use named enums for integer constants and typed `const` objects for strings
+  and other data. Keep protocol values, register masks, record offsets, timing
+  limits and user-visible strings out of executable expressions. Explain what
+  each constant controls, including its units or encoding and why the value
+  was chosen where that is not obvious.
+- Document every struct member at its declaration, including private and
+  anonymous structs. Explain what the member represents and, where relevant,
+  its units, valid values, ownership and lifetime, or when it is updated.
 - Mark uncertain hardware facts `TODO: verify on hardware` and leave affected
   outputs safe until verified.
 - Add detailed comments to every new or modified code file. Explain its role

@@ -13,17 +13,40 @@
 #define FEEDER_MENU_ALL_STATES ((1u << FEEDER_STATE_COUNT) - 1u)
 
 typedef struct {
+  /* Caller-owned, null-terminated caption. Keep it valid while the menu
+   * can display this action.
+   */
   const char *label;
+  /* Bit mask of permitted channel states. Form each bit with
+   * FEEDER_MENU_STATE and combine allowed bits with OR.
+   */
   unsigned allowed_states;
+  /* Function to invoke on activation if the selected channel state permits
+   * it. A null pointer disables the entry.
+   */
   void (*run)(void *context);
+  /* Caller-owned data passed unchanged to run. Keep it valid for any
+   * invocation that uses it.
+   */
   void *context;
 } feeder_menu_action_t;
 
 typedef struct {
+  /* Caller-owned controller used to check permissions and start built-in
+   * operations. Keep it valid during menu use.
+   */
   feeder_controller_t *controller;
+  /* Caller-owned array of extra actions appended to the built-in operation
+   * entries. May be null when action_count is zero.
+   */
   const feeder_menu_action_t *actions;
+  /* Number of extra entries in actions. */
   uint8_t action_count;
+  /* Zero-based feeder channel on which actions operate. */
   uint8_t channel;
+  /* Zero-based highlighted entry in the combined built-in and extra action
+   * list.
+   */
   uint16_t selection;
 } feeder_menu_t;
 

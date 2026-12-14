@@ -10,10 +10,135 @@
 #include "fat_volume.h"
 #include "sd_card.h"
 
+enum {
+  /* Logical sector size supported by this volume reader. */
+  FAT_SECTOR_BYTES = 512u,
+  /* Cluster numbers zero and one are reserved in both FAT variants. */
+  FAT_FIRST_DATA_CLUSTER = 2u,
+  /* Volumes with fewer data clusters use FAT12. */
+  FAT16_MIN_CLUSTERS = 4085u,
+  /* Volumes at or above this threshold use FAT32. */
+  FAT32_MIN_CLUSTERS = 65525u,
+  /* Upper cluster count accepted by this FAT32 reader. */
+  FAT32_MAX_CLUSTERS = 0x0FFFFFEEu,
+  /* A FAT16 allocation-table entry occupies two bytes. */
+  FAT16_ENTRY_BYTES = 2u,
+  /* A FAT32 allocation-table entry occupies four bytes. */
+  FAT32_ENTRY_BYTES = 4u,
+  /* Only the low 28 bits of a FAT32 entry encode the cluster value. */
+  FAT32_CLUSTER_MASK = 0x0FFFFFFFu,
+  /* First FAT16 entry value that signals the end of a cluster chain. */
+  FAT16_CHAIN_END = 0xFFF8u,
+  /* First FAT32 entry value that signals the end of a cluster chain. */
+  FAT32_CHAIN_END = 0x0FFFFFF8u,
+  /* Size of each short-name directory slot, including metadata. */
+  FAT_DIRECTORY_ENTRY_BYTES = 32u,
+  /* Number of complete directory slots in one supported logical sector. */
+  FAT_DIRECTORY_ENTRIES_PER_SECTOR = FAT_SECTOR_BYTES / FAT_DIRECTORY_ENTRY_BYTES,
+  /* First name byte marking this slot and all following slots unused. */
+  FAT_DIRECTORY_UNUSED = 0u,
+  /* First name byte marking a deleted slot that can be reused. */
+  FAT_DIRECTORY_DELETED = 0xE5u,
+  /* Byte offset of the directory slot’s attributes. */
+  FAT_DIRECTORY_ATTRIBUTES = 11u,
+  /* The file cannot be modified. */
+  FAT_ATTRIBUTE_READ_ONLY = 1u << 0u,
+  /* The entry describes a volume label. */
+  FAT_ATTRIBUTE_VOLUME_LABEL = 1u << 3u,
+  /* The entry describes a directory. */
+  FAT_ATTRIBUTE_DIRECTORY = 1u << 4u,
+  /* Mark the created settings file as modified for backup. */
+  FAT_ATTRIBUTE_ARCHIVE = 1u << 5u,
+  /* Creation date field in a short-name directory slot. */
+  FAT_DIRECTORY_CREATE_DATE = 16u,
+  /* Last access date field in a short-name directory slot. */
+  FAT_DIRECTORY_ACCESS_DATE = 18u,
+  /* High word of the starting cluster, used by FAT32. */
+  FAT_DIRECTORY_CLUSTER_HIGH = 20u,
+  /* Last modification date field in a short-name directory slot. */
+  FAT_DIRECTORY_WRITE_DATE = 24u,
+  /* Low word of the starting cluster. */
+  FAT_DIRECTORY_CLUSTER_LOW = 26u,
+  /* Four-byte little-endian file length, excluding allocation padding. */
+  FAT_DIRECTORY_FILE_SIZE = 28u,
+  /* Packed FAT date for 1980-01-01, used without a real-time clock. */
+  FAT_FIRST_VALID_DATE = 0x21u,
+  /* Byte offset of the trailing signature in boot sectors and MBRs. */
+  BOOT_SIGNATURE_OFFSET = FAT_SECTOR_BYTES - 2u,
+  /* Expected little-endian boot signature, stored as bytes 55 AA. */
+  BOOT_SIGNATURE = 0xAA55u,
+  /* First opcode of a boot sector using a short jump. */
+  BOOT_SHORT_JUMP = 0xEBu,
+  /* First opcode of a boot sector using a near jump. */
+  BOOT_NEAR_JUMP = 0xE9u,
+  /* Start of the four-entry master boot record partition table. */
+  MBR_PARTITION_TABLE = 446u,
+  /* Byte stride between consecutive partition entries. */
+  MBR_PARTITION_BYTES = 16u,
+  /* Partition type byte within a partition entry. */
+  MBR_PARTITION_TYPE = 4u,
+  /* Little-endian starting logical block address within an entry. */
+  MBR_PARTITION_START = 8u,
+  /* Little-endian partition size in logical sectors within an entry. */
+  MBR_PARTITION_LENGTH = 12u,
+  /* Partition type for the older small FAT16 layout. */
+  MBR_FAT16_SMALL = 0x04u,
+  /* Partition type for FAT16. */
+  MBR_FAT16 = 0x06u,
+  /* FAT16 partition type using logical block addressing (LBA). */
+  MBR_FAT16_LBA = 0x0Eu,
+  /* Partition type for FAT32. */
+  MBR_FAT32 = 0x0Bu,
+  /* FAT32 partition type using logical block addressing. */
+  MBR_FAT32_LBA = 0x0Cu,
+  /* Bytes per logical sector in the BIOS Parameter Block (BPB). */
+  BPB_SECTOR_BYTES = 11u,
+  /* Logical sectors per allocation cluster. */
+  BPB_CLUSTER_SECTORS = 13u,
+  /* Reserved sectors before the first allocation table. */
+  BPB_RESERVED_SECTORS = 14u,
+  /* Number of allocation table copies. */
+  BPB_TABLE_COUNT = 16u,
+  /* Capacity of the fixed FAT16 root directory. */
+  BPB_ROOT_ENTRIES = 17u,
+  /* Total sector count when it fits in the 16-bit field. */
+  BPB_TOTAL_SECTORS_16 = 19u,
+  /* Sectors per FAT16 table. */
+  BPB_TABLE_SECTORS_16 = 22u,
+  /* Total sector count when the 16-bit field is zero. */
+  BPB_TOTAL_SECTORS_32 = 32u,
+  /* Sectors per FAT32 table. */
+  BPB_TABLE_SECTORS_32 = 36u,
+  /* FAT32 flags controlling mirroring and active-table selection. */
+  BPB_FAT32_FLAGS = 40u,
+  /* Starting cluster of the FAT32 root directory. */
+  BPB_ROOT_CLUSTER = 44u,
+  /* Sector number of the optional FAT32 allocation hints. */
+  BPB_FSINFO_SECTOR = 48u,
+  /* When set, update only the FAT32 table selected in the low bits. */
+  FAT32_MIRRORING_DISABLED = 1u << 7u,
+  /* Select the active table number from the FAT32 flags. */
+  FAT32_ACTIVE_TABLE_MASK = 0x0Fu,
+  /* Signature at the start of the FAT32 allocation hints sector. */
+  FSINFO_LEAD_SIGNATURE = 0x41615252u,
+  /* Offset of the signature preceding the allocation hints. */
+  FSINFO_STRUCTURE_OFFSET = 484u,
+  /* Expected signature before the allocation hint fields. */
+  FSINFO_STRUCTURE_SIGNATURE = 0x61417272u,
+  /* Offset of the cached number of free clusters. */
+  FSINFO_FREE_COUNT_OFFSET = 488u,
+  /* Offset of the suggested next free cluster. */
+  FSINFO_NEXT_FREE_OFFSET = 492u,
+  /* Offset of the final FAT32 allocation hints signature. */
+  FSINFO_TRAIL_OFFSET = 508u,
+  /* Expected signature at the end of the hints sector. */
+  FSINFO_TRAIL_SIGNATURE = 0xAA550000u,
+};
+
 /* Reuse one 512-byte scratch sector. The settings service owns this module's
  * operations and advances them serially.
  */
-static uint8_t sector[512];
+static uint8_t sector[FAT_SECTOR_BYTES];
 static const char settings_name[] = "FEEDER  CFG";
 
 /* Clusters zero and one are reserved. The first allocated data cluster,
@@ -21,7 +146,8 @@ static const char settings_name[] = "FEEDER  CFG";
  */
 static uint32_t cluster_block(const fat_volume_t *volume, uint32_t cluster)
 {
-  return volume->data_start_block + (cluster - 2u) * volume->sectors_per_cluster;
+  return volume->data_start_block +
+         (cluster - FAT_FIRST_DATA_CLUSTER) * volume->sectors_per_cluster;
 }
 
 /* Decode little-endian fields explicitly because on-card fields can begin at
@@ -45,8 +171,8 @@ static uint32_t read_u32(uint8_t const *source)
  */
 static bool fat_partition(uint8_t type)
 {
-  return type == 0x04u || type == 0x06u || type == 0x0Eu ||
-         type == 0x0Bu || type == 0x0Cu;
+  return type == MBR_FAT16_SMALL || type == MBR_FAT16 || type == MBR_FAT16_LBA ||
+         type == MBR_FAT32 || type == MBR_FAT32_LBA;
 }
 
 fat_mount_result_t fat_volume_mount(fat_volume_t *volume)
@@ -59,21 +185,22 @@ fat_mount_result_t fat_volume_mount(fat_volume_t *volume)
   if (!sd_card_read_block(0u, sector)) {
     return FAT_MOUNT_READ_ERROR;
   }
-  if (read_u16(&sector[510]) != 0xAA55u) {
+  if (read_u16(&sector[BOOT_SIGNATURE_OFFSET]) != BOOT_SIGNATURE) {
     return FAT_MOUNT_INVALID;
   }
 
   /* A FAT boot sector has a jump instruction and a 512-byte BPB sector size.
    * Prefer it to interpreting boot code as an MBR partition table. */
-  if ((sector[0] != 0xEBu && sector[0] != 0xE9u) ||
-      read_u16(&sector[11]) != 512u) {
+  if ((sector[0] != BOOT_SHORT_JUMP && sector[0] != BOOT_NEAR_JUMP) ||
+      read_u16(&sector[BPB_SECTOR_BYTES]) != FAT_SECTOR_BYTES) {
     /* Examine the four 16-byte MBR partition entries and select the first
      * recognized FAT partition.
      */
-    for (uint16_t offset = 446u; offset < 510u; offset += 16u) {
-      if (fat_partition(sector[offset + 4u])) {
-        partition_start = read_u32(&sector[offset + 8u]);
-        partition_size = read_u32(&sector[offset + 12u]);
+    for (uint16_t offset = MBR_PARTITION_TABLE; offset < BOOT_SIGNATURE_OFFSET;
+         offset += MBR_PARTITION_BYTES) {
+      if (fat_partition(sector[offset + MBR_PARTITION_TYPE])) {
+        partition_start = read_u32(&sector[offset + MBR_PARTITION_START]);
+        partition_size = read_u32(&sector[offset + MBR_PARTITION_LENGTH]);
         break;
       }
     }
@@ -90,7 +217,8 @@ fat_mount_result_t fat_volume_mount(fat_volume_t *volume)
   /* Check both layouts against the required ending signature and the
    * 512-byte sector size supported by the card driver.
    */
-  if (read_u16(&sector[510]) != 0xAA55u || read_u16(&sector[11]) != 512u) {
+  if (read_u16(&sector[BOOT_SIGNATURE_OFFSET]) != BOOT_SIGNATURE ||
+      read_u16(&sector[BPB_SECTOR_BYTES]) != FAT_SECTOR_BYTES) {
     return FAT_MOUNT_INVALID;
   }
 
@@ -98,19 +226,20 @@ fat_mount_result_t fat_volume_mount(fat_volume_t *volume)
    * filesystem layout. A FAT16 root has fixed 32-byte directory slots,
    * sixteen per sector.
    */
-  uint8_t cluster_sectors = sector[13];
-  uint16_t reserved = read_u16(&sector[14]);
-  uint8_t fat_count = sector[16];
-  uint16_t root_entries = read_u16(&sector[17]);
-  uint32_t fat_sectors = read_u16(&sector[22]);
+  uint8_t cluster_sectors = sector[BPB_CLUSTER_SECTORS];
+  uint16_t reserved = read_u16(&sector[BPB_RESERVED_SECTORS]);
+  uint8_t fat_count = sector[BPB_TABLE_COUNT];
+  uint16_t root_entries = read_u16(&sector[BPB_ROOT_ENTRIES]);
+  uint32_t fat_sectors = read_u16(&sector[BPB_TABLE_SECTORS_16]);
   bool fat16 = fat_sectors != 0u;
-  uint16_t root_sectors = ((uint32_t)root_entries + 15u) / 16u;
-  uint32_t total = read_u16(&sector[19]);
+  uint16_t root_sectors = ((uint32_t)root_entries + FAT_DIRECTORY_ENTRIES_PER_SECTOR - 1u) /
+                          FAT_DIRECTORY_ENTRIES_PER_SECTOR;
+  uint32_t total = read_u16(&sector[BPB_TOTAL_SECTORS_16]);
   if (total == 0u) {
-    total = read_u32(&sector[32]);
+    total = read_u32(&sector[BPB_TOTAL_SECTORS_32]);
   }
   if (!fat16) {
-    fat_sectors = read_u32(&sector[36]);
+    fat_sectors = read_u32(&sector[BPB_TABLE_SECTORS_32]);
   }
   /* Account for reserved sectors, FAT copies and the fixed root directory
    * before calculating data space. Widen the calculation so malformed sizes
@@ -131,20 +260,22 @@ fat_mount_result_t fat_volume_mount(fat_volume_t *volume)
   uint32_t root_cluster = 0u;
   uint8_t active_fat = 0u;
   if (fat16) {
-    if (clusters < 4085u || clusters >= 65525u) {
+    if (clusters < FAT16_MIN_CLUSTERS || clusters >= FAT32_MIN_CLUSTERS) {
       return FAT_MOUNT_UNSUPPORTED;
     }
-    if (root_entries == 0u || root_entries % 16u != 0u ||
-        fat_sectors <= (clusters + 1u) / 256u) {
+    if (root_entries == 0u || root_entries % FAT_DIRECTORY_ENTRIES_PER_SECTOR != 0u ||
+        fat_sectors <= (clusters + 1u) / (FAT_SECTOR_BYTES / FAT16_ENTRY_BYTES)) {
       return FAT_MOUNT_INVALID;
     }
   } else {
-    root_cluster = read_u32(&sector[44]);
-    uint16_t flags = read_u16(&sector[40]);
-    active_fat = (flags & 0x80u) ? flags & 0x0Fu : 0u;
-    if (clusters < 65525u || clusters > 0x0FFFFFEEu || root_entries != 0u ||
-        root_cluster < 2u || root_cluster - 2u >= clusters ||
-        fat_sectors <= (clusters + 1u) / 128u || active_fat >= fat_count) {
+    root_cluster = read_u32(&sector[BPB_ROOT_CLUSTER]);
+    uint16_t flags = read_u16(&sector[BPB_FAT32_FLAGS]);
+    active_fat = (flags & FAT32_MIRRORING_DISABLED) ? flags & FAT32_ACTIVE_TABLE_MASK : 0u;
+    if (clusters < FAT32_MIN_CLUSTERS || clusters > FAT32_MAX_CLUSTERS || root_entries != 0u ||
+        root_cluster < FAT_FIRST_DATA_CLUSTER ||
+        root_cluster - FAT_FIRST_DATA_CLUSTER >= clusters ||
+        fat_sectors <= (clusters + 1u) / (FAT_SECTOR_BYTES / FAT32_ENTRY_BYTES) ||
+        active_fat >= fat_count) {
       return FAT_MOUNT_INVALID;
     }
   }
@@ -152,17 +283,17 @@ fat_mount_result_t fat_volume_mount(fat_volume_t *volume)
   /* Save validated sector locations for later operations. FAT32 can include
    * an optional FSInfo sector with allocation hints.
    */
-  uint16_t fsinfo = fat16 ? 0u : read_u16(&sector[48]);
+  uint16_t fsinfo = fat16 ? 0u : read_u16(&sector[BPB_FSINFO_SECTOR]);
   volume->fsinfo_block = fsinfo != 0u && fsinfo < reserved ?
       partition_start + fsinfo : 0u;
-  volume->fat_copies = !fat16 && (read_u16(&sector[40]) & 0x80u) ?
+  volume->fat_copies = !fat16 && (read_u16(&sector[BPB_FAT32_FLAGS]) & FAT32_MIRRORING_DISABLED) ?
       1u : fat_count;
   volume->fat_sectors = fat_sectors;
   volume->fat16 = fat16;
   volume->fat_start_block = partition_start + reserved + active_fat * fat_sectors;
   volume->data_start_block = partition_start + (uint32_t)overhead;
   volume->root_start_block = fat16 ? volume->data_start_block - root_sectors :
-      volume->data_start_block + (root_cluster - 2u) * cluster_sectors;
+      volume->data_start_block + (root_cluster - FAT_FIRST_DATA_CLUSTER) * cluster_sectors;
   volume->root_sectors = fat16 ? root_sectors : cluster_sectors;
   volume->root_cluster = root_cluster;
   volume->cluster_count = clusters;
@@ -175,14 +306,14 @@ fat_mount_result_t fat_volume_mount(fat_volume_t *volume)
  */
 static uint32_t fat_value(const fat_volume_t *volume, const uint8_t *entry)
 {
-  return volume->fat16 ? read_u16(entry) : read_u32(entry) & 0x0FFFFFFFu;
+  return volume->fat16 ? read_u16(entry) : read_u32(entry) & FAT32_CLUSTER_MASK;
 }
 
 /* At or above this format-specific marker, a directory or file chain ends.
  */
 static uint32_t fat_end(const fat_volume_t *volume)
 {
-  return volume->fat16 ? 0xFFF8u : 0x0FFFFFF8u;
+  return volume->fat16 ? FAT16_CHAIN_END : FAT32_CHAIN_END;
 }
 
 /* Each cluster number indexes one entry, which is two bytes on FAT16 and
@@ -190,7 +321,7 @@ static uint32_t fat_end(const fat_volume_t *volume)
  */
 static uint32_t fat_entry_offset(const fat_volume_t *volume, uint32_t cluster)
 {
-  return cluster * (volume->fat16 ? 2u : 4u);
+  return cluster * (volume->fat16 ? FAT16_ENTRY_BYTES : FAT32_ENTRY_BYTES);
 }
 
 static bool read_fat_entry(const fat_volume_t *volume, uint32_t cluster,
@@ -200,10 +331,10 @@ static bool read_fat_entry(const fat_volume_t *volume, uint32_t cluster,
    * that sector.
    */
   uint32_t offset = fat_entry_offset(volume, cluster);
-  if (!sd_card_read_block(volume->fat_start_block + offset / 512u, sector)) {
+  if (!sd_card_read_block(volume->fat_start_block + offset / FAT_SECTOR_BYTES, sector)) {
     return false;
   }
-  *value = fat_value(volume, sector + offset % 512u);
+  *value = fat_value(volume, sector + offset % FAT_SECTOR_BYTES);
   return true;
 }
 
@@ -231,7 +362,7 @@ fat_settings_result_t fat_volume_find_settings_block(
     if (next >= fat_end(volume)) {
       return FAT_SETTINGS_MISSING;
     }
-    if (next < 2u || next - 2u >= volume->cluster_count ||
+    if (next < FAT_FIRST_DATA_CLUSTER || next - FAT_FIRST_DATA_CLUSTER >= volume->cluster_count ||
         ++search->clusters_visited >= volume->cluster_count) {
       return FAT_SETTINGS_INVALID;
     }
@@ -249,14 +380,15 @@ fat_settings_result_t fat_volume_find_settings_block(
   /* A directory entry occupies 32 bytes. Remember the first deleted or
    * unused slot for possible creation. A zero first byte also ends the list.
    */
-  for (uint16_t offset = 0; offset < sizeof(sector); offset += 32u) {
+  for (uint16_t offset = 0; offset < sizeof(sector); offset += FAT_DIRECTORY_ENTRY_BYTES) {
     const uint8_t *entry = &sector[offset];
-    if ((entry[0] == 0u || entry[0] == 0xE5u) && search->free_block == 0u) {
+    if ((entry[0] == FAT_DIRECTORY_UNUSED || entry[0] == FAT_DIRECTORY_DELETED) &&
+        search->free_block == 0u) {
       search->free_block = directory_block;
       search->free_offset = offset;
       search->free_marker = entry[0];
     }
-    if (entry[0] == 0u) {
+    if (entry[0] == FAT_DIRECTORY_UNUSED) {
       return FAT_SETTINGS_MISSING;
     }
     /* Match the space-padded 8.3 filename, stored as eight name bytes and
@@ -273,17 +405,21 @@ fat_settings_result_t fat_volume_find_settings_block(
     /* Require a regular one-sector file. Reject volume labels and
      * directories so later writes cannot target those structures.
      */
-    if ((entry[11] & 0x19u) != 0u || read_u32(entry + 28u) != 512u) {
+    if ((entry[FAT_DIRECTORY_ATTRIBUTES] &
+         (FAT_ATTRIBUTE_READ_ONLY | FAT_ATTRIBUTE_VOLUME_LABEL |
+          FAT_ATTRIBUTE_DIRECTORY)) != 0u ||
+        read_u32(entry + FAT_DIRECTORY_FILE_SIZE) != FAT_SECTOR_BYTES) {
       return FAT_SETTINGS_INVALID;
     }
     /* Combine the low cluster number with the extra high bits present in
      * FAT32. Refuse directory clusters as file data.
      */
-    uint32_t cluster = read_u16(entry + 26u);
+    uint32_t cluster = read_u16(entry + FAT_DIRECTORY_CLUSTER_LOW);
     if (!volume->fat16) {
-      cluster |= (uint32_t)read_u16(entry + 20u) << 16u;
+      cluster |= (uint32_t)read_u16(entry + FAT_DIRECTORY_CLUSTER_HIGH) << 16u;
     }
-    if (cluster < 2u || cluster - 2u >= volume->cluster_count ||
+    if (cluster < FAT_FIRST_DATA_CLUSTER ||
+        cluster - FAT_FIRST_DATA_CLUSTER >= volume->cluster_count ||
         cluster == volume->root_cluster || cluster == search->cluster) {
       return FAT_SETTINGS_INVALID;
     }
@@ -322,7 +458,7 @@ static uint32_t create_cluster;
 static uint32_t write_block;
 static uint8_t fat_copy;
 static bool write_pending;
-static uint8_t written_sector[512];
+static uint8_t written_sector[FAT_SECTOR_BYTES];
 
 /* Start looking for free data at the first legal cluster number and clear
  * the write-verification state.
@@ -330,7 +466,7 @@ static uint8_t written_sector[512];
 void fat_volume_begin_create(void)
 {
   create_step = CREATE_FIND_CLUSTER;
-  create_cluster = 2u;
+  create_cluster = FAT_FIRST_DATA_CLUSTER;
   write_pending = false;
 }
 
@@ -386,11 +522,11 @@ fat_create_result_t fat_volume_service_create(const fat_volume_t *volume,
   }
 
   uint32_t offset = fat_entry_offset(volume, create_cluster);
-  uint32_t block = volume->fat_start_block + offset / 512u;
-  uint8_t *entry = sector + offset % 512u;
+  uint32_t block = volume->fat_start_block + offset / FAT_SECTOR_BYTES;
+  uint8_t *entry = sector + offset % FAT_SECTOR_BYTES;
   switch (create_step) {
     case CREATE_FIND_CLUSTER: {
-      if (create_cluster - 2u >= volume->cluster_count ||
+      if (create_cluster - FAT_FIRST_DATA_CLUSTER >= volume->cluster_count ||
           create_cluster >= fat_end(volume) - 8u) {
         return FAT_CREATE_NO_SPACE;
       }
@@ -398,9 +534,9 @@ fat_create_result_t fat_volume_service_create(const fat_volume_t *volume,
         return FAT_CREATE_ERROR;
       }
       /* Scan at most one FAT sector per scheduler pass. */
-      for (uint16_t i = offset % 512u; i < 512u;
-           i += volume->fat16 ? 2u : 4u, ++create_cluster) {
-        if (create_cluster - 2u >= volume->cluster_count ||
+      for (uint16_t i = offset % FAT_SECTOR_BYTES; i < FAT_SECTOR_BYTES;
+           i += volume->fat16 ? FAT16_ENTRY_BYTES : FAT32_ENTRY_BYTES, ++create_cluster) {
+        if (create_cluster - FAT_FIRST_DATA_CLUSTER >= volume->cluster_count ||
             create_cluster >= fat_end(volume) - 8u) {
           return FAT_CREATE_NO_SPACE;
         }
@@ -439,11 +575,11 @@ fat_create_result_t fat_volume_service_create(const fat_volume_t *volume,
       if (!sd_card_read_block(volume->fsinfo_block, sector)) {
         return FAT_CREATE_ERROR;
       }
-      if (read_u32(sector) == 0x41615252u &&
-          read_u32(sector + 484u) == 0x61417272u &&
-          read_u32(sector + 508u) == 0xAA550000u) {
-        write_u32(sector + 488u, UINT32_MAX);
-        write_u32(sector + 492u, UINT32_MAX);
+      if (read_u32(sector) == FSINFO_LEAD_SIGNATURE &&
+          read_u32(sector + FSINFO_STRUCTURE_OFFSET) == FSINFO_STRUCTURE_SIGNATURE &&
+          read_u32(sector + FSINFO_TRAIL_OFFSET) == FSINFO_TRAIL_SIGNATURE) {
+        write_u32(sector + FSINFO_FREE_COUNT_OFFSET, UINT32_MAX);
+        write_u32(sector + FSINFO_NEXT_FREE_OFFSET, UINT32_MAX);
         if (!start_verified_write(volume->fsinfo_block, sector)) {
           return FAT_CREATE_ERROR;
         }
@@ -494,23 +630,24 @@ fat_create_result_t fat_volume_service_create(const fat_volume_t *volume,
       /* Construct the short directory entry with archive attribute, a valid
        * placeholder date, starting cluster and size.
        */
-      for (uint8_t i = 0u; i < 32u; ++i) {
+      for (uint8_t i = 0u; i < FAT_DIRECTORY_ENTRY_BYTES; ++i) {
         entry[i] = i < sizeof(settings_name) - 1u ? (uint8_t)settings_name[i] : 0u;
       }
-      entry[11] = 0x20u;
-      entry[16] = 0x21u; /* 1980-01-01, the first valid FAT date. */
-      entry[18] = 0x21u;
-      entry[24] = 0x21u;
-      entry[20] = (uint8_t)(create_cluster >> 16u);
-      entry[21] = (uint8_t)(create_cluster >> 24u);
-      entry[26] = (uint8_t)create_cluster;
-      entry[27] = (uint8_t)(create_cluster >> 8u);
-      entry[29] = 2u; /* 512-byte file size. */
+      entry[FAT_DIRECTORY_ATTRIBUTES] = FAT_ATTRIBUTE_ARCHIVE;
+      entry[FAT_DIRECTORY_CREATE_DATE] = FAT_FIRST_VALID_DATE;
+      entry[FAT_DIRECTORY_ACCESS_DATE] = FAT_FIRST_VALID_DATE;
+      entry[FAT_DIRECTORY_WRITE_DATE] = FAT_FIRST_VALID_DATE;
+      entry[FAT_DIRECTORY_CLUSTER_HIGH] = (uint8_t)(create_cluster >> 16u);
+      entry[FAT_DIRECTORY_CLUSTER_HIGH + 1u] = (uint8_t)(create_cluster >> 24u);
+      entry[FAT_DIRECTORY_CLUSTER_LOW] = (uint8_t)create_cluster;
+      entry[FAT_DIRECTORY_CLUSTER_LOW + 1u] = (uint8_t)(create_cluster >> 8u);
+      write_u32(entry + FAT_DIRECTORY_FILE_SIZE, FAT_SECTOR_BYTES);
       /* If replacing the end marker, move it to the following slot when that
        * slot is in the same sector.
        */
-      if (search->free_marker == 0u && search->free_offset < 480u) {
-        entry[32] = 0u;
+      if (search->free_marker == FAT_DIRECTORY_UNUSED &&
+          search->free_offset < FAT_SECTOR_BYTES - FAT_DIRECTORY_ENTRY_BYTES) {
+        entry[FAT_DIRECTORY_ENTRY_BYTES] = FAT_DIRECTORY_UNUSED;
       }
       if (!start_verified_write(search->free_block, sector)) {
         return FAT_CREATE_ERROR;

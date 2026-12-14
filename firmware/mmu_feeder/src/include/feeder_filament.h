@@ -55,8 +55,17 @@ typedef enum {
 } feeder_color_t;
 
 typedef struct {
+  /* Confirmed filament presence or FEEDER_FILAMENT_UNKNOWN when presence
+   * has not been established.
+   */
   feeder_filament_presence_t presence;
+  /* Selected spool material for display and persistence, or
+   * FEEDER_MATERIAL_UNKNOWN when unspecified.
+   */
   feeder_material_t material;
+  /* Selected spool color for display and persistence, or
+   * FEEDER_COLOR_UNKNOWN when unspecified.
+   */
   feeder_color_t color;
 } feeder_filament_t;
 

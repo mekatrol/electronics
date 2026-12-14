@@ -11,9 +11,22 @@
 #include <stdint.h>
 
 typedef struct {
+  /* Previous two-bit sample, with signal A in bit 1 and B in bit 0. Seed
+   * it from the pins before polling.
+   */
   uint8_t previous;
+  /* Signed sum of valid quadrature transitions toward the next detent.
+   * Cleared after a full detent or an ambiguous transition.
+   */
   int8_t steps;
+  /* Consecutive samples that disagree with the debounced button state. At
+   * one sample per millisecond, twenty matching new samples accept a
+   * change.
+   */
   uint8_t button_samples;
+  /* Debounced button state. True means held down, independent of the GPIO
+   * signal polarity.
+   */
   bool pressed;
 } encoder_t;
 

@@ -11,7 +11,11 @@
  * enum.
  */
 static const struct {
+  /* Static, null-terminated caption displayed for this built-in action. */
   const char *label;
+  /* Controller operation requested for the selected channel when this
+   * entry is activated.
+   */
   feeder_state_t operation;
 } operations[] = {
     {"Load filament", FEEDER_LOAD_FILAMENT},
