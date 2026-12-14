@@ -67,7 +67,7 @@ Directory: `inspection/`
 
 | Module | Purpose |
 | --- | --- |
-| `report_board_dimensions` | Report board size plus mounting-hole and fiducial offsets. |
+| `report_board_info` | Report board size, mounting-hole and fiducial offsets, layer stackup, and copper zones. |
 | `check_board_has_unsaved_changes` | Compare the live PCB document with its saved file. |
 | `validate_motherboard_interface` | Check or repair daughter-board outline and connector geometry. |
 

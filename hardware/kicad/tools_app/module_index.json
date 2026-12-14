@@ -11,9 +11,9 @@
   "modules": [
     {
       "id": "report-board-dimensions",
-      "name": "Report Board Dimensions",
-      "description": "Report dimensions, mounting-hole offsets, and fiducial offsets for the board open in PCB Editor.",
-      "script": "../modules/inspection/report_board_dimensions.py",
+      "name": "Report Board Info",
+      "description": "Report dimensions, mounting-hole and fiducial offsets, layer stackup, and copper zones for the board open in PCB Editor.",
+      "script": "../modules/inspection/report_board_info.py",
       "enabled": true,
       "category": "analysis",
       "execution_type": "read_only",

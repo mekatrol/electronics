@@ -559,7 +559,7 @@ implicitly pending or configurable through source rewriting.
 
 Begin with three representative modules:
 
-1. `report_board_dimensions.py` for read-only IPC execution.
+1. `report_board_info.py` for read-only IPC execution.
 2. `generate_jlcpcb_files.py` for file generation with a simple argument interface.
 3. `create_routed_panel.py` for complex validation and generated output.
 
