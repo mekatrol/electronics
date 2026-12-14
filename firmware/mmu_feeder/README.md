@@ -29,9 +29,9 @@ bring-up.
 
 The driver uses software SPI mode 3 and a UC1701 initialization sequence.
 It sets the LCD electronic volume to `0x3F` and starts the three NeoPixels
-at white with a level of 64 out of 255 per active color component. The home screen shows all five channels, and the encoder
-moves the selection marked by `<`. Turn the wheel to move in either direction
-with wraparound. Press it on a channel number to open that feeder's menu.
+at white with a level of 64 out of 255 per active color component. The home screen shows all five channels with a blank top row.
+Turn the wheel to move the inverted highlight in either direction with
+wraparound. Press it on a channel number to open that feeder's menu.
 Select **Setup**, marked with a spanner icon below Feeder 5, to open the shared settings menu.
 In **Setup → Backlight color**, turn the encoder to preview white, red, green,
 blue, yellow, cyan, or magenta. Press the encoder to confirm the color and

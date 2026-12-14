@@ -65,11 +65,12 @@ void feeder_panel_display(void) {
 
   char line[FEEDER_HOME_COLUMNS + 1u];
   const char *text = line;
+  bool inverted = false;
   if (page == DISPLAY_PAGE_COUNT - 1u) {
     text = feeder_settings_status();
   } else {
-    feeder_ui_line(&ui, page, line);
+    inverted = feeder_ui_line(&ui, page, line);
   }
-  display_module_write_text_page(page, text, page == 0u);
+  display_module_write_text_page(page, text, inverted);
   page = (page + 1u) % DISPLAY_PAGE_COUNT;
 }

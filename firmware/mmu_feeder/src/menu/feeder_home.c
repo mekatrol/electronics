@@ -44,9 +44,7 @@ void feeder_home_line(const feeder_controller_t *controller, uint8_t page,
   }
   line[FEEDER_HOME_COLUMNS] = '\0';
 
-  if (page == 0) {
-    put_text(line, "# L State Type Color", FEEDER_HOME_COLUMNS);
-  } else if (page <= FEEDER_CHANNEL_COUNT) {
+  if (page >= 1u && page <= FEEDER_CHANNEL_COUNT) {
     uint8_t channel = page - 1u;
     const feeder_filament_t *filament = &controller->filament[channel];
     line[0] = (char)('1' + channel);

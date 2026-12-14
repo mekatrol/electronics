@@ -130,14 +130,11 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
   return FEEDER_UI_NO_CHANGE;
 }
 
-void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
-                    char line[FEEDER_HOME_COLUMNS + 1u]) {
+bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
+                   char line[FEEDER_HOME_COLUMNS + 1u]) {
   if (ui->screen == FEEDER_UI_HOME) {
     feeder_home_line(ui->controller, page, line);
-    if (page == ui->channel + 1u) {
-      line[1] = '<';
-    }
-    return;
+    return page == ui->channel + 1u;
   }
 
   line[0] = '\0';
@@ -148,7 +145,7 @@ void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
       for (uint8_t i = 0; i < sizeof(title); ++i) {
         line[i] = title[i];
       }
-      return;
+      return false;
     }
     const char title[] = "Feeder ";
     for (uint8_t i = 0; i < sizeof(title) - 1u; ++i) {
@@ -156,7 +153,7 @@ void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     }
     line[sizeof(title) - 1u] = (char)('1' + ui->channel);
     line[sizeof(title)] = '\0';
-    return;
+    return false;
   }
 
   const char *label;
@@ -166,7 +163,7 @@ void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     selected = page == ui->option + 1u;
   } else if (ui->screen == FEEDER_UI_SETUP) {
     if (page > SETUP_BACK + 1u) {
-      return;
+      return false;
     }
     label = setup_options[page - 1u];
     selected = page == ui->option + 1u;
@@ -175,7 +172,7 @@ void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
       case 1u: label = "Reset all settings?"; break;
       case 2u: label = "Cancel"; selected = !ui->value; break;
       case 3u: label = "Reset and save"; selected = ui->value; break;
-      default: return;
+      default: return false;
     }
   } else if (ui->screen == FEEDER_UI_BACKLIGHT) {
     switch (page) {
@@ -187,7 +184,7 @@ void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
       case 4u:
         label = ui->value == BACKLIGHT_CANCEL ? "Press to go back" : "Press to save";
         break;
-      default: return;
+      default: return false;
     }
   } else if (ui->screen != FEEDER_UI_MENU && page == 1u) {
     label = options[ui->option];
@@ -199,13 +196,13 @@ void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
   } else if (ui->screen != FEEDER_UI_MENU && page == 4u) {
     label = "Press to save";
   } else {
-    return;
+    return false;
   }
 
   uint8_t column = 0;
-  line[column++] = selected ? '>' : ' ';
   while (*label != '\0' && column < FEEDER_HOME_COLUMNS) {
     line[column++] = *label++;
   }
   line[column] = '\0';
+  return selected;
 }

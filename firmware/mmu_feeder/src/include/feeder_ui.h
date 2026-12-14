@@ -30,7 +30,8 @@ typedef enum {
 
 feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui);
 feeder_backlight_t feeder_ui_backlight(const feeder_ui_t *ui);
-void feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
-                    char line[FEEDER_HOME_COLUMNS + 1u]);
+/* Returns true when the rendered row should be inverted. */
+bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
+                   char line[FEEDER_HOME_COLUMNS + 1u]);
 
 #endif
