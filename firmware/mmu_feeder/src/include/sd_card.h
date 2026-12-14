@@ -1,11 +1,10 @@
-#ifndef MMU_FEEDER_SD_CARD_H
-#define MMU_FEEDER_SD_CARD_H
+#ifndef SD_CARD_H
+#define SD_CARD_H
 
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef enum
-{
+typedef enum {
   SD_CARD_UNINITIALIZED,
   SD_CARD_INITIALIZING,
   SD_CARD_READY,

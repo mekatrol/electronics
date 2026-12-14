@@ -1,9 +1,8 @@
-#include "runtime_work_queue.h"
+#include "work_queue.h"
 
 void runtime_work_queue_initialize(runtime_work_queue_t *queue,
                                    runtime_work_item_t *storage,
-                                   uint8_t capacity)
-{
+                                   uint8_t capacity) {
   queue->items = storage;
   queue->capacity = capacity;
   queue->read_index = 0u;
@@ -11,11 +10,9 @@ void runtime_work_queue_initialize(runtime_work_queue_t *queue,
 }
 
 bool runtime_work_queue_push(runtime_work_queue_t *queue,
-                             runtime_work_item_t item)
-{
+                             runtime_work_item_t item) {
   uint8_t write_index;
-  if (queue->count == queue->capacity)
-  {
+  if (queue->count == queue->capacity) {
     return false;
   }
   write_index = (uint8_t)((queue->read_index + queue->count) % queue->capacity);
@@ -24,11 +21,9 @@ bool runtime_work_queue_push(runtime_work_queue_t *queue,
   return true;
 }
 
-bool runtime_work_queue_run_one(runtime_work_queue_t *queue)
-{
+bool runtime_work_queue_run_one(runtime_work_queue_t *queue) {
   runtime_work_item_t item;
-  if (queue->count == 0u)
-  {
+  if (queue->count == 0u) {
     return false;
   }
   item = queue->items[queue->read_index];

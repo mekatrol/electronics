@@ -1,19 +1,17 @@
-#ifndef MMU_FEEDER_RUNTIME_WORK_QUEUE_H
-#define MMU_FEEDER_RUNTIME_WORK_QUEUE_H
+#ifndef WORK_QUEUE_H
+#define WORK_QUEUE_H
 
 #include <stdbool.h>
 #include <stdint.h>
 
 typedef void (*runtime_work_callback_t)(uint32_t argument);
 
-typedef struct
-{
+typedef struct {
   runtime_work_callback_t callback;
   uint32_t argument;
 } runtime_work_item_t;
 
-typedef struct
-{
+typedef struct {
   runtime_work_item_t *items;
   uint8_t capacity;
   uint8_t read_index;

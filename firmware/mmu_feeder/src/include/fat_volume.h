@@ -1,11 +1,10 @@
-#ifndef MMU_FEEDER_FAT_VOLUME_H
-#define MMU_FEEDER_FAT_VOLUME_H
+#ifndef FAT_VOLUME_H
+#define FAT_VOLUME_H
 
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef struct
-{
+typedef struct {
   uint32_t partition_start_block;
   uint32_t fat_start_block;
   uint32_t data_start_block;

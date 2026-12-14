@@ -3,7 +3,7 @@
 #include "clock.h"
 #include "display.h"
 #include "hal.h"
-#include "runtime_scheduler.h"
+#include "scheduler.h"
 #include "sd_card.h"
 #include "temperature.h"
 #include "uart.h"

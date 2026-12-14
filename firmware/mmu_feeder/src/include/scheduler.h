@@ -1,13 +1,12 @@
-#ifndef MMU_FEEDER_RUNTIME_SCHEDULER_H
-#define MMU_FEEDER_RUNTIME_SCHEDULER_H
+#ifndef SCHEDULER_H
+#define SCHEDULER_H
 
 #include <stdbool.h>
 #include <stdint.h>
 
 typedef void (*runtime_task_callback_t)(void);
 
-typedef struct
-{
+typedef struct {
   runtime_task_callback_t callback;
   uint32_t period_milliseconds;
   uint32_t next_run_milliseconds;
@@ -15,8 +14,7 @@ typedef struct
   bool enabled;
 } runtime_task_t;
 
-typedef struct
-{
+typedef struct {
   runtime_task_t *tasks;
   uint8_t task_count;
 } runtime_scheduler_t;
