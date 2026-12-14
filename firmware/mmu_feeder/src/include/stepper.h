@@ -34,26 +34,22 @@ bool stepper_continuous_scope_y_running(void);
 /* Cancel only the continuous Y scope request, if active. */
 void stepper_stop_continuous_scope_y(void);
 
-/* X bench controls. Calibrated indicates an available pulse count per turn.
- * Enabled reports the commanded hold, and
- * running reports whether a turn request is still emitting pulses.
- */
-bool stepper_x_bench_calibrated(void);
-bool stepper_x_bench_enabled(void);
-bool stepper_x_bench_running(void);
+/* Report the commanded hold and whether this socket is emitting jog pulses. */
+bool stepper_bench_enabled(stepper_channel_t channel);
+bool stepper_bench_running(stepper_channel_t channel);
 
-/* Engage X without emitting steps after the panel verifies the driver
- * current over UART. Disable cancels a move and releases X.
+/* Claim one supported socket after verifying its current over driver UART.
+ * Disable cancels that socket's jog and releases the hold.
  */
-bool stepper_x_bench_enable(void);
-void stepper_x_bench_disable(void);
+bool stepper_bench_enable(stepper_channel_t channel);
+void stepper_bench_disable(stepper_channel_t channel);
 
-/* Move an enabled X motor by the specified whole turns if calibrated, or
- * in units of 100 pulses otherwise. X stays enabled after this finite move.
+/* Emit a finite jog of up to 2000 STEP pulses at 200 pulses/s. The driver
+ * remains enabled on completion. Direction is the electrical DIR level.
  */
-bool stepper_x_bench_move(bool dir_high, uint8_t count);
+bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulses);
 
-/* Cancel the active burst and release any independent X hold. Call
+/* Cancel the active burst, pending driver configuration and any hold. Call
  * from the foreground or the board fault handler.
  */
 void stepper_stop(void);

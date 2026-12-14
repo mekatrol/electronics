@@ -1,5 +1,5 @@
 /* In-memory state for the five zero-indexed feeder channels and the
- * backlight preference. Start and finish update operation bookkeeping. The
+ * stepper and backlight preferences. Start and finish update operation bookkeeping. The
  * caller is responsible for actual mechanics and safe output transitions.
  */
 
@@ -35,6 +35,25 @@ typedef enum {
   FEEDER_BACKLIGHT_COUNT
 } feeder_backlight_t;
 
+/* Store current in 1/32 fractions of the driver's reference limit and
+ * jog length in groups of 100 STEP rising edges. The current ceiling
+ * preserves the previous X bench limit until motor ratings are confirmed.
+ */
+enum {
+  FEEDER_CURRENT_MIN = 1u, /* Lowest nonzero hardware scale. */
+  FEEDER_CURRENT_MAX = 16u, /* 50% of the analog reference limit. */
+  FEEDER_CURRENT_DEFAULT = FEEDER_CURRENT_MAX,
+  FEEDER_CURRENT_DIVISOR = 32u, /* Number of TMC2209 current scale levels. */
+  FEEDER_JOG_PULSES_PER_UNIT = 100u, /* Encoder adjustment increment. */
+  FEEDER_JOG_MIN = 1u, /* Start at the shortest bench jog. */
+  FEEDER_JOG_MAX = 20u, /* 2000 pulses keeps the move bounded. */
+};
+
+typedef struct {
+  uint8_t current; /* Committed run and hold scale, in 1/32 units. */
+  uint8_t jog; /* Committed jog length, in groups of 100 STEP pulses. */
+} feeder_stepper_settings_t;
+
 /* Keep each channel's operation and filament metadata alongside the shared
  * panel preference.
  */
@@ -47,6 +66,8 @@ typedef struct {
    * indices as channels.
    */
   feeder_filament_t filament[FEEDER_CHANNEL_COUNT];
+  /* Saved motor preferences, indexed by the same feeder as filament. */
+  feeder_stepper_settings_t stepper[FEEDER_CHANNEL_COUNT];
   /* Committed panel backlight color used when no edit preview is active. */
   feeder_backlight_t backlight;
 } feeder_controller_t;

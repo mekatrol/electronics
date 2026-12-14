@@ -1,16 +1,17 @@
-/* TMC2209 configuration for the SKR X driver. P1.10 carries half-duplex
+/* TMC2209 configuration for the selected SKR socket. Each socket has a half-duplex
  * UART (one shared transmit/receive wire). Timer 1 clocks the GPIO serial
  * state machine and Timer 0 remains available for STEP pulse generation.
  * The foreground sends a bounded register sequence and checks IFCNT, the
- * driver's counter of accepted writes, before the panel can enable X.
+ * driver's counter of accepted writes, before the panel can enable that socket.
  */
 #include <stdint.h>
 
 #include "board_pins.h"
 #include "clock.h"
+#include "feeder_state.h"
 #include "gpio.h"
 #include "hal.h"
-#include "tmc2209_x.h"
+#include "tmc2209.h"
 
 #define TMC_PCONP (*(volatile uint32_t *)0x400FC0C4u)
 #define TMC_PCLKSEL0 (*(volatile uint32_t *)0x400FC1A8u)
@@ -45,7 +46,7 @@ enum {
   SERIAL_STOP_BIT = DATA_BITS + 1u, /* Start is position zero, stop is ninth. */
 
   SYNC_BYTE = 0x05u, /* TMC2209 sync nibble with reserved bits zero. */
-  X_NODE = 0u, /* Address with MS1 and MS2 low, standard single-driver setup. */
+  DRIVER_NODE = 0u, /* Address with MS1 and MS2 low, standard single-driver setup. */
   REPLY_ADDRESS = 0xFFu, /* Replies address the UART master. */
   REG_GCONF = 0x00u, /* Global configuration, readable and writable. */
   REG_IFCNT = 0x02u, /* Accepted write counter, wraps modulo 256. */
@@ -64,7 +65,6 @@ enum {
   GCONF_INTERNAL_SENSE = 1u << 1u, /* Clear for the V1.2 external resistors. */
   GCONF_UART_MODE = 1u << 6u, /* Disable power-down pin function on PDN_UART. */
   GCONF_TEST_MODE = 1u << 9u, /* Keep ENN operating normally. */
-  HALF_CURRENT_SCALE = 15u, /* Scale (15 + 1) / 32 for run and hold. */
   RUN_CURRENT_SHIFT = 8u, /* IRUN occupies bits 12 through 8. */
   EXPECTED_WRITES = 2u, /* IHOLD_IRUN and GCONF must both be accepted. */
 };
@@ -100,6 +100,18 @@ static volatile uint8_t ticks_to_bit; /* Timer samples until next bit event. */
 static volatile uint16_t samples_left; /* Remaining response time budget. */
 static volatile bool received_start; /* Waiting for the center of a low start. */
 
+/* Each socket has its own GPIO wire. A single configuration sequence owns
+ * Timer 1 until it ends or is canceled.
+ */
+static const uint32_t uart_pins[STEPPER_CHANNEL_COUNT] = {
+    [STEPPER_X] = BOARD_X_DRIVER_UART_PIN,
+    [STEPPER_Y] = BOARD_Y_DRIVER_UART_PIN,
+    [STEPPER_Z] = BOARD_Z_DRIVER_UART_PIN,
+    [STEPPER_E0] = BOARD_E0_DRIVER_UART_PIN,
+    [STEPPER_E1] = BOARD_E1_DRIVER_UART_PIN,
+};
+static uint32_t uart_pin; /* GPIO encoded pin, fixed while a frame is active. */
+static uint8_t current_scale; /* Hardware field, requested fraction minus one. */
 static config_stage_t stage; /* Foreground register-sequence position. */
 static uint8_t initial_count; /* IFCNT before writing both registers. */
 static uint32_t global_config; /* Updated GCONF with microstep settings retained. */
@@ -128,7 +140,7 @@ static uint8_t frame_crc(const volatile uint8_t *frame, uint8_t length) {
 static void finish_wire(wire_state_t result) {
   /* Stop sampling, release the wire and then publish the terminal state. */
   TIMER1_TCR = TIMER_OFF;
-  gpio_configure_input(BOARD_X_DRIVER_UART_PIN, true);
+  gpio_configure_input(uart_pin, true);
   wire = result;
 }
 
@@ -137,7 +149,7 @@ static void start_frame(uint8_t reg, bool write, uint32_t value) {
    * big endian across bytes, even though UART sends bits LSB first.
    */
   tx[FRAME_SYNC] = SYNC_BYTE;
-  tx[FRAME_ADDRESS] = X_NODE;
+  tx[FRAME_ADDRESS] = DRIVER_NODE;
   tx[FRAME_REGISTER] = reg | (write ? WRITE_FLAG : 0u);
   tx_size = write ? LONG_SIZE : READ_SIZE;
   if (write) {
@@ -149,7 +161,7 @@ static void start_frame(uint8_t reg, bool write, uint32_t value) {
   tx[tx_size - 1u] = frame_crc(tx, tx_size - 1u);
 
   /* The first interrupt emits the start bit after the wire is driven high. */
-  gpio_configure_output(BOARD_X_DRIVER_UART_PIN, true);
+  gpio_configure_output(uart_pin, true);
   byte_index = 0u;
   bit_index = 0u;
   ticks_to_bit = 1u;
@@ -161,7 +173,27 @@ static void start_frame(uint8_t reg, bool write, uint32_t value) {
   TIMER1_TCR = TIMER_START;
 }
 
-void tmc2209_x_configure(void) {
+bool tmc2209_supported(stepper_channel_t channel) {
+  /* X is the only socket with an owner-identified compatible module.
+   * TODO: verify on hardware Y, Z, E0 and E1 driver modules, jumpers,
+   * enable polarity and reference current before allowing powered use.
+   */
+  return channel == STEPPER_X;
+}
+
+bool tmc2209_configure(stepper_channel_t channel, uint8_t current) {
+  /* Reject unsupported sockets before driving their UART GPIO. The check
+   * also prevents an invalid index or current register encoding.
+   */
+  if (!tmc2209_supported(channel) || stage != CONFIG_IDLE ||
+      hal_fault_latched() || current < FEEDER_CURRENT_MIN ||
+      current > FEEDER_CURRENT_MAX) {
+    return false;
+  }
+  uart_pin = uart_pins[channel];
+  /* IHOLD and IRUN encode (field + 1) / 32 of the VREF current. */
+  current_scale = current - 1u;
+
   /* Timer 1 is dedicated to this link. Enable it with a 1 MHz counter
    * derived from the 30 MHz peripheral clock by dividing by PR + 1.
    */
@@ -181,9 +213,10 @@ void tmc2209_x_configure(void) {
    */
   stage = CONFIG_COUNTER;
   start_frame(REG_IFCNT, false, 0u);
+  return true;
 }
 
-void tmc2209_x_cancel(void) {
+void tmc2209_cancel(void) {
   /* An interrupt may otherwise be about to drive the wire for a TX bit.
    * Stop and clear the timer before returning GPIO to its idle input mode.
    */
@@ -214,17 +247,17 @@ static bool reply_value(uint8_t reg, uint32_t *value) {
   return true;
 }
 
-tmc2209_x_result_t tmc2209_x_service(void) {
+tmc2209_result_t tmc2209_service(void) {
   /* While a frame is on the wire, yield to the foreground schedule. */
   if (stage == CONFIG_IDLE) {
-    return TMC2209_X_IDLE;
+    return TMC2209_IDLE;
   }
   if (wire == WIRE_ERROR) {
     stage = CONFIG_IDLE;
-    return TMC2209_X_FAILED;
+    return TMC2209_FAILED;
   }
   if (wire != WIRE_DONE) {
-    return TMC2209_X_PENDING;
+    return TMC2209_PENDING;
   }
 
   /* Wait for the TMC2209 to release its transmitter after the last stop
@@ -234,10 +267,10 @@ tmc2209_x_result_t tmc2209_x_service(void) {
   if (!in_gap) {
     gap_start_ms = now;
     in_gap = true;
-    return TMC2209_X_PENDING;
+    return TMC2209_PENDING;
   }
   if (now - gap_start_ms < INTER_FRAME_MS) {
-    return TMC2209_X_PENDING;
+    return TMC2209_PENDING;
   }
 
   uint32_t value;
@@ -248,7 +281,7 @@ tmc2209_x_result_t tmc2209_x_service(void) {
         initial_count = (uint8_t)value;
         stage = CONFIG_GLOBAL;
         start_frame(REG_GCONF, false, 0u);
-        return TMC2209_X_PENDING;
+        return TMC2209_PENDING;
       }
       break;
     case CONFIG_GLOBAL:
@@ -260,8 +293,8 @@ tmc2209_x_result_t tmc2209_x_service(void) {
                         ~(GCONF_INTERNAL_SENSE | GCONF_TEST_MODE);
         stage = CONFIG_WRITE_CURRENT;
         start_frame(REG_IHOLD_IRUN, true,
-                    (HALF_CURRENT_SCALE << RUN_CURRENT_SHIFT) | HALF_CURRENT_SCALE);
-        return TMC2209_X_PENDING;
+                    ((uint32_t)current_scale << RUN_CURRENT_SHIFT) | current_scale);
+        return TMC2209_PENDING;
       }
       break;
     case CONFIG_WRITE_CURRENT:
@@ -270,17 +303,17 @@ tmc2209_x_result_t tmc2209_x_service(void) {
        */
       stage = CONFIG_WRITE_GLOBAL;
       start_frame(REG_GCONF, true, global_config);
-      return TMC2209_X_PENDING;
+      return TMC2209_PENDING;
     case CONFIG_WRITE_GLOBAL:
       /* The write-only current register is confirmed through IFCNT. */
       stage = CONFIG_VERIFY;
       start_frame(REG_IFCNT, false, 0u);
-      return TMC2209_X_PENDING;
+      return TMC2209_PENDING;
     case CONFIG_VERIFY:
       if (reply_value(REG_IFCNT, &value) &&
           (uint8_t)value == (uint8_t)(initial_count + EXPECTED_WRITES)) {
         stage = CONFIG_IDLE;
-        return TMC2209_X_CONFIGURED;
+        return TMC2209_CONFIGURED;
       }
       break;
     case CONFIG_IDLE:
@@ -291,7 +324,7 @@ tmc2209_x_result_t tmc2209_x_service(void) {
    * so the next deliberate enable can start with a fresh counter.
    */
   stage = CONFIG_IDLE;
-  return TMC2209_X_FAILED;
+  return TMC2209_FAILED;
 }
 
 static void transmit_bit(void) {
@@ -311,7 +344,7 @@ static void transmit_bit(void) {
       finish_wire(WIRE_DONE);
     } else {
       /* Switch to input before the driver's configurable reply delay. */
-      gpio_configure_input(BOARD_X_DRIVER_UART_PIN, true);
+      gpio_configure_input(uart_pin, true);
       byte_index = 0u;
       received_start = false;
       samples_left = REPLY_LIMIT_SAMPLES;
@@ -325,7 +358,7 @@ static void transmit_bit(void) {
   if (bit_index > 0u && bit_index < SERIAL_STOP_BIT) {
     high = ((tx[byte_index] >> (bit_index - 1u)) & 1u) != 0u;
   }
-  gpio_write(BOARD_X_DRIVER_UART_PIN, high);
+  gpio_write(uart_pin, high);
   ++bit_index;
 }
 
@@ -335,7 +368,7 @@ static void receive_sample(void) {
     finish_wire(WIRE_ERROR);
     return;
   }
-  bool const high = gpio_read(BOARD_X_DRIVER_UART_PIN);
+  bool const high = gpio_read(uart_pin);
   if (wire == WIRE_RX_START) {
     /* Find each byte's start, then confirm it at the bit center. */
     if (!received_start) {

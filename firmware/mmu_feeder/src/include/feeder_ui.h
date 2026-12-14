@@ -20,8 +20,8 @@ typedef enum {
   FEEDER_UI_SETUP,
   FEEDER_UI_BACKLIGHT,
   FEEDER_UI_SD_CONFIRM,
-  FEEDER_UI_SCOPE_Y, /* Signal-only Y test controls. */
-  FEEDER_UI_MOTOR_X /* Powered X bench controls. */
+  FEEDER_UI_SCOPE_Y, /* Disabled-driver Y signal diagnostic. */
+  FEEDER_UI_STEPPER, /* Powered bench controls for the selected feeder. */
 } feeder_screen_t;
 
 /* The channel can equal the channel count on the home screen to represent
@@ -49,28 +49,26 @@ typedef struct {
    * depending on screen.
    */
   uint8_t value;
-  /* Selected electrical DIR level for the next continuous Y scope run. */
+  /* Electrical DIR level for the next Y diagnostic. */
   bool scope_dir_high;
-  /* Current continuous Y scope state, refreshed from the timer by the panel. */
+  /* True while Timer 0 owns the continuous Y diagnostic waveform. */
   bool scope_running;
-  /* X move units, one through nine, each a turn or 100 STEP pulses. */
-  uint8_t x_count;
-  /* True while knob rotation changes the count rather than the menu row. */
-  bool x_edit_count;
-  /* Electrical X DIR level for the next move. */
-  bool x_dir_high;
-  /* Whether X count entries represent measured turns instead of pulse groups. */
-  bool x_calibrated;
-  /* Commanded X driver enable, refreshed from the stepper module. */
-  bool x_enabled;
-  /* True while the driver UART is applying and verifying current. */
-  bool x_configuring;
-  /* Set when the UART receives no valid confirmation. */
-  bool x_uart_failed;
-  /* Whether the timer is emitting steps for a panel X move. */
-  bool x_running;
-  /* Latches a rejected X operation until the next menu click. */
-  bool x_rejected;
+  /* Preview of the selected motor parameter, in current or jog units. */
+  uint8_t stepper_preview;
+  /* True when rotation adjusts the preview instead of changing rows. */
+  bool stepper_editing;
+  /* True when the selected socket has an approved driver configuration. */
+  bool stepper_supported;
+  /* Commanded ENABLE state, sampled by the panel before use. */
+  bool stepper_enabled;
+  /* True until the driver UART configuration attempt terminates. */
+  bool stepper_configuring;
+  /* Set when driver configuration cannot be confirmed over UART. */
+  bool stepper_uart_failed;
+  /* True while the selected socket is emitting a finite jog. */
+  bool stepper_running;
+  /* Latches a rejected request until the next click. */
+  bool stepper_rejected;
 } feeder_ui_t;
 
 void feeder_ui_move(feeder_ui_t *ui, bool forward);
@@ -84,9 +82,10 @@ typedef enum {
   FEEDER_UI_SCOPE_Y_LOW, /* Start Y STEP with DIR low and ENABLE inactive. */
   FEEDER_UI_SCOPE_Y_HIGH, /* Start Y STEP with DIR high and ENABLE inactive. */
   FEEDER_UI_SCOPE_STOP, /* Cancel the active scope signal. */
-  FEEDER_UI_X_ENABLE, /* Engage X without moving it. */
-  FEEDER_UI_X_DISABLE, /* Cancel motion and release X. */
-  FEEDER_UI_X_MOVE /* Move the requested turns or pulses with X enabled. */
+  FEEDER_UI_STEPPER_ENABLE, /* Verify current before engaging the driver. */
+  FEEDER_UI_STEPPER_DISABLE, /* Cancel a jog or pending enable and release. */
+  FEEDER_UI_STEPPER_JOG_LOW, /* Jog with electrical DIR low. */
+  FEEDER_UI_STEPPER_JOG_HIGH, /* Jog with electrical DIR high. */
 } feeder_ui_action_t;
 
 feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui);

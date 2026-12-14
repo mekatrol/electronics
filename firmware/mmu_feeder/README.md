@@ -46,6 +46,7 @@ to return to Setup. The firmware restores the saved color at startup.
   screen. They do not move motors or verify filament presence.
 - **Material type** and **Material color** open a value picker. Turn the wheel
   to cycle through values and press to save the selected value.
+- **Stepper** opens the selected feeder’s enable, current and jog controls.
 - **Back** returns home.
 
 Each feeder defaults to **Unloaded**, **PLA**, and **Black**. Unloading from
@@ -59,15 +60,18 @@ an unpartitioned volume or a primary MBR partition. Open **Setup** below
 Feeder 5 and select **Initialise SD card**. Turn the wheel from **Cancel** to
 **Reset and save**, then press to create a missing `FEEDER.CFG` or reset an
 existing settings record to **Unloaded**, **PLA**, and **Black** for all five
-feeders and a **White** backlight. The card keeps its format and other files.
+feeders, a **White** backlight, and each stepper’s defaults of **16/32**
+current and **100** jog pulses. The card keeps its format and other files.
 Wait for `SD initialised` before removing power. Creation needs a free data
 cluster and a free slot in the existing root directory.
 
 Power down before removing or inserting the card. The firmware starts the
 onboard card in SPI mode at 400 kHz and switches to 15 MHz after initialization.
-Load, Unload, and changes in the pickers queue a save of all five feeders and
-the backlight color. Existing settings files without a backlight color start
-with white and gain the new setting on the next save. The LCD shows `SD saved`
+Load, Unload, and committed editor changes queue a save of all five feeders’
+filament and stepper settings and the backlight color. Existing version-one
+and version-two files load with default stepper settings and are upgraded on
+the next save. Version one also defaults the backlight to white. Motor
+enable and motion state are never saved. The LCD shows `SD saved`
 after the card reports completion and the firmware reads back and verifies the
 written sector.
 `SD init failed` indicates that the card did not initialize at boot. Edits
@@ -237,8 +241,9 @@ FAT32 SD card, then follow the SKR update procedure. Verify the pin map and rese
 
 Timer 0 generates STEP edges in interrupts while the foreground continues
 servicing the LCD, encoder and other devices. The backend maps all five driver
-sockets and accepts one waveform at a time. Motor jogs are finite. Completion or
-cancellation returns STEP low and ENABLE high. Driver ENABLE is assumed active low.
+sockets and accepts one waveform at a time. A completed jog leaves STEP low
+and keeps the driver engaged. Disabling a jog returns STEP low and releases
+the driver. Driver ENABLE is assumed active low.
 TODO: verify on hardware, including the levels while the bootloader or reset
 controls the pins. [SKR 1.4 pin reference](https://github.com/MarlinFirmware/Marlin/blob/bugfix-2.1.x/Marlin/src/pins/lpc1768/pins_BTT_SKR_V1_4.h)
 [NXP LPC1769 timer reference](https://media.digikey.com/pdf/Data%20Sheets/NXP%20PDFs/LPC176x%2C5x_UM.pdf#page=501)
@@ -246,10 +251,10 @@ controls the pins. [SKR 1.4 pin reference](https://github.com/MarlinFirmware/Mar
 For the initial scope run, keep motor power isolated and leave the X motor
 plugged in. Use the Y driver socket logic pins with a common ground.
 Probe STEP at P0.19, DIR at P0.20, and ENABLE at P2.8. On the Mini 12864,
-open **Setup → Y scope test**. Click **DIR low** or **DIR high** to choose the
-direction level while stopped. Select **Start** to run Y STEP continuously.
+open **Feeder 2 → Stepper → Y scope test**. Click **DIR low** or **DIR high**
+to choose the direction level while stopped. Select **Start** to run Y STEP continuously.
 The same row shows **Stop (running)** while the signal is active. Click it
-again to stop, or select **Back** to stop and return to Setup.
+again to stop, or select **Back** to stop and return to the Stepper menu.
 
 A finite version of the signal test is available on UART0 at 115200 8N1 with a 3.3 V logic
 adapter. Send a single character.
@@ -271,50 +276,40 @@ The finite UART train uses a 1 ms setup interval and 20 µs high, 980 µs low.
 See [BENCH_TESTS.md](BENCH_TESTS.md#stepper-signal-and-motion-checks) for
 the capture procedure.
 
-### X motor test
+### Per-feeder stepper controls
 
-Open **Setup → X motor test** on the Mini 12864. X starts disabled on boot
-and stays disabled until you select **Enable**.
+Open **Feeder 1–5 → Stepper** on the Mini 12864. The feeders correspond to
+SKR sockets **X, Y, Z, E0, E1** in that order. All start disabled. Powered
+operation currently uses the owner-identified BIGTREETECH TMC2209 V1.2 in
+Feeder 1 (X). The other four menus allow settings edits and show
+**Driver unverified**. TODO: verify on hardware the driver modules, UART
+jumpers, ENABLE polarity and current limits on those sockets before
+qualifying them for powered operation. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
 
-Before powering the motor, identify the X driver, verify its hardware
-STEP/DIR configuration, confirm the active-low ENABLE and inactive reset/fault
-levels, and set the current limit using the instructions for that driver and
-motor. Switch off motor power before changing driver or motor wiring.
-[SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
+- **Max current** sets the run and hold limit as a fraction of the carrier’s
+  VREF-defined full-scale current. The range is **1/32–16/32**, with the
+  previous X limit of **16/32 (50%)** as the default and ceiling. The actual
+  motor current depends on the carrier’s reference voltage and sense
+  resistors. With the driver disabled, press the row, turn to adjust and press
+  again to save. [TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf)
+- **Jog steps** sets **100–2,000 STEP pulses** in increments of 100. Press,
+  turn and press again to save. Mechanical travel depends on the motor and
+  input microstep settings.
+- **Enable** programs the saved current over the driver UART. The board
+  expects UART node 0 (MS1 and MS2 low) with the socket’s UART jumper
+  installed. The driver engages after the accepted-write counter confirms
+  both register writes. **Driver UART error** leaves the motor disabled.
+  [SKR driver UART pin map](https://github.com/MarlinFirmware/Marlin/blob/bugfix-2.1.x/Marlin/src/pins/lpc1768/pins_BTT_SKR_V1_4.h)
+- **Jog DIR low** and **Jog DIR high** move an enabled motor in opposite
+  directions at a nominal 200 pulses/s. A 2,000-pulse jog takes about ten
+  seconds. **Disable**, **Stop + disable**, and **Back** cancel motion and
+  release the driver.
 
-The installed X module is a BIGTREETECH TMC2209 V1.2. **Enable** sets both
-run and hold scales to 16/32 (50%) of the carrier's VREF-defined full-scale
-current over the SKR X UART route on P1.10. This is a fraction of the driver
-reference setting. The motor's rated current remains unknown. The firmware
-leaves microstepping unchanged and checks that the driver's accepted-write
-counter increased by two before energizing X. The UART setup expects node
-address 0 (MS1 and MS2 low) and the X driver UART jumper installed.
-**X driver UART error** means configuration was not confirmed and the
-driver remains disabled.
-[SKR driver UART pin map](https://github.com/MarlinFirmware/Marlin/blob/bugfix-2.1.x/Marlin/src/pins/lpc1768/pins_BTT_SKR_V1_4.h)
-[TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf)
-
-With `X_BENCH_STEPS_PER_TURN` at its default of zero, the initial unloaded jog
-is counted in pulses. The motor can
-stay connected throughout if no wiring or module jumpers need changing.
-Use the [TMC2209 V1.2 current and UART documentation](https://github.com/bigtreetech/BIGTREETECH-TMC2209-V1.2)
-to confirm how the carrier is configured before setting a current limit.
-
-1. Mark the unloaded shaft so you can see its travel.
-2. Select **Enable** and wait for **Enabled**. The driver engages without
-   sending STEP pulses.
-3. Select the desired **DIR** level, leave **Pulses: 100** selected for the
-   first test, then click **Jog**. The timer sends 100 pulses at a nominal
-   200 pulses/s. Repeat in the opposite direction.
-4. **Disable**, **Stop + disable**, and **Back** cancel a move and release X.
-   The driver holds after a completed jog until you release it.
-
-The pulse count can be edited in increments of 100. Once you know how many
-input STEP pulses make one shaft turn, set that value in
-`X_BENCH_STEPS_PER_TURN`. For example, 200 full steps at 1/16 microstepping
-is 3,200 STEP pulses per turn. The menu then presents **Turns** and
-**Run turns**. Both modes command open-loop motion. Check observed shaft
-travel against the mark.
+Before applying motor power, verify the socket signals with the motor
+disconnected, and set the carrier’s reference for the motor’s current
+rating. For the first unloaded jog, mark the shaft and start at 100 pulses.
+Record observations in [BENCH_TESTS.md](BENCH_TESTS.md#stepper-signal-and-motion-checks).
+[TMC2209 V1.2 carrier documentation](https://github.com/bigtreetech/BIGTREETECH-TMC2209-V1.2)
 
 ## Program The SKR Firmware
 

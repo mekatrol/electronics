@@ -45,7 +45,7 @@ Probe the socket's logic pins using board ground as the reference.
    reset, application start, watchdog reset and an unhandled fault. Record any
    transient and its duration. Confirm the installed modules' inactive level
    before enabling motor power.
-2. On the LCD, open **Setup → Y scope test** and select **Start**. Verify
+2. On the LCD, open **Feeder 2 → Stepper → Y scope test** and select **Start**. Verify
    **Stop (running)** appears and Y STEP (P0.19) continues beyond two seconds.
    Measure about 500 µs high, 500 µs low and 1 ms between rising edges.
    Trigger on the STEP channel's rising edge near 1.5 V and start at 500 µs/div.
@@ -71,14 +71,17 @@ rated phase current and step angle are unknown. UART routing and
 communication, current limit, input microstep subdivision and powered
 motion remain unverified. The owner prefers to leave the motor connected.
 With the current and enable behavior verified, mark the unloaded shaft and
-try the 100-pulse jog in each DIR setting from **Setup → X motor test**.
+try the 100-pulse jog in each DIR setting from **Feeder 1 → Stepper**.
 On Enable, verify that X stays inactive during the UART exchange, enables
 only after write confirmation, and stays inactive if the UART link is
 unavailable. Record the observed VREF, current and UART result. The
-firmware requests 16/32 for both run and hold.
+firmware requests the saved value for both run and hold, with a default
+of 16/32 of the carrier’s reference limit.
 Record observed travel and whether the motor holds after Enable and jog
 completion. Check that Disable, Stop + disable and Back release the motor.
-Once the pulse count per shaft turn is calibrated, repeat with one full turn.
+For the settings check, save different current and jog values for two
+feeders, wait for the verified SD save, power-cycle and record the restored
+values. Check that both drivers start disabled. TODO: verify on hardware.
 
 ### Reported Y STEP frequency
 

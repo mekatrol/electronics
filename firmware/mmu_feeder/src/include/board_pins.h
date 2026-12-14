@@ -40,6 +40,13 @@ enum {
    * TODO: verify on hardware with the TMC2209 V1.2 installed.
    */
   BOARD_X_DRIVER_UART_PIN = LPC_PIN(1u, 10u),
+  /* Dedicated single-wire driver UART routes for the remaining sockets.
+   * TODO: verify on hardware with the correct UART jumpers installed.
+   */
+  BOARD_Y_DRIVER_UART_PIN = LPC_PIN(1u, 9u),
+  BOARD_Z_DRIVER_UART_PIN = LPC_PIN(1u, 8u),
+  BOARD_E0_DRIVER_UART_PIN = LPC_PIN(1u, 4u),
+  BOARD_E1_DRIVER_UART_PIN = LPC_PIN(1u, 1u),
   BOARD_Y_STEP_PIN = LPC_PIN(0u, 19u),
   BOARD_Y_DIR_PIN = LPC_PIN(0u, 20u),
   BOARD_Y_ENABLE_PIN = LPC_PIN(2u, 8u),

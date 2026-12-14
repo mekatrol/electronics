@@ -13,16 +13,31 @@ enum {
   CHANNEL_MATERIAL, /* Open the material editor for the selected channel. */
   CHANNEL_COLOR,    /* Open the filament color editor. */
   CHANNEL_SENSOR,   /* Open the sensor diagnostic view. */
+  CHANNEL_STEPPER,  /* Open bench controls for the selected channel. */
   CHANNEL_BACK,     /* Return home. */
+  CHANNEL_VISIBLE_ROWS = 6u, /* Leave the bottom page for SD status. */
 };
 
 /* Setup options are ordered for navigation and index the setup labels. */
 enum {
   SETUP_INITIALIZE_SD, /* Ask for confirmation before resetting settings. */
   SETUP_BACKLIGHT,     /* Preview and choose a panel backlight color. */
-  SETUP_SCOPE_Y,       /* Open the signal-only Y timing controls. */
-  SETUP_MOTOR_X,       /* Open the powered X bench controls. */
   SETUP_BACK,          /* Return home. */
+};
+
+/* Six rows fit between the title and the SD status page. */
+enum {
+  STEPPER_BACK,
+  STEPPER_ENABLE,
+  STEPPER_CURRENT,
+  STEPPER_JOG_COUNT,
+  STEPPER_JOG_LOW,
+  STEPPER_JOG_HIGH,
+  STEPPER_SCOPE, /* Y-only entry for the existing continuous signal test. */
+  STEPPER_VISIBLE_ROWS = 6u, /* Keep the bottom page available for SD. */
+  STEPPER_SCOPE_FEEDER = 1u, /* Feeder 2 is wired to the Y socket. */
+  STEPPER_DECIMAL_BASE = 10u, /* Display motor values in decimal. */
+  STEPPER_DECIMAL_FIRST_PLACE = 1000u, /* Largest place in 2000 pulses. */
 };
 
 /* Scope rows use a single Start/Stop toggle and a separate direction choice. */
@@ -30,18 +45,6 @@ enum {
   SCOPE_Y_BACK,
   SCOPE_Y_DIRECTION,
   SCOPE_Y_TOGGLE,
-};
-
-/* X test rows and inclusive range for editing move units. */
-enum {
-  MOTOR_X_BACK,
-  MOTOR_X_ENABLE,
-  MOTOR_X_DIRECTION,
-  MOTOR_X_COUNT,
-  MOTOR_X_MOVE,
-  MOTOR_X_STATUS_PAGE = MOTOR_X_MOVE + 2u, /* Status below the last control. */
-  MOTOR_X_FIRST_COUNT = 1u, /* Start with the shortest move. */
-  MOTOR_X_LAST_COUNT = 9u, /* Keep the bench count range small to select. */
 };
 
 enum {
@@ -73,8 +76,6 @@ static const char cancel_label[] = "Cancel";
 static const char return_hint[] = "Press to go back";
 static const char save_hint[] = "Press to save";
 static const char setup_title[] = "Setup";
-static const char scope_y_title[] = "Y scope test";
-static const char motor_x_title[] = "X motor test";
 static const char feeder_title_prefix[] = "Feeder ";
 static const char sd_reset_prompt[] = "Reset all settings?";
 static const char sd_reset_label[] = "Reset and save";
@@ -86,46 +87,40 @@ static const char *const options[] = {
     [CHANNEL_MATERIAL] = "Material type",
     [CHANNEL_COLOR] = "Material color",
     [CHANNEL_SENSOR] = "Sensor",
+    [CHANNEL_STEPPER] = "Stepper",
     [CHANNEL_BACK] = back_label,
 };
 static const char *const setup_options[] = {
     [SETUP_INITIALIZE_SD] = "Initialise SD card",
     [SETUP_BACKLIGHT] = "Backlight color",
-    [SETUP_SCOPE_Y] = scope_y_title,
-    [SETUP_MOTOR_X] = motor_x_title,
     [SETUP_BACK] = back_label,
 };
+/* Electrical DIR labels stay meaningful before shaft direction is measured.
+ * Current displays the exact fraction of the carrier's VREF limit.
+ */
+static const char scope_y_title[] = "Y scope test";
 /* Scope labels describe electrical DIR and the action available now. */
 static const char scope_dir_low[] = "DIR low";
 static const char scope_dir_high[] = "DIR high";
 static const char scope_start[] = "Start";
 static const char scope_stop[] = "Stop (running)";
 
-/* Bench labels show commanded enable and timer activity. The turn captions
- * index the one-based turn count after subtracting the minimum.
- */
-static const char x_enable_label[] = "Enable";
-static const char x_disable_label[] = "Disable";
-static const char x_move_label[] = "Run turns";
-static const char x_jog_label[] = "Jog";
-static const char x_stop_label[] = "Stop + disable";
-static const char x_rejected_label[] = "X request refused";
-static const char x_configuring_label[] = "Setting current";
-static const char x_uart_failed_label[] = "X driver UART error";
-static const char x_running_label[] = "Moving";
-static const char x_edit_label[] = "Turn knob to set";
-static const char x_enabled_label[] = "Enabled";
-static const char x_disabled_label[] = "Disabled";
-static const char *const x_turn_labels[] = {
-    "Turns: 1", "Turns: 2", "Turns: 3", "Turns: 4", "Turns: 5",
-    "Turns: 6", "Turns: 7", "Turns: 8", "Turns: 9",
-};
-
-/* Uncalibrated movement labels use groups of 100 STEP pulses. */
-static const char *const x_step_labels[] = {
-    "Pulses: 100", "Pulses: 200", "Pulses: 300", "Pulses: 400", "Pulses: 500",
-    "Pulses: 600", "Pulses: 700", "Pulses: 800", "Pulses: 900",
-};
+static const char motor_enable[] = "Enable";
+static const char motor_disable[] = "Disable";
+static const char motor_stop[] = "Stop + disable";
+static const char motor_jog_low[] = "Jog DIR low";
+static const char motor_jog_high[] = "Jog DIR high";
+static const char motor_current[] = "Max current ";
+static const char motor_pulses[] = "Jog steps ";
+static const char motor_unverified[] = "Driver unverified";
+static const char motor_rejected[] = "Request refused";
+static const char motor_configuring[] = "Setting current";
+static const char motor_uart_failed[] = "Driver UART error";
+static const char motor_running[] = "Moving";
+static const char motor_edit[] = "Turn, press to save";
+static const char motor_enabled[] = "Enabled";
+static const char motor_disabled[] = "Stepper disabled";
+static const char motor_disable_to_edit[] = "Disable to edit";
 
 /* Backlight captions follow the order of the saved color enum. */
 static const char *const backlight_colors[FEEDER_BACKLIGHT_COUNT] = {
@@ -177,15 +172,24 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
       /* Cycle through Back, direction and the Start/Stop toggle. */
       ui->value = move(ui->value, SCOPE_Y_BACK, SCOPE_Y_TOGGLE, forward);
       break;
-    case FEEDER_UI_MOTOR_X:
-      /* A click enters or leaves count editing. Otherwise a knob turn
-       * navigates the rows, including during a move.
-       */
-      if (ui->x_edit_count) {
-        ui->x_count = move(ui->x_count, MOTOR_X_FIRST_COUNT,
-                           MOTOR_X_LAST_COUNT, forward);
+    case FEEDER_UI_STEPPER:
+      /* Rotate through rows, or adjust a pending value inside its range. */
+      if (!ui->stepper_editing) {
+        uint8_t const last = ui->channel == STEPPER_SCOPE_FEEDER
+                                 ? STEPPER_SCOPE : STEPPER_JOG_HIGH;
+        ui->value = move(ui->value, STEPPER_BACK, last, forward);
       } else {
-        ui->value = move(ui->value, MOTOR_X_BACK, MOTOR_X_MOVE, forward);
+        /* Clamp setting edits at the endpoints. A backward turn at the
+         * shortest jog must keep that distance instead of selecting 2000.
+         */
+        bool const current = ui->value == STEPPER_CURRENT;
+        uint8_t const first = current ? FEEDER_CURRENT_MIN : FEEDER_JOG_MIN;
+        uint8_t const last = current ? FEEDER_CURRENT_MAX : FEEDER_JOG_MAX;
+        if (forward && ui->stepper_preview < last) {
+          ++ui->stepper_preview;
+        } else if (!forward && ui->stepper_preview > first) {
+          --ui->stepper_preview;
+        }
       }
       break;
     case FEEDER_UI_BACKLIGHT:
@@ -222,24 +226,13 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       return FEEDER_UI_NO_CHANGE;
     case FEEDER_UI_SETUP:
       /* Setup can return home, open a preview at the current backlight color
-       * or open a reset prompt or scope controls with the safe choice selected.
+       * or open the reset prompt with Cancel selected.
        */
       if (ui->option == SETUP_BACK) {
         ui->screen = FEEDER_UI_HOME;
       } else if (ui->option == SETUP_BACKLIGHT) {
         ui->value = ui->controller->backlight;
         ui->screen = FEEDER_UI_BACKLIGHT;
-      } else if (ui->option == SETUP_SCOPE_Y) {
-        ui->value = SCOPE_Y_BACK;
-        ui->screen = FEEDER_UI_SCOPE_Y;
-      } else if (ui->option == SETUP_MOTOR_X) {
-        /* Enter at Back with the smallest count selected and no power action. */
-        ui->value = MOTOR_X_BACK;
-        ui->x_count = MOTOR_X_FIRST_COUNT;
-        ui->x_edit_count = false;
-        ui->x_rejected = false;
-        ui->x_uart_failed = false;
-        ui->screen = FEEDER_UI_MOTOR_X;
       } else {
         ui->value = UI_SD_CANCEL;
         ui->screen = FEEDER_UI_SD_CONFIRM;
@@ -250,7 +243,8 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
        * its screen. The panel ignores cancellation when it owns no run.
        */
       if (ui->value == SCOPE_Y_BACK) {
-        ui->screen = FEEDER_UI_SETUP;
+        ui->screen = FEEDER_UI_STEPPER;
+        ui->value = STEPPER_SCOPE;
         return FEEDER_UI_SCOPE_STOP;
       }
       /* Keep DIR steady throughout a run. Select the next direction while
@@ -266,33 +260,59 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
         return FEEDER_UI_SCOPE_STOP;
       }
       return ui->scope_dir_high ? FEEDER_UI_SCOPE_Y_HIGH : FEEDER_UI_SCOPE_Y_LOW;
-    case FEEDER_UI_MOTOR_X:
-      /* Back releases the motor. Enable and Run both offer a way to
-       * disable an active move. Direction and count edits apply while idle.
+    case FEEDER_UI_STEPPER: {
+      feeder_stepper_settings_t *motor = &ui->controller->stepper[ui->channel];
+      /* Clear transient errors on the next click. Back releases the driver
+       * and preserves the Stepper highlight in the parent menu.
        */
-      ui->x_rejected = false;
-      ui->x_uart_failed = false;
+      ui->stepper_rejected = false;
+      ui->stepper_uart_failed = false;
       switch (ui->value) {
-        case MOTOR_X_BACK:
-          ui->screen = FEEDER_UI_SETUP;
-          return FEEDER_UI_X_DISABLE;
-        case MOTOR_X_ENABLE:
-          return ui->x_enabled || ui->x_configuring ? FEEDER_UI_X_DISABLE
-                                                   : FEEDER_UI_X_ENABLE;
-        case MOTOR_X_DIRECTION:
-          if (!ui->x_running) {
-            ui->x_dir_high = !ui->x_dir_high;
+        case STEPPER_BACK:
+          ui->screen = FEEDER_UI_MENU;
+          return FEEDER_UI_STEPPER_DISABLE;
+        case STEPPER_ENABLE:
+          return ui->stepper_enabled || ui->stepper_configuring
+                     ? FEEDER_UI_STEPPER_DISABLE : FEEDER_UI_STEPPER_ENABLE;
+        case STEPPER_CURRENT:
+        case STEPPER_JOG_COUNT: {
+          /* Freeze edits during motion. Change current only with the hold
+           * released so the saved scale corresponds to the next enable.
+           */
+          if (ui->stepper_running || ui->stepper_configuring ||
+              (ui->value == STEPPER_CURRENT && ui->stepper_enabled)) {
+            break;
+          }
+          uint8_t *setting = ui->value == STEPPER_CURRENT ? &motor->current : &motor->jog;
+          if (!ui->stepper_editing) {
+            ui->stepper_preview = *setting;
+            ui->stepper_editing = true;
+          } else {
+            /* Commit on the second click and skip a redundant card write. */
+            ui->stepper_editing = false;
+            if (*setting != ui->stepper_preview) {
+              *setting = ui->stepper_preview;
+              return FEEDER_UI_SAVE;
+            }
           }
           break;
-        case MOTOR_X_COUNT:
-          if (!ui->x_running) {
-            ui->x_edit_count = !ui->x_edit_count;
+        }
+        case STEPPER_SCOPE:
+          /* Enter at Back with the motor released before the signal test. */
+          ui->screen = FEEDER_UI_SCOPE_Y;
+          ui->value = SCOPE_Y_BACK;
+          return FEEDER_UI_STEPPER_DISABLE;
+        case STEPPER_JOG_LOW:
+        case STEPPER_JOG_HIGH:
+          /* Either jog row doubles as Stop while the timer is active. */
+          if (ui->stepper_running) {
+            return FEEDER_UI_STEPPER_DISABLE;
           }
-          break;
-        case MOTOR_X_MOVE:
-          return ui->x_running ? FEEDER_UI_X_DISABLE : FEEDER_UI_X_MOVE;
+          return ui->value == STEPPER_JOG_HIGH ? FEEDER_UI_STEPPER_JOG_HIGH
+                                               : FEEDER_UI_STEPPER_JOG_LOW;
       }
       return FEEDER_UI_NO_CHANGE;
+    }
     /* Return to Setup and persist a color only if the user selected a real
      * color.
      */
@@ -356,11 +376,37 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
     case CHANNEL_SENSOR:
       ui->screen = FEEDER_UI_SENSOR;
       break;
+    case CHANNEL_STEPPER:
+      /* Enter at Back. Opening the menu never requests motor power. */
+      ui->value = STEPPER_BACK;
+      ui->stepper_editing = false;
+      ui->stepper_rejected = false;
+      ui->stepper_uart_failed = false;
+      ui->screen = FEEDER_UI_STEPPER;
+      break;
     case CHANNEL_BACK:
       ui->screen = FEEDER_UI_HOME;
       break;
   }
   return FEEDER_UI_NO_CHANGE;
+}
+
+/* Append a decimal value without pulling formatted I/O into firmware.
+ * The caller reserves space for up to four digits and a terminator.
+ */
+static char *motor_decimal(char *out, uint16_t value) {
+  /* Skip leading zeroes and always emit the units digit. */
+  bool started = false;
+  for (uint16_t place = STEPPER_DECIMAL_FIRST_PLACE; place != 0u;
+       place /= STEPPER_DECIMAL_BASE) {
+    if (value >= place || place == 1u || started) {
+      *out++ = (char)('0' + value / place);
+      value %= place;
+      started = true;
+    }
+  }
+  *out = '\0';
+  return out;
 }
 
 bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
@@ -377,8 +423,8 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
    * displays the screen title.
    */
   line[0] = '\0';
-  if (page == UI_TITLE_PAGE && ui->screen != FEEDER_UI_SCOPE_Y &&
-      ui->screen != FEEDER_UI_MOTOR_X) {
+  if (page == UI_TITLE_PAGE && ui->screen != FEEDER_UI_STEPPER &&
+      ui->screen != FEEDER_UI_SCOPE_Y) {
     if (ui->screen == FEEDER_UI_SETUP || ui->screen == FEEDER_UI_SD_CONFIRM ||
         ui->screen == FEEDER_UI_BACKLIGHT) {
       /* Copy the fixed title including its terminator. */
@@ -401,9 +447,14 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
    */
   const char *label;
   bool selected = false;
-  if (ui->screen == FEEDER_UI_MENU && page <= CHANNEL_BACK + UI_FIRST_CONTENT_PAGE) {
-    label = options[page - UI_FIRST_CONTENT_PAGE];
-    selected = page == ui->option + UI_FIRST_CONTENT_PAGE;
+  if (ui->screen == FEEDER_UI_MENU && page <= CHANNEL_VISIBLE_ROWS) {
+    /* Scroll by one row when Back is highlighted so all seven entries
+     * remain reachable on the six content pages above SD status.
+     */
+    uint8_t const first = ui->option == CHANNEL_BACK ? CHANNEL_UNLOAD : CHANNEL_LOAD;
+    uint8_t const entry = first + page - UI_FIRST_CONTENT_PAGE;
+    label = options[entry];
+    selected = entry == ui->option;
   } else if (ui->screen == FEEDER_UI_SENSOR) {
     switch (page) {
       case UI_FIRST_CONTENT_PAGE: label = options[CHANNEL_SENSOR]; break;
@@ -432,50 +483,81 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
       default: return false;
     }
     selected = page == ui->value + UI_FIRST_CONTENT_PAGE;
-  } else if (ui->screen == FEEDER_UI_MOTOR_X) {
-    /* Display the timer and enable state, or acknowledge a rejected request
-     * so a failed click is visible on the panel.
+  } else if (ui->screen == FEEDER_UI_STEPPER) {
+    uint16_t numeric_value = 0u; /* Nonzero for either parameter row. */
+    /* Scroll one row when the Y-only scope entry is highlighted. Keep the
+     * title fixed and translate each visible content page to its row.
      */
-    switch (page) {
-      case UI_TITLE_PAGE: label = motor_x_title; break;
-      case MOTOR_X_BACK + UI_FIRST_CONTENT_PAGE: label = back_label; break;
-      case MOTOR_X_ENABLE + UI_FIRST_CONTENT_PAGE:
-        /* A second click during setup cancels before the driver enables. */
-        label = ui->x_enabled || ui->x_configuring ? x_disable_label
-                                                   : x_enable_label;
-        break;
-      case MOTOR_X_DIRECTION + UI_FIRST_CONTENT_PAGE:
-        label = ui->x_dir_high ? scope_dir_high : scope_dir_low;
-        break;
-      case MOTOR_X_COUNT + UI_FIRST_CONTENT_PAGE:
-        label = (ui->x_calibrated ? x_turn_labels : x_step_labels)
-                    [ui->x_count - MOTOR_X_FIRST_COUNT];
-        break;
-      case MOTOR_X_MOVE + UI_FIRST_CONTENT_PAGE:
-        label = ui->x_calibrated ? x_move_label : x_jog_label;
-        if (ui->x_running) {
-          label = x_stop_label;
+    uint8_t const first = ui->value == STEPPER_SCOPE ? STEPPER_ENABLE : STEPPER_BACK;
+    if (page != UI_TITLE_PAGE && page > STEPPER_VISIBLE_ROWS) {
+      return false;
+    }
+    uint8_t const row_page = page == UI_TITLE_PAGE ? page : page + first;
+    switch (row_page) {
+      case UI_TITLE_PAGE:
+        /* Keep the operator informed while reserving the bottom page for SD. */
+        if (ui->stepper_editing) {
+          label = motor_edit;
+        } else if (!ui->stepper_supported) {
+          label = motor_unverified;
+        } else if (ui->stepper_configuring) {
+          label = motor_configuring;
+        } else if (ui->stepper_uart_failed) {
+          label = motor_uart_failed;
+        } else if (ui->stepper_rejected) {
+          label = motor_rejected;
+        } else if (ui->stepper_running) {
+          label = motor_running;
+        } else if (ui->stepper_enabled) {
+          label = ui->value == STEPPER_CURRENT ? motor_disable_to_edit : motor_enabled;
+        } else {
+          label = motor_disabled;
         }
         break;
-      case MOTOR_X_STATUS_PAGE:
-        label = x_disabled_label;
-        if (ui->x_edit_count) {
-          label = x_edit_label;
-        } else if (ui->x_configuring) {
-          label = x_configuring_label;
-        } else if (ui->x_uart_failed) {
-          label = x_uart_failed_label;
-        } else if (ui->x_rejected) {
-          label = x_rejected_label;
-        } else if (ui->x_running) {
-          label = x_running_label;
-        } else if (ui->x_enabled) {
-          label = x_enabled_label;
-        }
+      case STEPPER_BACK + UI_FIRST_CONTENT_PAGE: label = back_label; break;
+      case STEPPER_ENABLE + UI_FIRST_CONTENT_PAGE:
+        label = ui->stepper_enabled || ui->stepper_configuring
+                    ? motor_disable : motor_enable;
         break;
+      case STEPPER_CURRENT + UI_FIRST_CONTENT_PAGE:
+        label = motor_current;
+        numeric_value = ui->stepper_editing && ui->value == STEPPER_CURRENT
+                            ? ui->stepper_preview :
+                              ui->controller->stepper[ui->channel].current;
+        break;
+      case STEPPER_JOG_COUNT + UI_FIRST_CONTENT_PAGE:
+        label = motor_pulses;
+        numeric_value = ui->stepper_editing && ui->value == STEPPER_JOG_COUNT
+                            ? ui->stepper_preview :
+                              ui->controller->stepper[ui->channel].jog;
+        numeric_value *= FEEDER_JOG_PULSES_PER_UNIT;
+        break;
+      case STEPPER_JOG_LOW + UI_FIRST_CONTENT_PAGE:
+        label = ui->stepper_running ? motor_stop : motor_jog_low;
+        break;
+      case STEPPER_JOG_HIGH + UI_FIRST_CONTENT_PAGE:
+        label = ui->stepper_running ? motor_stop : motor_jog_high;
+        break;
+      case STEPPER_SCOPE + UI_FIRST_CONTENT_PAGE: label = scope_y_title; break;
       default: return false;
     }
-    selected = page == ui->value + UI_FIRST_CONTENT_PAGE;
+    selected = row_page == ui->value + UI_FIRST_CONTENT_PAGE;
+
+    /* Render the two short numeric rows in place. The fixed prefixes,
+     * four-digit pulse count and current fraction fit within 21 columns.
+     */
+    if (numeric_value != 0u) {
+      char *out = line;
+      while (*label != '\0') {
+        *out++ = *label++;
+      }
+      out = motor_decimal(out, numeric_value);
+      if (row_page == STEPPER_CURRENT + UI_FIRST_CONTENT_PAGE) {
+        *out++ = '/';
+        motor_decimal(out, FEEDER_CURRENT_DIVISOR);
+      }
+      return selected;
+    }
   } else if (ui->screen == FEEDER_UI_SD_CONFIRM) {
     switch (page) {
       case UI_FIRST_CONTENT_PAGE: label = sd_reset_prompt; break;

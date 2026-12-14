@@ -275,6 +275,8 @@ static void test_panel(void) {
     assert(controller.filament[i].presence == FEEDER_FILAMENT_UNLOADED);
     assert(controller.filament[i].material == FEEDER_MATERIAL_PLA);
     assert(controller.filament[i].color == FEEDER_COLOR_BLACK);
+    assert(controller.stepper[i].current == FEEDER_CURRENT_DEFAULT);
+    assert(controller.stepper[i].jog == FEEDER_JOG_MIN);
   }
 
   /* Allow the legacy file to load and verify that it supplies spool data
@@ -287,6 +289,9 @@ static void test_panel(void) {
   assert(controller.filament[4].material == FEEDER_MATERIAL_PETG);
   assert(controller.filament[4].color == FEEDER_COLOR_ORANGE);
   assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
+  /* Legacy records leave the newly introduced motor fields at defaults. */
+  assert(controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
+  assert(controller.stepper[4].jog == FEEDER_JOG_MIN);
 
   /* Verify wraparound through Setup and enter the last feeder's menu and
    * Sensor page. A turn in the Sensor view must leave the selected channel
@@ -306,6 +311,9 @@ static void test_panel(void) {
   assert(feeder_ui_line(&ui, 6, line));
   assert(strcmp(line, "Back") == 0);
   feeder_ui_move(&ui, false);
+  assert(feeder_ui_line(&ui, 6, line));
+  assert(strcmp(line, "Stepper") == 0);
+  feeder_ui_move(&ui, false);
   assert(feeder_ui_line(&ui, 5, line));
   assert(strcmp(line, "Sensor") == 0);
   assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
@@ -315,6 +323,7 @@ static void test_panel(void) {
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
   assert(feeder_ui_line(&ui, 5, line));
+  feeder_ui_move(&ui, true);
   feeder_ui_move(&ui, true);
   feeder_ui_move(&ui, true);
   feeder_ui_move(&ui, true);
@@ -339,14 +348,28 @@ static void test_panel(void) {
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui));
 
-  /* Save the edited values and confirm the record upgrades to version two.
+  /* Save the edited values and confirm the record upgrades to version three.
    * Repeated service while busy must avoid duplicate writes.
    */
   controller.backlight = FEEDER_BACKLIGHT_CYAN;
+  /* Different settings on both ends of the array verify per-feeder layout. */
+  controller.stepper[0].current = FEEDER_CURRENT_MIN;
+  controller.stepper[4].current = 8u;
+  controller.stepper[4].jog = FEEDER_JOG_MAX;
   feeder_settings_changed();
   feeder_settings_service(&controller);
   assert(writes == 1u);
-  assert(settings_sector[3] == 2u);
+  enum {
+    TEST_VERSION_OFFSET = 3u, /* Version byte follows MMU signature. */
+    TEST_MOTOR_ONE_OFFSET = 20u, /* First current byte after the backlight. */
+    TEST_MOTOR_FIVE_OFFSET = 28u, /* Fifth current byte at two bytes per feeder. */
+    TEST_MOTOR_JOG_FIELD = 1u, /* Jog byte follows the current byte. */
+  };
+  assert(settings_sector[TEST_VERSION_OFFSET] == 3u);
+  assert(settings_sector[TEST_MOTOR_ONE_OFFSET] == FEEDER_CURRENT_MIN);
+  assert(settings_sector[TEST_MOTOR_ONE_OFFSET + TEST_MOTOR_JOG_FIELD] == FEEDER_JOG_MIN);
+  assert(settings_sector[TEST_MOTOR_FIVE_OFFSET] == 8u);
+  assert(settings_sector[TEST_MOTOR_FIVE_OFFSET + TEST_MOTOR_JOG_FIELD] == FEEDER_JOG_MAX);
   assert(settings_sector[19] == FEEDER_BACKLIGHT_CYAN);
   assert(settings_sector[16] == FEEDER_FILAMENT_LOADED);
   assert(settings_sector[17] == FEEDER_MATERIAL_PLA);
@@ -462,6 +485,10 @@ static void test_panel(void) {
   assert(controller.filament[4].color == FEEDER_COLOR_BLACK);
   assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
   assert(settings_sector[19] == FEEDER_BACKLIGHT_WHITE);
+  assert(controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
+  assert(controller.stepper[4].jog == FEEDER_JOG_MIN);
+  assert(settings_sector[TEST_MOTOR_FIVE_OFFSET] == FEEDER_CURRENT_DEFAULT);
+  assert(settings_sector[TEST_MOTOR_FIVE_OFFSET + TEST_MOTOR_JOG_FIELD] == FEEDER_JOG_MIN);
 
   /* Switch to a FAT32 fixture with two FAT copies and one unrelated file.
    * Reserve cluster two for the root and prepare valid FSInfo signatures.
@@ -585,99 +612,125 @@ int main(void) {
   assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_RED);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
   feeder_ui_move(&panel_ui, true);
-  /* Enter the scope menu at Back, select a direction and check that both
-   * states of the toggle use the same row. Simulate timer state updates
-   * from the panel adapter to exercise the running label and stop action.
+  /* Setup ends at Back. Every feeder opens its own Stepper menu with
+   * the same navigation and a safe default selection.
    */
   assert(feeder_ui_line(&panel_ui, 3u, setup_line));
-  assert(strcmp(setup_line, "Y scope test") == 0);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
-  assert(panel_ui.screen == FEEDER_UI_SCOPE_Y);
-  assert(feeder_ui_line(&panel_ui, 1u, setup_line));
   assert(strcmp(setup_line, "Back") == 0);
-  feeder_ui_move(&panel_ui, true);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
-  assert(feeder_ui_line(&panel_ui, 2u, setup_line));
-  assert(strcmp(setup_line, "DIR high") == 0);
-  feeder_ui_move(&panel_ui, true);
-  assert(feeder_ui_line(&panel_ui, 3u, setup_line));
-  assert(strcmp(setup_line, "Start") == 0);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SCOPE_Y_HIGH);
-  panel_ui.scope_running = true;
-  assert(feeder_ui_line(&panel_ui, 3u, setup_line));
-  assert(strcmp(setup_line, "Stop (running)") == 0);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SCOPE_STOP);
-  assert(panel_ui.screen == FEEDER_UI_SCOPE_Y);
-
-  /* Back must request a stop even when used instead of the toggle. Keep
-   * the simulated run active to exercise that exit path independently.
-   */
-  feeder_ui_move(&panel_ui, true);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SCOPE_STOP);
-  assert(panel_ui.screen == FEEDER_UI_SETUP);
-  assert(feeder_ui_line(&panel_ui, 3u, setup_line));
-  feeder_ui_move(&panel_ui, true);
-
-  /* The X menu starts at Back and shows X disabled. Exercise
-   * explicit enable, direction, whole-turn editing, run and cancellation
-   * with simulated driver/timer state and no hardware access.
-   */
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
-  assert(panel_ui.screen == FEEDER_UI_MOTOR_X);
-  assert(feeder_ui_line(&panel_ui, 1u, setup_line));
-  assert(strcmp(setup_line, "Back") == 0);
-  assert(!feeder_ui_line(&panel_ui, 6u, setup_line));
-  assert(strcmp(setup_line, "Disabled") == 0);
-  feeder_ui_move(&panel_ui, true);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_X_ENABLE);
-  /* The adapter sets the pending flag while current is being programmed.
-   * A second click on Enable's row should cancel that pending operation.
-   */
-  panel_ui.x_configuring = true;
-  assert(!feeder_ui_line(&panel_ui, 6u, setup_line));
-  assert(strcmp(setup_line, "Setting current") == 0);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_X_DISABLE);
-  panel_ui.x_configuring = false;
-  panel_ui.x_uart_failed = true;
-  assert(!feeder_ui_line(&panel_ui, 6u, setup_line));
-  assert(strcmp(setup_line, "X driver UART error") == 0);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_X_ENABLE);
-  /* Simulate the timer already being in use when enable is requested. */
-  panel_ui.x_rejected = true;
-  assert(!feeder_ui_line(&panel_ui, 6u, setup_line));
-  assert(strcmp(setup_line, "X request refused") == 0);
-  panel_ui.x_rejected = false;
-  panel_ui.x_enabled = true;
-  assert(feeder_ui_line(&panel_ui, 2u, setup_line));
-  assert(strcmp(setup_line, "Disable") == 0);
-  feeder_ui_move(&panel_ui, true);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
-  assert(panel_ui.x_dir_high);
-  feeder_ui_move(&panel_ui, true);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
-  feeder_ui_move(&panel_ui, true);
-  assert(panel_ui.x_count == 2u);
-  /* The same selection displays pulses until shaft travel is calibrated. */
-  assert(feeder_ui_line(&panel_ui, 4u, setup_line));
-  assert(strcmp(setup_line, "Pulses: 200") == 0);
-  panel_ui.x_calibrated = true;
-  assert(feeder_ui_line(&panel_ui, 4u, setup_line));
-  assert(strcmp(setup_line, "Turns: 2") == 0);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
-  feeder_ui_move(&panel_ui, true);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_X_MOVE);
-  panel_ui.x_running = true;
-  assert(feeder_ui_line(&panel_ui, 5u, setup_line));
-  assert(strcmp(setup_line, "Stop + disable") == 0);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_X_DISABLE);
-  /* Back also releases X if the user leaves without clicking Stop. */
-  feeder_ui_move(&panel_ui, true);
-  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_X_DISABLE);
-  assert(panel_ui.screen == FEEDER_UI_SETUP);
-  feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(panel_ui.screen == FEEDER_UI_HOME);
-  assert(panel_ui.channel == FEEDER_CHANNEL_COUNT);
+  feeder_settings_defaults(&menu_controller);
+  for (uint8_t channel = 0; channel < FEEDER_CHANNEL_COUNT; ++channel) {
+    panel_ui.channel = channel;
+    assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+    feeder_ui_move(&panel_ui, false);
+    feeder_ui_move(&panel_ui, false);
+    assert(feeder_ui_line(&panel_ui, 6u, setup_line));
+    assert(strcmp(setup_line, "Stepper") == 0);
+    assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+    assert(panel_ui.screen == FEEDER_UI_STEPPER);
+    assert(feeder_ui_line(&panel_ui, 1u, setup_line));
+    assert(strcmp(setup_line, "Back") == 0);
+
+    /* Returning to the feeder preserves both the channel and the Stepper
+     * highlight. Stay inside the last feeder to exercise its controls.
+     */
+    if (channel + 1u < FEEDER_CHANNEL_COUNT) {
+      assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
+      assert(panel_ui.channel == channel);
+      assert(panel_ui.screen == FEEDER_UI_MENU);
+      assert(feeder_ui_line(&panel_ui, 6u, setup_line));
+      feeder_ui_move(&panel_ui, true);
+      assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+      assert(panel_ui.screen == FEEDER_UI_HOME);
+    }
+  }
+
+  /* Simulate the adapter's current-programming state and cancel it without
+   * delivering an enable. Unqualified hardware has a visible status.
+   */
+  assert(!feeder_ui_line(&panel_ui, 0u, setup_line));
+  assert(strcmp(setup_line, "Driver unverified") == 0);
+  panel_ui.stepper_supported = true;
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_ENABLE);
+  panel_ui.stepper_configuring = true;
+  assert(!feeder_ui_line(&panel_ui, 0u, setup_line));
+  assert(strcmp(setup_line, "Setting current") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
+  panel_ui.stepper_configuring = false;
+  panel_ui.stepper_uart_failed = true;
+  assert(!feeder_ui_line(&panel_ui, 0u, setup_line));
+  assert(strcmp(setup_line, "Driver UART error") == 0);
+
+  /* Current previews stay out of the controller until clicked. A held
+   * driver cannot accept a new current until it is disabled.
+   */
+  feeder_ui_move(&panel_ui, true);
+  panel_ui.stepper_enabled = true;
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(!panel_ui.stepper_editing);
+  panel_ui.stepper_enabled = false;
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_move(&panel_ui, false);
+  assert(feeder_ui_line(&panel_ui, 3u, setup_line));
+  assert(strcmp(setup_line, "Max current 15/32") == 0);
+  assert(menu_controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
+  assert(menu_controller.stepper[4].current == FEEDER_CURRENT_DEFAULT - 1u);
+  assert(menu_controller.stepper[0].current == FEEDER_CURRENT_DEFAULT);
+
+  /* Check that knob turns stop at the two jog limits, then verify each
+   * jog row's electrical direction and the stop action.
+   */
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_move(&panel_ui, false);
+  assert(feeder_ui_line(&panel_ui, 4u, setup_line));
+  assert(strcmp(setup_line, "Jog steps 100") == 0);
+  for (uint8_t jog = FEEDER_JOG_MIN; jog <= FEEDER_JOG_MAX; ++jog) {
+    feeder_ui_move(&panel_ui, true);
+  }
+  assert(feeder_ui_line(&panel_ui, 4u, setup_line));
+  assert(strcmp(setup_line, "Jog steps 2000") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
+  assert(menu_controller.stepper[4].jog == FEEDER_JOG_MAX);
+  assert(menu_controller.stepper[0].jog == FEEDER_JOG_MIN);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_JOG_LOW);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_JOG_HIGH);
+  panel_ui.stepper_running = true;
+  assert(feeder_ui_line(&panel_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "Stop + disable") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
+  assert(panel_ui.screen == FEEDER_UI_MENU && panel_ui.channel == 4u);
+  /* The relocated Y-only diagnostic retains direction selection and
+   * cancellation when leaving the scope screen.
+   */
+  feeder_ui_t scope_ui = {.controller = &menu_controller, .channel = 1u};
+  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_move(&scope_ui, false);
+  feeder_ui_move(&scope_ui, false);
+  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_move(&scope_ui, false);
+  assert(feeder_ui_line(&scope_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "Y scope test") == 0);
+  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_STEPPER_DISABLE);
+  assert(scope_ui.screen == FEEDER_UI_SCOPE_Y);
+  feeder_ui_move(&scope_ui, true);
+  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_move(&scope_ui, true);
+  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_SCOPE_Y_HIGH);
+  scope_ui.scope_running = true;
+  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_SCOPE_STOP);
+  feeder_ui_move(&scope_ui, true);
+  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_SCOPE_STOP);
+  assert(scope_ui.screen == FEEDER_UI_STEPPER);
+  assert(feeder_ui_line(&scope_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "Y scope test") == 0);
   test_panel();
   feeder_controller_t controller = {0};
   unsigned calls = 0;

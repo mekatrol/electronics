@@ -12,13 +12,20 @@
 #include "feeder_ui.h"
 #include "gpio.h"
 #include "stepper.h"
-#include "tmc2209_x.h"
+#include "tmc2209.h"
 
 static encoder_t encoder;
 static feeder_ui_t ui;
 static uint8_t page;
 
 enum { BACKLIGHT_LEVEL = 64u };
+
+/* Feeder order follows the physical socket labels on the SKR board. Keep
+ * the translation explicit so the UI never uses Setup as a socket index.
+ */
+static const stepper_channel_t feeder_sockets[FEEDER_CHANNEL_COUNT] = {
+    STEPPER_X, STEPPER_Y, STEPPER_Z, STEPPER_E0, STEPPER_E1,
+};
 /* Map each menu color to red, green and blue intensities. Values are per
  * component in the LED's 0 to 255 range.
  */
@@ -62,32 +69,36 @@ void feeder_panel_initialize(feeder_controller_t *controller) {
  */
 static void sample_stepper_state(void) {
   ui.scope_running = stepper_continuous_scope_y_running();
-  ui.x_calibrated = stepper_x_bench_calibrated();
-  ui.x_enabled = stepper_x_bench_enabled();
-  ui.x_running = stepper_x_bench_running();
+  /* Setup has no socket. Only the Stepper screen consumes these samples. */
+  if (ui.screen == FEEDER_UI_STEPPER) {
+    stepper_channel_t const socket = feeder_sockets[ui.channel];
+    ui.stepper_supported = tmc2209_supported(socket);
+    ui.stepper_enabled = stepper_bench_enabled(socket);
+    ui.stepper_running = stepper_bench_running(socket);
+  }
 }
 
-/* Apply current before energizing X. This check only advances completed
- * UART datagrams, so the encoder still handles Stop or Back during setup.
+/* Apply current before energizing the selected socket. Each poll advances
+ * only completed UART frames, leaving the controls responsive to Stop.
  */
-static void service_x_driver(void) {
-  if (!ui.x_configuring) {
+static void service_motor_driver(void) {
+  if (!ui.stepper_configuring) {
     return;
   }
 
-  tmc2209_x_result_t const result = tmc2209_x_service();
-  if (result == TMC2209_X_PENDING) {
+  tmc2209_result_t const result = tmc2209_service();
+  if (result == TMC2209_PENDING) {
     return;
   }
 
-  /* Only a verified accepted-write count authorizes the explicit panel
-   * enable. A canceled or failed transaction leaves ENABLE inactive.
+  /* The same feeder remains selected until Back cancels this transaction.
+   * Only a verified write count authorizes assertion of ENABLE.
    */
-  ui.x_configuring = false;
-  if (result == TMC2209_X_CONFIGURED) {
-    ui.x_rejected = !stepper_x_bench_enable();
+  ui.stepper_configuring = false;
+  if (result == TMC2209_CONFIGURED) {
+    ui.stepper_rejected = !stepper_bench_enable(feeder_sockets[ui.channel]);
   } else {
-    ui.x_uart_failed = result == TMC2209_X_FAILED;
+    ui.stepper_uart_failed = result == TMC2209_FAILED;
   }
 }
 
@@ -129,20 +140,26 @@ void feeder_panel_input(void) {
         /* Stop on the toggle or Back without cancelling an unrelated jog. */
         stepper_stop_continuous_scope_y();
         break;
-      case FEEDER_UI_X_ENABLE:
-        /* Keep ENABLE inactive while the TMC2209 accepts its current. */
-        ui.x_configuring = true;
-        tmc2209_x_configure();
+      case FEEDER_UI_STEPPER_ENABLE:
+        /* Keep ENABLE inactive while the selected driver accepts its
+         * saved run and hold limit. Unsupported sockets refuse the start.
+         */
+        ui.stepper_configuring = tmc2209_configure(
+            feeder_sockets[ui.channel], ui.controller->stepper[ui.channel].current);
+        ui.stepper_rejected = !ui.stepper_configuring;
         break;
-      case FEEDER_UI_X_DISABLE:
-        /* Release X and discard any unfinished configuration. */
-        tmc2209_x_cancel();
-        ui.x_configuring = false;
-        stepper_x_bench_disable();
+      case FEEDER_UI_STEPPER_DISABLE:
+        /* Cancel pending configuration before releasing a possible hold. */
+        tmc2209_cancel();
+        ui.stepper_configuring = false;
+        stepper_bench_disable(feeder_sockets[ui.channel]);
         break;
-      case FEEDER_UI_X_MOVE:
-        /* Queue the finite move and return to the encoder and LCD. */
-        ui.x_rejected = !stepper_x_bench_move(ui.x_dir_high, ui.x_count);
+      case FEEDER_UI_STEPPER_JOG_LOW:
+      case FEEDER_UI_STEPPER_JOG_HIGH:
+        /* Translate the saved encoder units to the exact bounded edge count. */
+        ui.stepper_rejected = !stepper_bench_move(
+            feeder_sockets[ui.channel], action == FEEDER_UI_STEPPER_JOG_HIGH,
+            ui.controller->stepper[ui.channel].jog * FEEDER_JOG_PULSES_PER_UNIT);
         break;
       case FEEDER_UI_NO_CHANGE:
         break;
@@ -155,7 +172,7 @@ void feeder_panel_input(void) {
   /* Process the input first so a pending cancellation wins over a reply
    * that became ready during this polling pass.
    */
-  service_x_driver();
+  service_motor_driver();
 }
 
 static const char *adc_line(char *line) {

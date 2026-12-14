@@ -1,5 +1,5 @@
-/* Store the panel preferences and per-feeder filament metadata in one sector
- * of FEEDER.CFG. The FAT layer supplies the file location and the SD layer
+/* Store panel preferences, filament metadata and stepper limits in one
+ * sector of FEEDER.CFG. The FAT layer supplies the file location and the SD layer
  * moves sectors. A version byte and CRC let this module recognize its own
  * records and detect corruption.
  */
@@ -57,6 +57,10 @@ static const char *status = message_sd_starting;
 static const feeder_filament_t defaults = {
     FEEDER_FILAMENT_UNLOADED, FEEDER_MATERIAL_PLA, FEEDER_COLOR_BLACK,
 };
+/* Use the same safe startup values for reset and pre-stepper records. */
+static const feeder_stepper_settings_t stepper_defaults = {
+    FEEDER_CURRENT_DEFAULT, FEEDER_JOG_MIN,
+};
 static const uint8_t signature[] = {'M', 'M', 'U'};
 /* The disk format uses explicit byte offsets so its layout does not depend
  * on the compiler's padding or enum sizes.
@@ -64,8 +68,9 @@ static const uint8_t signature[] = {'M', 'M', 'U'};
 enum {
   /* Original format with the checksum immediately after the filament records. */
   SETTINGS_VERSION_LEGACY = 1u,
-  /* Current format with a backlight byte before the checksum. */
-  SETTINGS_VERSION = 2u,
+  /* Version two added the backlight byte. Version three adds motor settings. */
+  SETTINGS_VERSION_BACKLIGHT = 2u,
+  SETTINGS_VERSION = 3u,
   /* The version occupies one byte immediately after the file signature. */
   VERSION_OFFSET = sizeof(signature),
   /* The first channel record starts immediately after the version byte. */
@@ -80,8 +85,13 @@ enum {
   FILAMENT_RECORD_BYTES = 3u,
   /* Version two stores the backlight enum after the final channel record. */
   BACKLIGHT_OFFSET = FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
-  /* The checksum follows the backlight byte and covers all preceding bytes. */
-  CHECKSUM_OFFSET = BACKLIGHT_OFFSET + 1u,
+  /* The old version-two checksum byte now starts the motor records. */
+  STEPPER_OFFSET = BACKLIGHT_OFFSET + 1u,
+  STEPPER_CURRENT_FIELD = 0u, /* Current in 1/32 units. */
+  STEPPER_JOG_FIELD = 1u, /* Jog length in groups of 100 STEP pulses. */
+  STEPPER_RECORD_BYTES = 2u, /* Byte stride between motor records. */
+  /* Cover all preceding bytes including both motor fields per feeder. */
+  CHECKSUM_OFFSET = STEPPER_OFFSET + STEPPER_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
   /* Process eight bits for each byte mixed into the checksum. */
   SETTINGS_CRC_BITS = 8u,
   /* The outgoing bit determines whether to apply the polynomial. */
@@ -90,14 +100,15 @@ enum {
   SETTINGS_CRC_POLYNOMIAL = 0x07u,
 };
 
-/* Populate each channel with the startup defaults and select the default
- * panel backlight.
+/* Populate each channel with startup filament and stepper defaults and
+ * select the default panel backlight.
  */
 void feeder_settings_defaults(feeder_controller_t *controller) {
   /* Apply the same defaults independently to each channel.
    */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
     controller->filament[i] = defaults;
+    controller->stepper[i] = stepper_defaults;
   }
   controller->backlight = FEEDER_BACKLIGHT_WHITE;
 }
@@ -129,6 +140,7 @@ static bool has_signature(void) {
     }
   }
   return record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY ||
+         record[VERSION_OFFSET] == SETTINGS_VERSION_BACKLIGHT ||
          record[VERSION_OFFSET] == SETTINGS_VERSION;
 }
 
@@ -145,20 +157,37 @@ static bool blank_record(void) {
 }
 
 static bool restore(feeder_controller_t *controller) {
-  /* Version one predates the backlight byte. Use its older checksum position
-   * and supply the default backlight.
+  /* Each version has its own checksum position. Supply defaults for
+   * backlight or motor settings that the saved version predates.
    */
   bool const legacy = record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY;
-  uint8_t const checksum_offset = legacy ? BACKLIGHT_OFFSET : CHECKSUM_OFFSET;
+  bool const has_stepper = record[VERSION_OFFSET] == SETTINGS_VERSION;
+  uint8_t const checksum_offset = legacy ? BACKLIGHT_OFFSET :
+      (has_stepper ? CHECKSUM_OFFSET : STEPPER_OFFSET);
   uint8_t const backlight = legacy ? FEEDER_BACKLIGHT_WHITE : record[BACKLIGHT_OFFSET];
   if (!has_signature() || record[checksum_offset] != checksum(checksum_offset) ||
       backlight >= FEEDER_BACKLIGHT_COUNT) {
     return false;
   }
-  /* Validate all on-card enum values before changing any runtime settings.
+  /* Stage motor preferences alongside filament validation so a corrupt
+   * record cannot partially update the live controller.
+   */
+  feeder_stepper_settings_t motors[FEEDER_CHANNEL_COUNT];
+  /* Validate all on-card values before changing any runtime settings.
    */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
     const uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
+    const uint8_t *motor = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
+    motors[i] = stepper_defaults;
+    if (has_stepper) {
+      motors[i].current = motor[STEPPER_CURRENT_FIELD];
+      motors[i].jog = motor[STEPPER_JOG_FIELD];
+      if (motors[i].current < FEEDER_CURRENT_MIN ||
+          motors[i].current > FEEDER_CURRENT_MAX ||
+          motors[i].jog < FEEDER_JOG_MIN || motors[i].jog > FEEDER_JOG_MAX) {
+        return false;
+      }
+    }
     if ((fields[FILAMENT_PRESENCE_FIELD] != FEEDER_FILAMENT_LOADED &&
          fields[FILAMENT_PRESENCE_FIELD] != FEEDER_FILAMENT_UNLOADED) ||
         fields[FILAMENT_MATERIAL_FIELD] == FEEDER_MATERIAL_UNKNOWN ||
@@ -173,6 +202,7 @@ static bool restore(feeder_controller_t *controller) {
    */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
     const uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
+    controller->stepper[i] = motors[i];
     controller->filament[i].presence = (feeder_filament_presence_t)fields[FILAMENT_PRESENCE_FIELD];
     controller->filament[i].material = (feeder_material_t)fields[FILAMENT_MATERIAL_FIELD];
     controller->filament[i].color = (feeder_color_t)fields[FILAMENT_COLOR_FIELD];
@@ -414,6 +444,15 @@ void feeder_settings_service(feeder_controller_t *controller) {
     fields[FILAMENT_PRESENCE_FIELD] = (uint8_t)filament->presence;
     fields[FILAMENT_MATERIAL_FIELD] = (uint8_t)filament->material;
     fields[FILAMENT_COLOR_FIELD] = (uint8_t)filament->color;
+
+    /* Encode each motor separately so editing one feeder preserves the
+     * preferences of its neighbors.
+     */
+    const feeder_stepper_settings_t *motor = initializing ? &stepper_defaults :
+        &controller->stepper[i];
+    uint8_t *motor_fields = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
+    motor_fields[STEPPER_CURRENT_FIELD] = motor->current;
+    motor_fields[STEPPER_JOG_FIELD] = motor->jog;
   }
   record[BACKLIGHT_OFFSET] = initializing ? FEEDER_BACKLIGHT_WHITE :
       (uint8_t)controller->backlight;

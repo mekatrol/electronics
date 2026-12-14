@@ -47,7 +47,7 @@ static feeder_controller_t feeder;
 static void service_control(void) { temperature_service(); }
 
 /* UART bench commands and reply bytes use ASCII. The Y train lasts about
- * two seconds for scope capture. The LCD owns powered X movement.
+ * two seconds for scope capture. The LCD owns powered feeder movement.
  */
 enum {
   UART_SCOPE_Y_LOW = 'y', /* Scope train with DIR low. */
