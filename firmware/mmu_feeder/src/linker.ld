@@ -13,7 +13,7 @@ MEMORY
   FLASH (rx) : ORIGIN = 0x00004000, LENGTH = 496K
 
   /*
-   * LPC1769 has additional AHB SRAM banks. Phase 1 uses only the contiguous
+   * LPC1769 has additional AHB SRAM banks. The firmware uses only the contiguous
    * 32 KiB local SRAM region; later drivers may declare explicit AHB sections.
    */
   RAM (rwx) : ORIGIN = 0x10000000, LENGTH = 32K

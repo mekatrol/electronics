@@ -1,8 +1,22 @@
 # Bench Tests
 
 Record the board revision, firmware commit, equipment, wiring, expected and
-actual results, and pass/fail for each test. The Phase 2 exit check remains
-open. TODO: verify on hardware.
+actual results, and pass/fail for each test.
+
+## Reported display and sensor operation
+
+On 15 December 2026, the project owner reported that the display and menu
+worked and the Hall-effect sensors could be read correctly. Board revision,
+firmware commit, reference voltages,
+ADC counts, and results for individual display and menu checks were not
+supplied with this report.
+
+The bench log still lacks measurements for clock and tick timing, watchdog
+and fault recovery, UART and SD operation, all five driver connections and
+inactive output levels, and the ADS1015 response to known inputs on all five
+channels. USB CDC remains unimplemented. Display contrast and orientation,
+encoder and button behavior, RGB feedback, sounder if fitted, and SPI timing
+have no separate pass/fail results in this log.
 
 The planned checks are in [AGENTS.md](AGENTS.md).
 
@@ -11,7 +25,7 @@ records measurements and observations from the actual board. Record the
 firmware commit and setup with each observation so later runs can reproduce
 the same conditions.
 
-## Phase 2 programming attempt
+## Programming attempt
 
 On 14 December 2026, the supplied OpenOCD 0.12.0 log showed an ST-Link
 V2J37S7 connecting over HLA SWD at 1000 kHz. The probe reported 3.224901 V
@@ -20,7 +34,7 @@ and detected and halted the Cortex-M3 at `0x1fff0080`. OpenOCD then reported
 were not confirmed. The board revision, firmware commit and wiring were not
 provided.
 
-## Phase 2 ADS1015 sensor checks
+## ADS1015 sensor checks
 
 The connected ADS1015 A0 reading on the LCD home screen was reported working
 with the initial single-input firmware. Reference voltages and measured
@@ -35,7 +49,7 @@ readings for Feeders 1–4 continue updating. Apply ground, then a measured
 mapping. Repeat for Feeder 5 after installing `0x49`. Record measured inputs,
 displayed counts and pass/fail for each feeder. TODO: verify on hardware.
 
-## Rotary menu and settings checks pending
+## Detailed rotary menu and settings checks
 
 With motor power disconnected, verify both wheel directions, one menu step
 per detent, one action per press, and wraparound on the home screen and feeder

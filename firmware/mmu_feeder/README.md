@@ -6,8 +6,12 @@ and runs a cooperative scheduler. It services UART0 diagnostic loopback, the
 onboard temperature ADC, the onboard SD interface and the LCD. The startup path initializes the onboard SD card and loads feeder settings
 from FAT16 or FAT32 when a settings file is present.
 
-Motor control, filament sensing, preload, MMU interaction and USB CDC are
-unimplemented. Physical verification is tracked in [BENCH_TESTS.md](BENCH_TESTS.md).
+The project owner reported a working display, menu, and Hall-effect sensor
+readings. The next priority is to get all five stepper motors working.
+The ADS1015 readings are available as diagnostics. Sensor-driven motor control, preload, MMU
+interaction, and USB CDC remain unimplemented. See
+[BENCH_TESTS.md](BENCH_TESTS.md) for reported observations and outstanding
+verification.
 
 ## SKR 1.4 Turbo
 
@@ -108,7 +112,7 @@ and SDA/SCL pull-ups to 3.3 V. With the ADCs powered at 3.3 V, tie ADDR to GND
 for `0x48` and to VDD for `0x49`. With the second ADC absent, Feeder 5 shows
 `Sensor unavailable` and retries about once a second while the other feeders
 continue updating. TODO: verify on hardware.
-See the [bench procedure](BENCH_TESTS.md#phase-2-ads1015-sensor-checks)
+See the [bench procedure](BENCH_TESTS.md#ads1015-sensor-checks)
 and [ADS1015 datasheet](https://www.ti.com/lit/ds/symlink/ads1015.pdf).
 
 The LCD font lives in `src/display/display_font.c` and includes all 95
@@ -441,6 +445,5 @@ under `src/include/`.
 Run `make test` to verify the rotary navigation, manual filament settings,
 FAT32 settings read/write against a simulated card, and controller state
 transitions. The hardware-independent operation API is available for later
-motor and sensor integration. TODO: verify the Phase 2 bench checks and Phase
-3 encoder, display and settings behavior on hardware. Physical motion and
-sensor-driven completion require feeder control and commissioning.
+motor and sensor integration. Physical motion and sensor-driven completion
+require feeder control and commissioning.

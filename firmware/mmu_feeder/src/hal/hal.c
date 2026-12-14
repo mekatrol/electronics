@@ -38,7 +38,7 @@ static void force_outputs_off(void) {
 void hal_initialize_safe_outputs(void) {
   /*
    * SKR MOSFET gates are active high. Set each output latch low before changing
-   * its direction. No Phase 2 code contains an API that can turn a heater on.
+   * its direction. This module only configures and drives these outputs low.
    * TODO: verify polarity on the exact board revision with loads disconnected.
    */
   gpio_configure_output(BOARD_HEATER_0_PIN, false);

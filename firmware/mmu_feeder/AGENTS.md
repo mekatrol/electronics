@@ -14,9 +14,24 @@ interfaces. Five stepper motors are intended; motor drivers, mechanics, sensor
 wiring, voltages, control thresholds and MMU interaction remain to be verified.
 Keep the controller independent of the printer and usable with an MMU.
 
-Work in phases and verify each exit check before starting the next. Keep the
-project usable from this directory on Windows and Linux. The existing code is a starting point, not evidence of feeder functionality
-or a completed bench test.
+Keep the project usable from this directory on Windows and Linux. Record
+actual hardware observations in [BENCH_TESTS.md](BENCH_TESTS.md).
+
+## Next priority - Stepper motor bring-up
+
+Get all five stepper motors working on the SKR 1.4 Turbo.
+
+- Identify the installed driver modules and verify the five sockets' STEP,
+  DIR and ENABLE signals, driver configuration, enable polarity and current
+  limits against the actual hardware.
+- Keep motors disconnected during initial signal checks. Verify that driver
+  enables and unused load outputs stay inactive through reset, boot,
+  watchdog reset and unhandled faults.
+- Implement bounded step generation and supervised bench jogs. Connect and
+  test one motor at a time, verifying direction, start, stop and disable in
+  both directions before testing the five channels together.
+- Record the driver setup, measured signals and motion results for each
+  channel in [BENCH_TESTS.md](BENCH_TESTS.md).
 
 ## Architecture and scope
 
@@ -31,68 +46,20 @@ or a completed bench test.
 - Keep unused heater outputs safely off. Never energize motors or other loads
   just to prove a build. Default motor enables to a verified safe state.
 
-## Phase 1 - Project and build
+## Build
 
-The Phase 1 Linux build exit check is recorded in [README.md](README.md#build).
-The Phase 2 bench checks remain open.
+Maintain root Makefile targets `mmu_feeder`, `all`, `clean`, and
+`print-config` for Windows and Linux. Keep startup and the linker script
+under `src/`, board pin definitions under `src/include/`, and the passive
+display under `src/display/`. Document the toolchain and commands in
+[README.md](README.md#build).
 
-Maintain root Makefile targets `mmu_feeder`, `all`, `clean`, and `print-config`
-for Windows and Linux. Keep startup and the linker script under `src/`, board
-pin definitions under `src/include/`, and the passive display under
-`src/display/`. Build `firmware.bin` at the
-BTT bootloader application offset. Document the toolchain and build commands.
-
-Exit check: `make clean all` with `arm-none-eabi-gcc` succeeds and produces
-`build/mmu_feeder/btt_skr_1_4_turbo/firmware.bin`.
-
-## Phase 2 - Runtime and safe board IO
-
-Verify clocks, tick, watchdog, bounded scheduler, UART, USB CDC and SD access.
-Identify and verify five motor driver connections and safe reset/fault states.
-Implement non-blocking I2C and ADS1015 access after verifying wiring, addresses,
-voltage levels and channel allocation. Keep unused outputs safe. Verify output levels through reset, boot, watchdog
-reset and unhandled faults. Verify ADS1015 readings against known inputs.
-
-Exit check: record physical tests of timing, communication, SD, sensor ADC
-access and safe output states; motors remain disconnected during initial tests.
-
-## Phase 3 - Display and controls
-
-Verify EXP mapping and display hardware. Implement bounded display updates,
-debounced input and feedback, then a five-channel status and preload UI.
-Keep motion and safety decisions outside the display driver. Verify the LCD
-contrast and orientation, encoder and button, RGB LEDs, and the sounder if
-present. Review SPI transaction timing and any shared-bus use.
-
-Exit check: display, controls and feedback pass bench tests with motors disabled.
-
-## Phase 4 - Feeder control
-
-Implement five independent channel state machines, abstract filament sensors,
-calibration, bounded feed/retract control, configuration and preload workflow.
-Define how the controller responds to tension and compression without assuming
-printer communication. Add host tests for calibration, state transitions,
-limits, sensor faults, timeout and multi-channel behavior.
-
-Exit check: host simulations demonstrate preload, feed, retract and safe fault
-handling for all five channels and representative sensor implementations.
-
-## Phase 5 - Safety and commissioning
-
-Verify motor pin mapping, direction, enable polarity and current limits with safe test
-setups. Test sensor ranges and disconnection, mechanical travel, stalled or
-heavy spools, timeouts, reset and watchdog behavior. Establish safe responses
-to invalid sensor data and motion faults; require deliberate recovery where
-appropriate. Confirm preload, feed, retract and travel limits on the assembled
-mechanism. Record actual setup, results and remaining risks in
-`BENCH_TESTS.md`.
-
-Exit check: supervised bench tests demonstrate safe fault handling and reliable
-feed/retract with representative empty and full spools.
+`make clean all` with `arm-none-eabi-gcc` must produce
+`build/mmu_feeder/btt_skr_1_4_turbo/firmware.bin` at the BTT bootloader
+application offset.
 
 ## Working rules
 
-- State the active phase at the start of work; do not silently skip exit checks.
 - Update README and relevant Markdown when behavior or setup changes.
 - Keep `main.c` small, interrupts short and work bounded and non-blocking.
 - Use named enums for integer constants and typed `const` objects for strings
