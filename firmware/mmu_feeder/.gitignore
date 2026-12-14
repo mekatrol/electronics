@@ -1,3 +1,6 @@
+# Make puts generated firmware, object files and host test executables here.
 build/
+# Make regenerates the root editor database with paths specific to each
+# checkout.
 /compile_commands.json
 

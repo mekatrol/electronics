@@ -1,3 +1,8 @@
+/* The panel adapter links actual pins, the encoder decoder, the menu state,
+ * the SD settings service and the display driver. It reads inputs and
+ * translates menu events into requests for other modules.
+ */
+
 #include "ads1015.h"
 #include "board_pins.h"
 #include "display.h"
@@ -12,6 +17,9 @@ static feeder_ui_t ui;
 static uint8_t page;
 
 enum { BACKLIGHT_LEVEL = 64u };
+/* Map each menu color to red, green and blue intensities. Values are per
+ * component in the LED's 0 to 255 range.
+ */
 static const uint8_t backlight_rgb[FEEDER_BACKLIGHT_COUNT][3] = {
     [FEEDER_BACKLIGHT_WHITE] = {BACKLIGHT_LEVEL, BACKLIGHT_LEVEL, BACKLIGHT_LEVEL},
     [FEEDER_BACKLIGHT_RED] = {BACKLIGHT_LEVEL, 0u, 0u},
@@ -22,6 +30,9 @@ static const uint8_t backlight_rgb[FEEDER_BACKLIGHT_COUNT][3] = {
     [FEEDER_BACKLIGHT_MAGENTA] = {BACKLIGHT_LEVEL, 0u, BACKLIGHT_LEVEL},
 };
 
+/* Pack the two encoder signals into the form expected by the transition
+ * lookup.
+ */
 static uint8_t encoder_pins(void) {
   return (gpio_read(BOARD_DISPLAY_ENCODER_A_PIN) << 1u) |
          gpio_read(BOARD_DISPLAY_ENCODER_B_PIN);
@@ -32,19 +43,32 @@ void feeder_panel_initialize(feeder_controller_t *controller) {
   gpio_configure_input(BOARD_DISPLAY_ENCODER_A_PIN, true);
   gpio_configure_input(BOARD_DISPLAY_ENCODER_B_PIN, true);
   gpio_configure_input(BOARD_DISPLAY_ENCODER_BUTTON_PIN, true);
+  /* Sample the initial electrical states before polling so startup does not
+   * fabricate an encoder transition or click.
+   */
   encoder.previous = encoder_pins();
   encoder.pressed = !gpio_read(BOARD_DISPLAY_ENCODER_BUTTON_PIN);
+  /* Use the shared feeder settings and seed defaults before the SD service
+   * attempts a restore.
+   */
   ui.controller = controller;
   feeder_settings_defaults(controller);
 }
 
 void feeder_panel_input(void) {
   bool click;
+  /* The button is interpreted as pressed when low. Pass both raw inputs
+   * through the decoder before using movement or clicks.
+   */
   int8_t direction = encoder_sample(&encoder, encoder_pins(),
       !gpio_read(BOARD_DISPLAY_ENCODER_BUTTON_PIN), &click);
   if (direction != 0) {
     feeder_ui_move(&ui, direction > 0);
   }
+  /* Let each accepted click change screen or queue storage work. Suspend
+   * clicks during load or initialization so an edit does not race with
+   * restored settings.
+   */
   if (click && !feeder_settings_loading()) {
     switch (feeder_ui_press(&ui)) {
       case FEEDER_UI_SAVE:
@@ -56,12 +80,17 @@ void feeder_panel_input(void) {
       case FEEDER_UI_NO_CHANGE:
         break;
     }
+    /* Restart display refresh at the top after processing a click.
+     */
     page = 0u;
   }
 }
 
 static const char *adc_line(char *line) {
   int16_t counts;
+  /* Show a diagnostic status until the chosen channel has a usable raw ADC
+   * sample.
+   */
   switch (ads1015_feeder_sample(ui.channel, &counts)) {
     case ADS1015_WAITING:
       return "ADC: waiting";
@@ -71,6 +100,9 @@ static const char *adc_line(char *line) {
       break;
   }
 
+  /* Build the short ADC label directly, including a minus sign for signed
+   * counts.
+   */
   char *out = line;
   *out++ = 'A';
   *out++ = 'D';
@@ -81,6 +113,9 @@ static const char *adc_line(char *line) {
     *out++ = '-';
     counts = -counts;
   }
+  /* Print decimal digits without leading zeroes, retaining the units digit
+   * so zero still appears as 0.
+   */
   char *first_digit = out;
   for (int16_t place = 1000; place > 0; place /= 10) {
     if (counts >= place || place == 1 || out != first_digit) {
@@ -93,12 +128,18 @@ static const char *adc_line(char *line) {
 }
 
 void feeder_panel_display(void) {
+  /* Apply either a preview color or the saved color. The driver caches the
+   * applied color to avoid repeating unchanged LED data.
+   */
   const uint8_t *rgb = backlight_rgb[feeder_ui_backlight(&ui)];
   display_module_set_backlight(rgb[0], rgb[1], rgb[2]);
 
   char line[FEEDER_HOME_COLUMNS + 1u];
   const char *text = line;
   bool inverted = false;
+  /* Reserve the bottom display page for SD status. Substitute the live ADC
+   * text for the sensor screen's reading row.
+   */
   if (page == DISPLAY_PAGE_COUNT - 1u) {
     text = feeder_settings_status();
   } else if (page == 2u && ui.screen == FEEDER_UI_SENSOR) {
@@ -106,6 +147,9 @@ void feeder_panel_display(void) {
   } else {
     inverted = feeder_ui_line(&ui, page, line);
   }
+  /* Write one eight-pixel-high page on each service pass to spread display
+   * work over time.
+   */
   display_module_write_text_page(page, text, inverted);
   page = (page + 1u) % DISPLAY_PAGE_COUNT;
 }

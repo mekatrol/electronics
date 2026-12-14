@@ -1,3 +1,8 @@
+/* Buffered UART0 diagnostic link. A successful write queues a byte, and a
+ * successful read removes one received byte. Service transfers at most one
+ * byte in each direction per call.
+ */
+
 #ifndef UART_H
 #define UART_H
 

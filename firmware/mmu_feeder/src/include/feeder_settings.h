@@ -1,3 +1,9 @@
+/* SD-backed preferences for filament metadata and backlight. Set startup
+ * defaults before calling service. Queue writes or an explicit reset through
+ * the request functions. Loading tells the UI when persisted settings may
+ * still replace runtime values.
+ */
+
 #ifndef FEEDER_SETTINGS_H
 #define FEEDER_SETTINGS_H
 

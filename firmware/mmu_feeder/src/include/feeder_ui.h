@@ -1,8 +1,16 @@
+/* Front-panel navigation state independent of the LCD wiring. Turn updates
+ * the current selection, press returns an action and line produces text plus
+ * a selection-highlight flag. Initialize with a controller and all other
+ * fields zero for the home screen.
+ */
+
 #ifndef FEEDER_UI_H
 #define FEEDER_UI_H
 
 #include "feeder_home.h"
 
+/* Screen IDs determine how a turn or press is interpreted.
+ */
 typedef enum {
   FEEDER_UI_HOME,
   FEEDER_UI_MENU,
@@ -14,6 +22,9 @@ typedef enum {
   FEEDER_UI_SD_CONFIRM
 } feeder_screen_t;
 
+/* The channel can equal the channel count on the home screen to represent
+ * Setup. Option and value depend on the current screen.
+ */
 typedef struct {
   feeder_controller_t *controller;
   feeder_screen_t screen;
@@ -23,6 +34,9 @@ typedef struct {
 } feeder_ui_t;
 
 void feeder_ui_move(feeder_ui_t *ui, bool forward);
+/* A press can request persistence or reset. The panel dispatches the request
+ * separately from rendering.
+ */
 typedef enum {
   FEEDER_UI_NO_CHANGE,
   FEEDER_UI_SAVE,

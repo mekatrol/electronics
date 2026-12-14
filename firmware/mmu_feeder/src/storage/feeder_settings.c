@@ -1,9 +1,18 @@
+/* Store the panel preferences and per-feeder filament metadata in one sector
+ * of FEEDER.CFG. The FAT layer supplies the file location and the SD layer
+ * moves sectors. A version byte and CRC let this module recognize its own
+ * records and detect corruption.
+ */
+
 #include <stddef.h>
 
 #include "fat_volume.h"
 #include "feeder_settings.h"
 #include "sd_card.h"
 
+/* Keep the intended sector and readback separate so a completed write can be
+ * verified.
+ */
 static uint8_t record[512];
 static uint8_t readback[sizeof(record)];
 static uint32_t saving_block;
@@ -22,6 +31,9 @@ static const feeder_filament_t defaults = {
     FEEDER_FILAMENT_UNLOADED, FEEDER_MATERIAL_PLA, FEEDER_COLOR_BLACK,
 };
 static const uint8_t signature[] = {'M', 'M', 'U'};
+/* The disk format uses explicit byte offsets so its layout does not depend
+ * on the compiler's padding or enum sizes.
+ */
 enum {
   SETTINGS_VERSION_LEGACY = 1,
   SETTINGS_VERSION = 2,
@@ -31,13 +43,22 @@ enum {
   CHECKSUM_OFFSET = BACKLIGHT_OFFSET + 1u,
 };
 
+/* Populate each channel with the startup defaults and select the default
+ * panel backlight.
+ */
 void feeder_settings_defaults(feeder_controller_t *controller) {
+  /* Apply the same defaults independently to each channel.
+   */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
     controller->filament[i] = defaults;
   }
   controller->backlight = FEEDER_BACKLIGHT_WHITE;
 }
 
+/* An eight-bit cyclic redundancy check (CRC) uses polynomial 0x07 to detect
+ * changes to the preceding bytes. Mix each byte into the accumulator and
+ * process its eight bits.
+ */
 static uint8_t checksum(uint8_t length) {
   uint8_t crc = 0u;
   for (uint8_t i = 0; i < length; ++i) {
@@ -49,7 +70,11 @@ static uint8_t checksum(uint8_t length) {
   return crc;
 }
 
+/* Require the three identifying bytes and a recognized layout version.
+ */
 static bool has_signature(void) {
+  /* Check each identifying byte before interpreting the version.
+   */
   for (uint8_t i = 0; i < sizeof(signature); ++i) {
     if (record[i] != signature[i]) {
       return false;
@@ -59,6 +84,9 @@ static bool has_signature(void) {
          record[VERSION_OFFSET] == SETTINGS_VERSION;
 }
 
+/* Allow an all-zero placeholder to be written for the first time. A nonzero
+ * file with an unknown signature needs explicit initialization.
+ */
 static bool blank_record(void) {
   for (uint16_t i = 0; i < sizeof(record); ++i) {
     if (record[i] != 0u) {
@@ -69,6 +97,9 @@ static bool blank_record(void) {
 }
 
 static bool restore(feeder_controller_t *controller) {
+  /* Version one predates the backlight byte. Use its older checksum position
+   * and supply the default backlight.
+   */
   bool const legacy = record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY;
   uint8_t const checksum_offset = legacy ? BACKLIGHT_OFFSET : CHECKSUM_OFFSET;
   uint8_t const backlight = legacy ? FEEDER_BACKLIGHT_WHITE : record[BACKLIGHT_OFFSET];
@@ -76,6 +107,8 @@ static bool restore(feeder_controller_t *controller) {
       backlight >= FEEDER_BACKLIGHT_COUNT) {
     return false;
   }
+  /* Validate all on-card enum values before changing any runtime settings.
+   */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
     const uint8_t *fields = record + FILAMENT_OFFSET + 3u * i;
     if ((fields[0] != FEEDER_FILAMENT_LOADED &&
@@ -85,6 +118,9 @@ static bool restore(feeder_controller_t *controller) {
       return false;
     }
   }
+  /* Commit the decoded fields only after every channel and the backlight
+   * have passed validation.
+   */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
     const uint8_t *fields = record + FILAMENT_OFFSET + 3u * i;
     controller->filament[i].presence = (feeder_filament_presence_t)fields[0];
@@ -95,6 +131,9 @@ static bool restore(feeder_controller_t *controller) {
   return true;
 }
 
+/* Compare the complete sector after the card reports programming finished,
+ * including bytes beyond the structured settings fields.
+ */
 static bool verify_saved_record(void) {
   if (!sd_card_read_block(saving_block, readback)) {
     return false;
@@ -111,6 +150,9 @@ static bool verify_saved_record(void) {
 static bool read_settings(uint32_t *block, const char **error) {
   *error = NULL;
   settings_missing = false;
+  /* Mount once per directory search and translate filesystem failures to
+   * short panel messages.
+   */
   if (!searching) {
     if (sd_card_state() != SD_CARD_READY) {
       *error = "SD init failed";
@@ -129,11 +171,16 @@ static bool read_settings(uint32_t *block, const char **error) {
       case FAT_MOUNT_OK:
         break;
     }
+    /* Reset the saved cursor and free-slot information for the new search.
+     */
     directory_search.cluster = 0u;
     directory_search.clusters_visited = 0u;
     directory_search.sector = 0u;
     directory_search.free_block = 0u;
   }
+  /* Advance the root search and read the settings block if the operation
+   * needs existing contents.
+   */
   fat_settings_result_t result =
       fat_volume_find_settings_block(&volume, &directory_search, block);
   searching = result == FAT_SETTINGS_SEARCHING;
@@ -159,24 +206,36 @@ static bool read_settings(uint32_t *block, const char **error) {
   return true;
 }
 
+/* Record the need to save. The foreground service does the card I/O later.
+ */
 void feeder_settings_changed(void) {
   dirty = true;
   status = "SD save pending";
 }
 
+/* Queue an explicit reset request so it can wait for existing writes.
+ */
 void feeder_settings_initialize_card(void) {
   initialize_requested = true;
   status = "SD init pending";
 }
 
+/* Tell the panel to suspend clicks until initial loading or requested
+ * initialization completes.
+ */
 bool feeder_settings_loading(void) {
   return !loaded || initialize_requested || initializing;
 }
 
+/* Supply the short status message displayed at the bottom of the panel.
+ */
 const char *feeder_settings_status(void) { return status; }
 
 void feeder_settings_service(feeder_controller_t *controller) {
   uint32_t block;
+  /* Finish and verify the in-flight write before reusing its buffers.
+   * Preserve a newer pending edit or reset in the displayed status.
+   */
   if (saving) {
     sd_write_state_t write = sd_card_write_state();
     if (write == SD_WRITE_BUSY) {
@@ -184,6 +243,9 @@ void feeder_settings_service(feeder_controller_t *controller) {
     }
     saving = false;
     bool verified = write == SD_WRITE_DONE && verify_saved_record();
+    /* Clear the whole record for a reset. A normal save updates the
+     * recognized fields over the sector read from the existing file.
+     */
     if (initializing) {
       initializing = false;
       if (verified) {
@@ -200,6 +262,9 @@ void feeder_settings_service(feeder_controller_t *controller) {
     return;
   }
 
+  /* Begin the requested reset by reinitializing the card and discarding
+   * stale search state and queued edits.
+   */
   if (initialize_requested) {
     initialize_requested = false;
     initializing = true;
@@ -209,6 +274,9 @@ void feeder_settings_service(feeder_controller_t *controller) {
     status = "SD initialising";
     return;
   }
+  /* Advance file creation and show the specific capacity or write result
+   * when it completes.
+   */
   if (creating) {
     fat_create_result_t result =
         fat_volume_service_create(&volume, &directory_search, record);
@@ -235,6 +303,9 @@ void feeder_settings_service(feeder_controller_t *controller) {
     }
     return;
   }
+  /* Wait for card initialization before opening the file.
+   * Ordinary service can return immediately when no edit is pending.
+   */
   if (!loaded || initializing) {
     sd_card_state_t card = sd_card_state();
     if (card == SD_CARD_INITIALIZING || card == SD_CARD_UNINITIALIZED) {
@@ -249,18 +320,26 @@ void feeder_settings_service(feeder_controller_t *controller) {
   if (!read_settings(&block, &error)) {
     return;
   }
+  /* The first completed search is for startup restore. If it fails, keep the
+   * existing defaults.
+   */
   if (!loaded) {
     loaded = true;
     status = error ? error :
         (restore(controller) ? "SD settings loaded" : "Using defaults");
     return;
   }
+  /* A missing file can proceed only during explicit initialization. Other
+   * lookup failures stop the operation.
+   */
   if (error && !(initializing && settings_missing)) {
     dirty = false;
     initializing = false;
     status = error;
     return;
   }
+  /* Guard an unfamiliar nonblank record against an ordinary preference save.
+   */
   if (!initializing && !has_signature() && !blank_record()) {
     dirty = false;
     status = "Check FEEDER.CFG";
@@ -271,6 +350,9 @@ void feeder_settings_service(feeder_controller_t *controller) {
       record[i] = 0u;
     }
   }
+  /* Encode the current signature, version and fields, using default values
+   * for a reset.
+   */
   for (uint8_t i = 0; i < sizeof(signature); ++i) {
     record[i] = signature[i];
   }
@@ -286,6 +368,9 @@ void feeder_settings_service(feeder_controller_t *controller) {
   record[BACKLIGHT_OFFSET] = initializing ? FEEDER_BACKLIGHT_WHITE :
       (uint8_t)controller->backlight;
   record[CHECKSUM_OFFSET] = checksum(CHECKSUM_OFFSET);
+  /* Ask the FAT layer to allocate and publish the file only when the
+   * explicit reset is creating a new record.
+   */
   if (initializing && settings_missing) {
     fat_volume_begin_create();
     creating = true;
@@ -296,6 +381,9 @@ void feeder_settings_service(feeder_controller_t *controller) {
   if (!initializing) {
     dirty = false;
   }
+  /* Remember which sector to verify and hand the prepared bytes to the SD
+   * driver.
+   */
   saving_block = block;
   saving = sd_card_start_write(saving_block, record);
   status = saving ? "SD saving" : "SD save failed";

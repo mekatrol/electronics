@@ -1,7 +1,9 @@
 {
+    // Task configuration schema used by VS Code.
     "version": "2.0.0",
     "tasks": [
         {
+            // The default build runs Make from the project root. The GCC matcher links compiler diagnostics to their source lines.
             "label": "Build",
             "type": "process",
             "command": "make",
@@ -20,6 +22,7 @@
             }
         },
         {
+            // Remove generated outputs and rebuild the target image and editor database.
             "label": "Clean and build",
             "type": "process",
             "command": "make",
@@ -39,6 +42,7 @@
             }
         },
         {
+            // Remove the generated artifacts and leave the source tree ready for a fresh build.
             "label": "Clean",
             "type": "process",
             "command": "make",
@@ -53,6 +57,7 @@
             ]
         },
         {
+            // Compile and run the host tests. This task does not interact with the hardware.
             "label": "Test",
             "type": "process",
             "command": "make",
@@ -71,6 +76,7 @@
             }
         },
         {
+            // Build and program the target using the Makefile OpenOCD recipe. The debug probe and board must be connected.
             "label": "Flash",
             "type": "process",
             "command": "make",

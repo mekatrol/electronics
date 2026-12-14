@@ -1,3 +1,8 @@
+/* LCD and backlight operations for the directly attached Mini 12864. Each
+ * LCD page is an eight-pixel-high strip. Text inversion reverses lit and
+ * unlit pixels across the strip for selection highlighting.
+ */
+
 #ifndef DISPLAY_H
 #define DISPLAY_H
 

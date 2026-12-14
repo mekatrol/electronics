@@ -1,3 +1,8 @@
+/* Cooperative periodic scheduling with a caller-owned task table. Each
+ * foreground pass runs enabled and due callbacks in ascending priority
+ * number using the supplied millisecond snapshot.
+ */
+
 #ifndef SCHEDULER_H
 #define SCHEDULER_H
 
@@ -6,6 +11,9 @@
 
 typedef void (*runtime_task_callback_t)(void);
 
+/* Period is the interval between callback deadlines. Next run stores the
+ * calculated deadline. Smaller priority numbers run first.
+ */
 typedef struct {
   runtime_task_callback_t callback;
   uint32_t period_milliseconds;

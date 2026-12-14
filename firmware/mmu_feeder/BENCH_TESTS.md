@@ -6,6 +6,11 @@ open. TODO: verify on hardware.
 
 The planned checks are in [AGENTS.md](AGENTS.md).
 
+Host tests simulate the settings card and advance time in software. This log
+records measurements and observations from the actual board. Record the
+firmware commit and setup with each observation so later runs can reproduce
+the same conditions.
+
 ## Phase 2 programming attempt
 
 On 14 December 2026, the supplied OpenOCD 0.12.0 log showed an ST-Link

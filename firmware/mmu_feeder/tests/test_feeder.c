@@ -1,3 +1,9 @@
+/* These host tests exercise controller states, menu behavior, rotary switch
+ * decoding and settings persistence. A simulated SD driver supplies
+ * synthetic FAT16 and FAT32 sectors, so firmware filesystem logic can be
+ * tested without an SD card or a powered board.
+ */
+
 #include <assert.h>
 #include <stddef.h>
 #include <string.h>
@@ -9,6 +15,9 @@
 #include "feeder_menu.h"
 #include "feeder_home.h"
 
+/* Use a counter as the action context to prove the menu dispatches exactly
+ * the expected number of callbacks.
+ */
 static void count_action(void *context) {
   ++*(unsigned *)context;
 }
@@ -17,6 +26,9 @@ static void test_home(void) {
   feeder_controller_t controller = {0};
   char line[FEEDER_HOME_COLUMNS + 1u];
 
+  /* Check fixed row width, human-readable channel numbering and the zero-
+   * initialized unknown and idle status.
+   */
   for (uint8_t page = 1; page <= FEEDER_CHANNEL_COUNT; ++page) {
     feeder_home_line(&controller, page, line);
     assert(strlen(line) == FEEDER_HOME_COLUMNS);
@@ -24,6 +36,9 @@ static void test_home(void) {
     assert(strncmp(line + 2, "? Idle", 6) == 0);
   }
 
+  /* Report spool metadata and drive the logical state of the last channel
+   * through unload and completion. Also check the one-past-end index.
+   */
   feeder_filament_t filament = {
       FEEDER_FILAMENT_LOADED, FEEDER_MATERIAL_PETG, FEEDER_COLOR_ORANGE,
   };
@@ -36,6 +51,9 @@ static void test_home(void) {
   feeder_home_line(&controller, 5, line);
   assert(strcmp(line, "5 Y Idle  PETG Orange") == 0);
 
+  /* Verify that an explicit controller report of unloaded clears the spool
+   * metadata in the summary.
+   */
   filament.presence = FEEDER_FILAMENT_UNLOADED;
   assert(feeder_report_filament(&controller, 4, filament));
   feeder_home_line(&controller, 5, line);
@@ -43,6 +61,9 @@ static void test_home(void) {
 }
 
 /* FAT32 superfloppy with FEEDER.CFG in the first root directory sector. */
+/* Seed a version-one record with distinctive values for feeder five and a
+ * valid checksum so loading can demonstrate compatibility.
+ */
 static uint8_t settings_sector[512] = {
     'M', 'M', 'U', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 5, 241,
 };
@@ -61,10 +82,19 @@ static uint8_t create_fsinfo[512];
 static uint32_t create_write_order[5];
 static unsigned create_writes;
 
+/* Map the file-creation fixture's sparse sectors to separate arrays so tests
+ * can inspect each copy independently.
+ */
 static uint8_t *create_fixture_sector(uint32_t block) {
   switch (block) {
     case 1: return create_fsinfo;
+    /* Mark FAT32 cluster three terminal. The synthetic directory points the
+     * file at that cluster.
+     */
     case 32: return create_fat[0];
+    /* For a multi-sector root, simulate deleted entries through the first
+     * sector so the search must continue.
+     */
     case 800: return create_fat[1];
     case 1568: return create_root;
     case 1569: return settings_sector;
@@ -72,13 +102,22 @@ static uint8_t *create_fixture_sector(uint32_t block) {
   }
 }
 
+/* The fake starts ready immediately. Tests control the read and write
+ * results directly.
+ */
 void sd_card_initialize(void) { card_state = SD_CARD_READY; }
 
 sd_card_state_t sd_card_state(void) { return card_state; }
 sd_write_state_t sd_card_write_state(void) { return write_state; }
 
+/* Return deterministic filesystem sectors. Sparse fixtures synthesize only
+ * the sectors needed by each scenario.
+ */
 bool sd_card_read_block(uint32_t block, uint8_t *destination) {
   memset(destination, 0, 512);
+  /* Read back the arrays modified by simulated file creation to exercise the
+   * production verification path.
+   */
   if (create_fixture && block != 0u) {
     uint8_t *source = create_fixture_sector(block);
     assert(source);
@@ -90,6 +129,9 @@ bool sd_card_read_block(uint32_t block, uint8_t *destination) {
       if (boot_read_failed) {
         return false;
       }
+      /* Use an MBR with its second slot pointing at a FAT16 boot sector at
+       * block one.
+       */
       if (fat16_partition) {
         destination[466] = 0x0Eu; /* Second MBR entry. */
         destination[470] = 1u;
@@ -99,6 +141,10 @@ bool sd_card_read_block(uint32_t block, uint8_t *destination) {
         destination[511] = 0xAAu;
         return true;
       }
+      /* Use a FAT32 boot sector at block zero for the unpartitioned case.
+       * Adjust its layout for mirrored allocation tables or a multi-sector
+       * root cluster.
+       */
       const uint8_t boot[] = {
           [0] = 0xEB, [12] = 2, [13] = 1, [14] = 32, [16] = 1,
           [32] = 0x40, [33] = 0x0D, [34] = 1,
@@ -115,6 +161,9 @@ bool sd_card_read_block(uint32_t block, uint8_t *destination) {
       return true;
     }
     case 1: {
+      /* The FAT16 fixture uses a one-sector root directory immediately
+       * before its data area.
+       */
       const uint8_t boot[] = {
           [0] = 0xEB, [12] = 2, [13] = 1, [14] = 1, [16] = 1,
           [17] = 16, [19] = 0x88, [20] = 0x13, [22] = 20,
@@ -123,6 +172,8 @@ bool sd_card_read_block(uint32_t block, uint8_t *destination) {
       memcpy(destination, boot, sizeof(boot));
       return fat16_partition;
     }
+    /* Mark FAT16 cluster two as the end of the settings allocation.
+     */
     case 2:
       memset(destination + 4, 0xFF, 2);
       return fat16_partition;
@@ -155,6 +206,9 @@ bool sd_card_read_block(uint32_t block, uint8_t *destination) {
     default:
       return false;
   }
+  /* Supply the short-name entry with configurable attributes and a one-
+   * sector file at cluster three.
+   */
   if (!settings_missing) {
     memcpy(destination, "FEEDER  CFG", 11);
     destination[11] = settings_attributes;
@@ -164,6 +218,10 @@ bool sd_card_read_block(uint32_t block, uint8_t *destination) {
   return true;
 }
 
+/* Copy submitted bytes into the fake card immediately but keep the simulated
+ * operation busy until the test supplies a terminal result. Record target
+ * blocks to check write order.
+ */
 bool sd_card_start_write(uint32_t block, const uint8_t *source) {
   if (create_fixture) {
     uint8_t *destination = create_fixture_sector(block);
@@ -185,6 +243,9 @@ bool sd_card_start_write(uint32_t block, const uint8_t *source) {
 static void test_panel(void) {
   encoder_t encoder = {.previous = 3};
   bool click;
+  /* Feed four A/B levels in each direction. Assert that the decoder reports
+   * movement only on the final step of each detent.
+   */
   const uint8_t clockwise[] = {1, 0, 2, 3};
   const uint8_t counterclockwise[] = {2, 0, 1, 3};
   for (uint8_t i = 0; i < 4; ++i) {
@@ -196,11 +257,15 @@ static void test_panel(void) {
     assert(encoder_sample(&encoder, counterclockwise[i], false, &click) ==
            (i == 3 ? 1 : 0));
   }
+  /* A held button should yield one click after twenty consecutive samples.
+   */
   for (uint8_t i = 1; i <= 25; ++i) {
     assert(encoder_sample(&encoder, 3, true, &click) == 0);
     assert(click == (i == 20));
   }
 
+  /* Check startup defaults while the fake card is still initializing.
+   */
   feeder_controller_t controller = {0};
   feeder_ui_t ui = {.controller = &controller};
   feeder_settings_defaults(&controller);
@@ -212,6 +277,9 @@ static void test_panel(void) {
     assert(controller.filament[i].color == FEEDER_COLOR_BLACK);
   }
 
+  /* Allow the legacy file to load and verify that it supplies spool data
+   * while keeping the default backlight.
+   */
   card_state = SD_CARD_READY;
   feeder_settings_service(&controller);
   assert(!feeder_settings_loading());
@@ -220,6 +288,10 @@ static void test_panel(void) {
   assert(controller.filament[4].color == FEEDER_COLOR_ORANGE);
   assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
 
+  /* Verify wraparound through Setup and enter the last feeder's menu and
+   * Sensor page. A turn in the Sensor view must leave the selected channel
+   * in place.
+   */
   feeder_ui_move(&ui, false);
   assert(ui.channel == FEEDER_CHANNEL_COUNT);
   feeder_ui_move(&ui, true);
@@ -247,6 +319,9 @@ static void test_panel(void) {
   feeder_ui_move(&ui, true);
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui));
+  /* Manual unloading changes presence while retaining the configured spool
+   * color.
+   */
   assert(controller.filament[4].presence == FEEDER_FILAMENT_UNLOADED);
   assert(controller.filament[4].color == FEEDER_COLOR_ORANGE);
 
@@ -264,6 +339,9 @@ static void test_panel(void) {
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui));
 
+  /* Save the edited values and confirm the record upgrades to version two.
+   * Repeated service while busy must avoid duplicate writes.
+   */
   controller.backlight = FEEDER_BACKLIGHT_CYAN;
   feeder_settings_changed();
   feeder_settings_service(&controller);
@@ -279,6 +357,9 @@ static void test_panel(void) {
   feeder_settings_service(&controller);
   assert(strcmp(feeder_settings_status(), "SD saved") == 0);
 
+  /* Corrupt the simulated card contents after submitting a write. Even a
+   * successful card status must fail verification if bytes differ.
+   */
   controller.filament[4].color = FEEDER_COLOR_ORANGE;
   feeder_settings_changed();
   feeder_settings_service(&controller);
@@ -291,6 +372,9 @@ static void test_panel(void) {
   feeder_settings_changed();
   feeder_settings_service(&controller);
   assert(writes == 3u);
+  /* Queue a newer change during a failed write and verify that the next save
+   * carries the new value.
+   */
   controller.filament[4].color = FEEDER_COLOR_BLACK;
   feeder_settings_changed();
   write_state = SD_WRITE_ERROR;
@@ -304,6 +388,9 @@ static void test_panel(void) {
   feeder_settings_service(&controller);
   assert(strcmp(feeder_settings_status(), "SD saved") == 0);
 
+  /* A missing file in a multi-sector directory takes more than one search
+   * pass. An ordinary save must leave the card untouched.
+   */
   later_root_sector = true;
   settings_missing = true;
   feeder_settings_changed();
@@ -314,6 +401,8 @@ static void test_panel(void) {
   assert(writes == 4u);
 
   settings_missing = false;
+  /* A read-only settings entry must be rejected before any new write.
+   */
   settings_attributes = 1u;
   feeder_settings_changed();
   feeder_settings_service(&controller);
@@ -321,6 +410,9 @@ static void test_panel(void) {
   assert(strcmp(feeder_settings_status(), "Check FEEDER.CFG") == 0);
   assert(writes == 4u);
 
+  /* Make the second-sector entry writable and check that the next save finds
+   * it.
+   */
   settings_attributes = 0u;
   feeder_settings_changed();
   feeder_settings_service(&controller);
@@ -330,6 +422,9 @@ static void test_panel(void) {
   feeder_settings_service(&controller);
   assert(strcmp(feeder_settings_status(), "SD saved") == 0);
 
+  /* Repeat the save using a FAT16 volume located through the MBR instead of
+   * a direct FAT32 boot sector.
+   */
   fat16_partition = true;
   feeder_settings_changed();
   feeder_settings_service(&controller);
@@ -338,6 +433,9 @@ static void test_panel(void) {
   feeder_settings_service(&controller);
   assert(strcmp(feeder_settings_status(), "SD saved") == 0);
 
+  /* A failed initial sector read prevents the code from locating a safe
+   * write destination.
+   */
   boot_read_failed = true;
   feeder_settings_changed();
   feeder_settings_service(&controller);
@@ -345,6 +443,9 @@ static void test_panel(void) {
   assert(strcmp(feeder_settings_status(), "SD boot read failed") == 0);
 
   boot_read_failed = false;
+  /* An explicit reset can overwrite an unfamiliar existing record. Runtime
+   * defaults take effect after the write is verified.
+   */
   memset(settings_sector, 0x55, sizeof(settings_sector));
   feeder_settings_initialize_card();
   feeder_settings_service(&controller);
@@ -362,6 +463,9 @@ static void test_panel(void) {
   assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
   assert(settings_sector[19] == FEEDER_BACKLIGHT_WHITE);
 
+  /* Switch to a FAT32 fixture with two FAT copies and one unrelated file.
+   * Reserve cluster two for the root and prepare valid FSInfo signatures.
+   */
   create_fixture = true;
   fat16_partition = false;
   memcpy(create_root, "OLD     TXT", 11);
@@ -372,6 +476,9 @@ static void test_panel(void) {
   create_fsinfo[510] = 0x55u;
   create_fsinfo[511] = 0xAAu;
   feeder_settings_initialize_card();
+  /* Advance the service loop with simulated completions and a finite pass
+   * budget.
+   */
   for (unsigned i = 0u; i < 40u && feeder_settings_loading(); ++i) {
     if (write_state == SD_WRITE_BUSY) {
       write_state = SD_WRITE_DONE;
@@ -379,6 +486,9 @@ static void test_panel(void) {
     feeder_settings_service(&controller);
   }
   assert(strcmp(feeder_settings_status(), "SD initialised") == 0);
+  /* Verify the order used to publish a new file, including the FSInfo hints,
+   * data, two FAT copies and final directory entry.
+   */
   const uint32_t expected_order[] = {1, 1569, 800, 32, 1568};
   assert(create_writes == 5u);
   assert(memcmp(create_write_order, expected_order, sizeof(expected_order)) == 0);
@@ -390,6 +500,9 @@ static void test_panel(void) {
   assert(create_fat[0][12] == 0xFFu && create_fat[0][15] == 0x0Fu);
   assert(settings_sector[16] == FEEDER_FILAMENT_UNLOADED);
 
+  /* Save again through the new directory entry to verify it can be found as
+   * an ordinary file.
+   */
   controller.filament[4].color = FEEDER_COLOR_YELLOW;
   feeder_settings_changed();
   feeder_settings_service(&controller);
@@ -402,6 +515,9 @@ static void test_panel(void) {
 
 int main(void) {
   test_home();
+  /* Use the final channel row as the starting point and verify that moving
+   * once selects the Setup row.
+   */
   feeder_controller_t menu_controller = {0};
   feeder_ui_t panel_ui = {.controller = &menu_controller, .channel = 4u};
   char setup_line[FEEDER_HOME_COLUMNS + 1u];
@@ -409,9 +525,13 @@ int main(void) {
   assert(strspn(setup_line, " ") == FEEDER_HOME_COLUMNS);
   assert(feeder_ui_line(&panel_ui, 5u, setup_line));
   assert(setup_line[1] == ' ');
+  /* Turn the encoder forward from the last feeder to reach Setup.
+   */
   feeder_ui_move(&panel_ui, true);
   assert(!feeder_ui_line(&panel_ui, 5u, setup_line));
   assert(feeder_ui_line(&panel_ui, 6u, setup_line));
+  /* Open Setup and check the initial choice and title.
+   */
   const char setup_prefix[] = "[ Setup ]";
   assert(strncmp(setup_line, setup_prefix, sizeof(setup_prefix) - 1u) == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
@@ -424,9 +544,15 @@ int main(void) {
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(panel_ui.screen == FEEDER_UI_SETUP);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  /* The first reset prompt defaults to cancel. Re-enter and turn toward
+   * confirmation to request an SD reset.
+   */
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_INITIALIZE_SD);
   assert(panel_ui.screen == FEEDER_UI_SETUP);
+  /* Open the backlight editor, preview red and verify it stays uncommitted
+   * until saved.
+   */
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_line(&panel_ui, 2u, setup_line));
   assert(strcmp(setup_line, "Backlight color") == 0);
@@ -436,6 +562,9 @@ int main(void) {
   assert(strcmp(setup_line, "Red") == 0);
   assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_RED);
   assert(menu_controller.backlight == FEEDER_BACKLIGHT_WHITE);
+  /* Wrap from White to Cancel and check that cancellation restores the
+   * stored color.
+   */
   feeder_ui_move(&panel_ui, false);
   feeder_ui_move(&panel_ui, false);
   assert(feeder_ui_line(&panel_ui, 2u, setup_line));
@@ -448,6 +577,9 @@ int main(void) {
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
   assert(panel_ui.screen == FEEDER_UI_SETUP);
+  /* Saving updates the controller. Reopening the editor should start on the
+   * newly saved color.
+   */
   assert(menu_controller.backlight == FEEDER_BACKLIGHT_RED);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_RED);
@@ -459,12 +591,18 @@ int main(void) {
   test_panel();
   feeder_controller_t controller = {0};
   unsigned calls = 0;
+  /* Register one extension allowed in every state and one allowed only when
+   * idle.
+   */
   const feeder_menu_action_t actions[] = {
       {"Status", FEEDER_MENU_ALL_STATES, count_action, &calls},
       {"Settings", FEEDER_MENU_STATE(FEEDER_IDLE), count_action, &calls},
   };
   feeder_menu_t menu = {&controller, actions, 2, 0, 0};
 
+  /* Check menu size, invalid indices and invalid controller transitions
+   * before exercising operations.
+   */
   assert(feeder_menu_count(&menu) == 4);
   assert(strcmp(feeder_menu_label(&menu, 0), "Load filament") == 0);
   assert(feeder_menu_label(&menu, 4) == NULL);
@@ -473,6 +611,9 @@ int main(void) {
   assert(!feeder_start(&controller, 0, FEEDER_STATE_COUNT));
   assert(!feeder_finish(&controller, 0));
 
+  /* Test load and unload on all five channels. Each must block menu actions
+   * and operations on other channels until the owning channel finishes.
+   */
   for (uint8_t channel = 0; channel < FEEDER_CHANNEL_COUNT; ++channel) {
     assert(feeder_menu_select_channel(&menu, channel));
     for (uint16_t entry = 0; entry < 2; ++entry) {
@@ -499,6 +640,9 @@ int main(void) {
   }
   assert(calls == FEEDER_CHANNEL_COUNT);
 
+  /* Feed and retract on distinct channels can coexist. Load stays blocked,
+   * while an extension allowed in any state can still run.
+   */
   assert(feeder_start(&controller, 0, FEEDER_FEED));
   assert(feeder_start(&controller, 1, FEEDER_RETRACT));
   assert(!feeder_start(&controller, 0, FEEDER_RETRACT));
@@ -510,6 +654,8 @@ int main(void) {
   assert(calls == FEEDER_CHANNEL_COUNT + 1);
   assert(feeder_finish(&controller, 0));
   assert(feeder_finish(&controller, 1));
+  /* Verify navigation wraps across both ends after the operations finish.
+   */
   menu.selection = 3;
   assert(feeder_menu_move(&menu, true));
   assert(menu.selection == 0);

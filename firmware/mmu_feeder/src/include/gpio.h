@@ -1,3 +1,9 @@
+/* Digital pin access for LPC1769 pins encoded as port times 32 plus bit.
+ * Output setup chooses the starting level before driving the pin. An input
+ * can use an internal pull-up, which weakly holds the line high when nothing
+ * is driving it.
+ */
+
 #ifndef GPIO_H
 #define GPIO_H
 

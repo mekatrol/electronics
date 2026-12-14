@@ -1,3 +1,9 @@
+/* A controller-backed menu with built-in actions followed by optional
+ * caller-supplied actions. State masks use one bit per operation state. Keep
+ * the action array and its callback contexts alive while the menu can use
+ * them.
+ */
+
 #ifndef FEEDER_MENU_H
 #define FEEDER_MENU_H
 

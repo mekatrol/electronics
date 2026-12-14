@@ -1,3 +1,8 @@
+/* Periodic raw sampling of the board's three internal ADC inputs used for
+ * temperature diagnostics. Values are unsigned 12-bit counts. A read returns
+ * false for an invalid channel or until that input has been sampled.
+ */
+
 #ifndef TEMPERATURE_H
 #define TEMPERATURE_H
 

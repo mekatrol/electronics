@@ -1,3 +1,9 @@
+/* Decoder state kept by the caller between samples. Seed previous with the
+ * initial two-bit A/B state and pressed with the initial switch state. Each
+ * call returns a signed knob movement and writes whether there was a new
+ * debounced press.
+ */
+
 #ifndef ENCODER_H
 #define ENCODER_H
 

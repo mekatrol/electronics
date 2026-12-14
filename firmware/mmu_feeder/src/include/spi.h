@@ -1,3 +1,8 @@
+/* Hardware SPI byte transport for the SD card. Each transfer sends and
+ * receives eight bits simultaneously. Card selection is managed by the
+ * caller. Initialization uses a slow clock before the card is ready.
+ */
+
 #ifndef SPI_H
 #define SPI_H
 

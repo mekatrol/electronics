@@ -1,3 +1,8 @@
+/* The built-in font stores each glyph as vertical bit columns. This layout
+ * lets the LCD renderer send a glyph column directly to an eight-pixel
+ * display page without a framebuffer.
+ */
+
 #include "display_font.h"
 
 #define DISPLAY_FONT_FIRST (0x20u)
@@ -103,9 +108,15 @@ static uint8_t const glyphs[DISPLAY_FONT_LAST - DISPLAY_FONT_FIRST + 1u]
     ['~' - DISPLAY_FONT_FIRST] = {0x08u, 0x04u, 0x08u, 0x10u, 0x08u},
 };
 
+/* Select one column of a printable ASCII glyph. The caller handles spacing
+ * between characters.
+ */
 uint8_t display_font_column(char character, uint32_t column) {
   uint8_t const code = (uint8_t)character;
 
+  /* Use a blank column for unsupported character codes so arbitrary bytes
+   * cannot index outside the font. Column bounds are checked by the caller.
+   */
   if ((code < DISPLAY_FONT_FIRST) || (code > DISPLAY_FONT_LAST)) {
     return 0u;
   }

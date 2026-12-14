@@ -1,5 +1,14 @@
+/* This is the panel menu state machine. An encoder turn changes the
+ * highlighted entry or preview value. A press changes screens or returns an
+ * action for the panel adapter to perform. Keeping those decisions here
+ * allows host tests without LCD or switch hardware.
+ */
+
 #include "feeder_ui.h"
 
+/* The channel menu label positions follow the option enum order used by
+ * navigation and activation.
+ */
 static const char *const options[] = {
     "Load", "Unload", "Material type", "Material color", "Sensor", "Back",
 };
@@ -15,12 +24,18 @@ static const char *const backlight_colors[FEEDER_BACKLIGHT_COUNT] = {
 };
 
 feeder_backlight_t feeder_ui_backlight(const feeder_ui_t *ui) {
+  /* Preview the selected backlight color while editing. The cancel entry
+   * previews the saved color.
+   */
   if (ui->screen == FEEDER_UI_BACKLIGHT && ui->value != BACKLIGHT_CANCEL) {
     return (feeder_backlight_t)ui->value;
   }
   return ui->controller->backlight;
 }
 
+/* Cycle an inclusive range so the encoder can traverse options continuously
+ * in either direction.
+ */
 static uint8_t move(uint8_t value, uint8_t first, uint8_t last, bool forward) {
   if (forward) {
     return value == last ? first : value + 1u;
@@ -29,6 +44,9 @@ static uint8_t move(uint8_t value, uint8_t first, uint8_t last, bool forward) {
 }
 
 void feeder_ui_move(feeder_ui_t *ui, bool forward) {
+  /* Interpret a turn according to the screen. The home selection includes
+   * one extra value for Setup after the five channels.
+   */
   switch (ui->screen) {
     case FEEDER_UI_SENSOR:
       break;
@@ -49,6 +67,9 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
       ui->value = move(ui->value, FEEDER_BACKLIGHT_WHITE,
                        BACKLIGHT_CANCEL, forward);
       break;
+    /* Choose between the two confirmation choices based on the turn
+     * direction.
+     */
     case FEEDER_UI_SD_CONFIRM:
       ui->value = forward;
       break;
@@ -61,6 +82,9 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
 
 /* Load and unload record manual filament status during board bring-up. */
 feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
+  /* First handle screens that do not require a channel's filament record.
+   * Setup uses a sentinel selection outside the channel array.
+   */
   switch (ui->screen) {
     case FEEDER_UI_HOME:
       if (ui->channel == FEEDER_CHANNEL_COUNT) {
@@ -72,6 +96,9 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       }
       return FEEDER_UI_NO_CHANGE;
     case FEEDER_UI_SETUP:
+      /* Setup can return home, open a preview at the current backlight color
+       * or open a reset prompt with cancellation selected.
+       */
       if (ui->option == SETUP_BACK) {
         ui->screen = FEEDER_UI_HOME;
       } else if (ui->option == SETUP_BACKLIGHT) {
@@ -82,6 +109,9 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
         ui->screen = FEEDER_UI_SD_CONFIRM;
       }
       return FEEDER_UI_NO_CHANGE;
+    /* Return to Setup and persist a color only if the user selected a real
+     * color.
+     */
     case FEEDER_UI_BACKLIGHT:
       ui->screen = FEEDER_UI_SETUP;
       if (ui->value == BACKLIGHT_CANCEL) {
@@ -89,6 +119,9 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       }
       ui->controller->backlight = (feeder_backlight_t)ui->value;
       return FEEDER_UI_SAVE;
+    /* Hand a confirmed reset to the panel adapter. Either answer closes the
+     * prompt.
+     */
     case FEEDER_UI_SD_CONFIRM:
       ui->screen = FEEDER_UI_SETUP;
       return ui->value ? FEEDER_UI_INITIALIZE_SD : FEEDER_UI_NO_CHANGE;
@@ -101,6 +134,9 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       break;
   }
 
+  /* Only the channel menu and its two editors reach this point. A press in
+   * an editor commits its selected value and requests a save.
+   */
   feeder_filament_t *filament = &ui->controller->filament[ui->channel];
   if (ui->screen == FEEDER_UI_MATERIAL) {
     filament->material = (feeder_material_t)ui->value;
@@ -113,6 +149,10 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
     return FEEDER_UI_SAVE;
   }
 
+  /* Dispatch the selected channel action. Load and unload are operator-
+   * reported status updates, while the other entries open a view or return
+   * home.
+   */
   switch (ui->option) {
     case LOAD:
     case UNLOAD:
@@ -140,11 +180,17 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
 
 bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
                    char line[FEEDER_HOME_COLUMNS + 1u]) {
+  /* Delegate home rows to the fixed-width formatter and highlight the page
+   * that matches the encoder selection.
+   */
   if (ui->screen == FEEDER_UI_HOME) {
     feeder_home_line(ui->controller, page, line);
     return page == ui->channel + 1u;
   }
 
+  /* Start with an empty row so unassigned pages clear old text. Page zero
+   * displays the screen title.
+   */
   line[0] = '\0';
   if (page == 0u) {
     if (ui->screen == FEEDER_UI_SETUP || ui->screen == FEEDER_UI_SD_CONFIRM ||
@@ -164,6 +210,9 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     return false;
   }
 
+  /* Choose the text and highlight independently for each screen. Pages with
+   * no mapped row retain the empty string.
+   */
   const char *label;
   bool selected = false;
   if (ui->screen == FEEDER_UI_MENU && page <= BACK + 1u) {
@@ -213,6 +262,8 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     return false;
   }
 
+  /* Bound the copy to the LCD text width and terminate the caller's buffer.
+   */
   uint8_t column = 0;
   while (*label != '\0' && column < FEEDER_HOME_COLUMNS) {
     line[column++] = *label++;

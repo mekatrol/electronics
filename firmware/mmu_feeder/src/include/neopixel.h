@@ -1,3 +1,8 @@
+/* Send one RGB color to every LED on the addressable chain. The pin is a
+ * board GPIO identifier, component intensities are bytes and pixel_count
+ * specifies how many 24-bit values are emitted.
+ */
+
 #ifndef NEOPIXEL_H
 #define NEOPIXEL_H
 

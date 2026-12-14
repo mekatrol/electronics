@@ -410,6 +410,14 @@ TODO: verify output polarity and reset states on hardware before attaching loads
 
 ## Documentation
 
+The source comments explain how each device communicates with the controller
+and how the firmware handles timing, errors and state transitions. Start with
+`src/main.c` to see how the services are called, then follow their public
+headers in `src/include/` into the implementations. The checked-in VS Code
+files use the editor's JSON-with-comments format. Make generates the
+separate, machine-readable `compile_commands.json`.
+
+
 - [AGENTS.md](AGENTS.md) documents project instructions and the phased plan.
 - [BENCH_TESTS.md](BENCH_TESTS.md) records physical verification.
 

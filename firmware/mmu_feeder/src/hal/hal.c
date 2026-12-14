@@ -1,3 +1,9 @@
+/* The hardware abstraction layer owns board-wide startup and fault behavior.
+ * SysTick is the Cortex-M timer used as a millisecond clock. The watchdog is
+ * a separate countdown that resets the controller if software stops
+ * refreshing it.
+ */
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -13,9 +19,15 @@
 #define WATCHDOG_FEED (*(volatile uint32_t *)0x40000008u)
 #define WATCHDOG_CLOCK_SELECT (*(volatile uint32_t *)0x40000010u)
 
+/* The tick interrupt updates the time asynchronously. Volatile keeps
+ * foreground reads tied to the shared value.
+ */
 static volatile uint32_t milliseconds;
 static volatile bool fault_latched;
 
+/* Drive the existing heater and fan output latches low; physical reset and
+ * fault levels still require bench verification.
+ */
 static void force_outputs_off(void) {
   gpio_write(BOARD_HEATER_0_PIN, false);
   gpio_write(BOARD_HEATER_1_PIN, false);
@@ -36,6 +48,9 @@ void hal_initialize_safe_outputs(void) {
   fault_latched = false;
 }
 
+/* Mask interrupts while setting the outputs and latch. The health task uses
+ * the latch to stop watchdog refreshes.
+ */
 void hal_fault(void) {
   __asm volatile("cpsid i" ::: "memory");
   force_outputs_off();
@@ -43,29 +58,51 @@ void hal_fault(void) {
   __asm volatile("cpsie i" ::: "memory");
 }
 
+/* Expose the recorded fault to foreground services.
+ */
 bool hal_fault_latched(void) { return fault_latched; }
 
+/* Return the wrapping millisecond tick. Compare times using elapsed unsigned
+ * arithmetic.
+ */
 uint32_t hal_milliseconds(void) { return milliseconds; }
 
 void hal_initialize_tick(void) {
+  /* An inclusive countdown needs a reload value one below the requested
+   * cycle count. Control value seven enables the counter, interrupt and CPU
+   * clock source.
+   */
   SYSTICK_RELOAD = 120000u - 1u;
   SYSTICK_CURRENT = 0u;
   SYSTICK_CONTROL = 7u;
 }
 
+/* Keep the interrupt short. Scheduling runs in the foreground using this
+ * counter.
+ */
 void SysTick_Handler(void) { milliseconds++; }
 
 void hal_initialize_watchdog(void) {
   /* 4 MHz internal RC / 4, giving a conservative two-second timeout. */
   WATCHDOG_CLOCK_SELECT = 1u;
   WATCHDOG_TIMER_CONSTANT = 2000000u;
+  /* Enable the watchdog and allow expiration to reset the microcontroller.
+   */
   WATCHDOG_MODE = 3u;
   hal_feed_watchdog();
 }
 
+/* The watchdog refreshes only after receiving both bytes in order.
+ */
 void hal_feed_watchdog(void) {
+  /* Both writes go to the same register in this order to reduce the chance
+   * that an accidental register write resets the countdown.
+   */
   WATCHDOG_FEED = 0xAAu;
   WATCHDOG_FEED = 0x55u;
 }
 
+/* Clear the processor interrupt mask after startup has configured the
+ * peripherals.
+ */
 void hal_enable_interrupts(void) { __asm volatile("cpsie i" ::: "memory"); }

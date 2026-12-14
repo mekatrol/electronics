@@ -1,8 +1,12 @@
 {
+    // Apply repository editor defaults when this directory is opened as a workspace.
     "C_Cpp.errorSquiggles": "enabled",
+    // Treat the public headers as C when the editor has no source-file context.
     "files.associations": {
         "*.h": "c"
     },
+    // Discover the Make configuration when the workspace opens.
     "makefile.configureOnOpen": true,
+    // Let clangd provide language indexing without a second IntelliSense engine.
     "C_Cpp.intelliSenseEngine": "disabled"
 }

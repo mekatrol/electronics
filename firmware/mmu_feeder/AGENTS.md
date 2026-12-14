@@ -97,3 +97,20 @@ feed/retract with representative empty and full spools.
 - Keep `main.c` small, interrupts short and work bounded and non-blocking.
 - Mark uncertain hardware facts `TODO: verify on hardware` and leave affected
   outputs safe until verified.
+- Add detailed comments to every new or modified code file. Explain its role
+  and how it interacts with nearby modules. Within each function or method,
+  comment every distinct group of logic, including setup, validation, loops,
+  branches, state transitions, error handling and cleanup. Explain both what
+  the code does and why it takes that approach. Prefer more useful detail
+  when in doubt.
+- Write for a developer with no prior knowledge of the project, connected
+  devices or their datasheets. Introduce each device and relevant protocol,
+  define abbreviations, and explain registers, bit fields, units, constants,
+  timing, signal polarity, data formats and sequencing wherever they affect
+  the code. Describe what the software assumes and mark uncertain hardware
+  facts `TODO: verify on hardware`.
+- Apply the same standard to public headers, assembly, linker scripts, build
+  rules, tests, helper scripts and configuration. Use the file's supported
+  comment syntax or document its entries in nearby Markdown if the format has
+  no comments. Explain what each test scenario exercises and why its expected
+  result matters. Update comments alongside behavior changes.

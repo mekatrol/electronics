@@ -1,3 +1,8 @@
+/* In-memory state for the five zero-indexed feeder channels and the
+ * backlight preference. Start and finish update operation bookkeeping. The
+ * caller is responsible for actual mechanics and safe output transitions.
+ */
+
 #ifndef FEEDER_STATE_H
 #define FEEDER_STATE_H
 
@@ -16,6 +21,9 @@ typedef enum {
   FEEDER_STATE_COUNT
 } feeder_state_t;
 
+/* Backlight choices are saved as settings bytes and mapped to RGB values by
+ * the panel.
+ */
 typedef enum {
   FEEDER_BACKLIGHT_WHITE,
   FEEDER_BACKLIGHT_RED,
@@ -27,6 +35,9 @@ typedef enum {
   FEEDER_BACKLIGHT_COUNT
 } feeder_backlight_t;
 
+/* Keep each channel's operation and filament metadata alongside the shared
+ * panel preference.
+ */
 typedef struct {
   feeder_state_t channels[FEEDER_CHANNEL_COUNT];
   feeder_filament_t filament[FEEDER_CHANNEL_COUNT];

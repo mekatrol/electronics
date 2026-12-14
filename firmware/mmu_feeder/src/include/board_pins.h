@@ -1,3 +1,9 @@
+/* The board wiring map expressed as processor pin numbers. Display pins
+ * connect to the EXP panel connectors. SD pins here refer to the onboard
+ * card slot. The heater, fan and temperature names describe the original
+ * board connectors.
+ */
+
 #ifndef PINS_H
 #define PINS_H
 
@@ -9,6 +15,9 @@
 #define LPC_PIN(port, bit) (((port) * 32u) + (bit))
 
 enum {
+  /* EXP display signal assignments include clock, controller commands and
+   * encoder inputs.
+   */
   BOARD_DISPLAY_SPI_CLOCK_PIN = LPC_PIN(0u, 15u),
   BOARD_DISPLAY_SPI_MOSI_PIN = LPC_PIN(0u, 18u),
   BOARD_DISPLAY_ENCODER_BUTTON_PIN = LPC_PIN(0u, 28u),
@@ -20,17 +29,30 @@ enum {
   BOARD_DISPLAY_SD_DETECT_PIN = LPC_PIN(1u, 31u),
   BOARD_DISPLAY_ENCODER_A_PIN = LPC_PIN(3u, 26u),
   BOARD_DISPLAY_ENCODER_B_PIN = LPC_PIN(3u, 25u),
+  /* Power-switch outputs are named for the original loads and kept inactive
+   * by the firmware.
+   */
   BOARD_HEATER_0_PIN = LPC_PIN(2u, 7u),
   BOARD_HEATER_1_PIN = LPC_PIN(2u, 4u),
   BOARD_HEATED_BED_PIN = LPC_PIN(2u, 5u),
   BOARD_FAN_0_PIN = LPC_PIN(2u, 3u),
+  /* Original thermistor connectors route to analog inputs on the
+   * microcontroller.
+   */
   BOARD_TEMPERATURE_0_PIN = LPC_PIN(0u, 23u),
   BOARD_TEMPERATURE_1_PIN = LPC_PIN(0u, 24u),
   BOARD_TEMPERATURE_BED_PIN = LPC_PIN(0u, 25u),
+  /* I2C carries ADC traffic over separate data and clock wires.
+   */
   BOARD_I2C_SDA_PIN = LPC_PIN(0u, 0u),
   BOARD_I2C_SCL_PIN = LPC_PIN(0u, 1u),
+  /* UART has one transmit wire and one receive wire.
+   */
   BOARD_UART_TX_PIN = LPC_PIN(0u, 2u),
   BOARD_UART_RX_PIN = LPC_PIN(0u, 3u),
+  /* The onboard card shares one SPI clock between transmit and receive and
+   * has separate data lines.
+   */
   BOARD_SD_CHIP_SELECT_PIN = LPC_PIN(0u, 6u),
   BOARD_SD_SPI_CLOCK_PIN = LPC_PIN(0u, 7u),
   BOARD_SD_SPI_MISO_PIN = LPC_PIN(0u, 8u),

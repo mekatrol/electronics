@@ -1,3 +1,7 @@
+/* A five-column font with a sixth blank column for spacing. Each returned
+ * byte encodes up to eight vertical pixels, one per bit.
+ */
+
 #ifndef DISPLAY_FONT_H
 #define DISPLAY_FONT_H
 

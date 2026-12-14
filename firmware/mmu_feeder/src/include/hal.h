@@ -1,3 +1,9 @@
+/* Board-wide startup, millisecond time and watchdog operations. Read elapsed
+ * time using unsigned subtraction across wraparound. The fault latch tells
+ * foreground code to stop refreshing the watchdog after safe output
+ * handling.
+ */
+
 #ifndef HAL_H
 #define HAL_H
 

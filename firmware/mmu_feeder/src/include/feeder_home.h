@@ -1,3 +1,8 @@
+/* Text formatting for channel summaries and the Setup row. The caller
+ * provides room for 21 visible characters and a terminating zero. Label
+ * lookups expect values inside the matching enum range.
+ */
+
 #ifndef FEEDER_HOME_H
 #define FEEDER_HOME_H
 

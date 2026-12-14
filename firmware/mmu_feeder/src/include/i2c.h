@@ -1,3 +1,9 @@
+/* Asynchronous two-wire bus transfer using a seven-bit device address. A
+ * request may write, read, or write then read. Start queues one transfer and
+ * polling advances it. The time arguments are milliseconds from the same
+ * wrapping clock.
+ */
+
 #ifndef I2C_H
 #define I2C_H
 

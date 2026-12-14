@@ -1,3 +1,9 @@
+/* Filament presence, spool material and spool color are recorded separately
+ * so an unknown value can be displayed explicitly. Material and color
+ * choices are UI metadata. The settings record stores enum values as bytes,
+ * so changing their order affects compatibility.
+ */
+
 #ifndef FEEDER_FILAMENT_H
 #define FEEDER_FILAMENT_H
 

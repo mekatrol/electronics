@@ -1,6 +1,9 @@
 {
+    // Recommend the editor integrations used with this Make-based project.
     "recommendations": [
+        // clangd reads the compilation database to index and check the C project.
         "llvm-vs-code-extensions.vscode-clangd",
+        // Makefile Tools discovers and runs the project Make targets.
         "ms-vscode.makefile-tools"
     ]
 }
