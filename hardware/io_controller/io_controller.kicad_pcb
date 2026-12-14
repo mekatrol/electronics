@@ -115,7 +115,6 @@
 		)
 		(capping no)
 		(filling no)
-		(zone_defaults)
 		(pcbplotparams
 			(layerselection 0x00000000_00000000_55555555_5755f5ff)
 			(plot_on_all_layers_selection 0x00000000_00000000_00000000_00000000)
@@ -208,7 +207,7 @@
 		(property ki_fp_filters "Fiducial*")
 		(path "/975919e0-7331-43e5-8bc0-2f6d73c26816")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -316,7 +315,7 @@
 		(property ki_fp_filters "Fiducial*")
 		(path "/c517a1fc-ba3b-4fed-aeb7-feede609dd5a")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -422,7 +421,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/c3ba0213-40fe-40d9-adf3-bdf353844d0d")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -568,7 +567,7 @@
 		(property ki_fp_filters "Connector*:*_1x??_*")
 		(path "/1d244f8b-cc28-424d-8096-d60c0d25ad5b")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -922,7 +921,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/8e9b3e2c-d84d-4d17-a59d-49f2b5125f59")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -1070,7 +1069,7 @@
 		(property ki_fp_filters "Fiducial*")
 		(path "/adfd79ff-efd3-4f0e-b208-e8be127df83b")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -1176,7 +1175,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/ec69f3de-7b25-4dc1-a018-70eb9babc3b5")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -1322,7 +1321,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/5002583f-2765-4193-8310-165f527e19e7")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -1468,7 +1467,7 @@
 		(property ki_fp_filters "DIP*W7.62mm* SO14* SSOP?14* TSSOP?14* SOIC*3.9x8.7mm*P1.27mm*")
 		(path "/8c195b10-42cf-4443-94a3-e83fb1082056")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -1905,7 +1904,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/b1fec907-9312-4e51-9eb5-5a4389e10cd2")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -2051,7 +2050,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/bd7a147e-22ee-4cb4-8884-311d1e23a400")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -2197,7 +2196,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/3c5e46aa-5a68-4ede-a1c2-3b3be5071e41")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -2634,7 +2633,7 @@
 		(property ki_fp_filters "MountingHole*Pad*")
 		(path "/5e0a17ae-1341-41e4-bc4d-f4e950db08ab")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -2743,7 +2742,7 @@
 		(property ki_fp_filters "Connector*:*_1x??_*")
 		(path "/218cba21-2ae6-4083-949a-cac9f3c8d52b")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -2998,7 +2997,7 @@
 		(property ki_fp_filters "D*SMA*")
 		(path "/f509fa4a-406e-40fc-91b3-fc9489330db3")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -3273,7 +3272,7 @@
 		(property ki_fp_filters "Connector*:*_1x??_*")
 		(path "/b35497e0-980b-4acc-88fa-3bcb0096dc78")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -3525,7 +3524,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/c4fe1a86-aac6-45d2-9c06-f581b548a7ab")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -3672,7 +3671,7 @@
 		(property ki_fp_filters "Connector*:*_1x??_*")
 		(path "/ab775bc5-3810-47a5-af8a-b345cd6f58cf")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -3925,7 +3924,7 @@
 		(property ki_fp_filters "MountingHole*Pad*")
 		(path "/a8c69e60-9833-474a-b13c-f75f9f0dca41")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -4034,7 +4033,7 @@
 		(property ki_fp_filters "Connector*:*_1x??_*")
 		(path "/a51e1654-9bab-499c-afa8-13f6b0845b56")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -4389,7 +4388,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/28ec17b9-ee00-4407-8d20-167dc774ecf6")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -4539,7 +4538,7 @@
 		(property ki_fp_filters "D*SMA*")
 		(path "/0a942766-bf8f-47e8-ae5b-f1344e59f843")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -4813,7 +4812,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/3b81c298-5e70-4e9f-81b8-1db947f1e498")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -4960,7 +4959,7 @@
 		(property ki_fp_filters "Connector*:*_1x??_*")
 		(path "/a07daef5-7eea-4498-91fa-6bf908cdeadc")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5212,7 +5211,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/8e3fc9e6-b093-4d5e-9e3d-8eba963d1cae")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5358,7 +5357,7 @@
 		(property ki_fp_filters "R_*")
 		(path "/87461381-d14b-4813-98c9-5794fc8d8c57")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5504,7 +5503,7 @@
 		(property ki_fp_filters "Connector*:*_1x??_*")
 		(path "/43ae847c-e02b-46ae-91b9-5519f658d426")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -5783,7 +5782,7 @@
 		)
 		(path "/cd52812b-25f2-4f7e-9984-1c6920114dc2")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -6431,7 +6430,7 @@
 		(property ki_fp_filters "Connector*:*_1x??_*")
 		(path "/f7b293d4-86a1-4d14-be33-552a4de1b02b")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -6683,7 +6682,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/1e0f1d25-0d0f-4562-a13e-2ab798a13a55")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -6829,7 +6828,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/22acb755-d434-44f4-965a-98685fefdd93")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -6977,7 +6976,7 @@
 		(property ki_fp_filters "MountingHole*Pad*")
 		(path "/11ee6c9c-af27-4f01-b36b-f0e0ed406228")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -7088,7 +7087,7 @@
 		(property ki_fp_filters "MountingHole*Pad*")
 		(path "/72e16056-f54a-4e59-8c17-0b2445258f41")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
@@ -7197,7 +7196,7 @@
 		(property ki_fp_filters "C_*")
 		(path "/8695aee2-0445-426d-89c9-a2a28d7f1e69")
 		(sheetname "/")
-		(sheetfile "led_controller.kicad_sch")
+		(sheetfile "io_controller.kicad_sch")
 		(units
 			(unit
 				(name "A")
