@@ -4421,7 +4421,7 @@
 		)
 		(uuid "e1cc561f-f916-4e92-bb36-9d3e6a3ac57f")
 	)
-	(global_label "SDA"
+	(global_label "IO9"
 		(shape input)
 		(at 97.79 43.18 180)
 		(fields_autoplaced yes)
@@ -4433,7 +4433,7 @@
 		)
 		(uuid "09ef6abc-64bd-4f71-b626-71959ceea3d2")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 91.2367 43.18 0)
+			(at 91.66 43.18 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4445,7 +4445,7 @@
 			)
 		)
 	)
-	(global_label "SCL"
+	(global_label "IO10"
 		(shape input)
 		(at 97.79 45.72 180)
 		(fields_autoplaced yes)
@@ -4457,7 +4457,7 @@
 		)
 		(uuid "1b368c00-511e-40ae-9f47-e333c01ca9b2")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 91.2972 45.72 0)
+			(at 90.4505 45.72 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4469,7 +4469,7 @@
 			)
 		)
 	)
-	(global_label "IO3{slash}RX"
+	(global_label "IO7"
 		(shape input)
 		(at 140.97 43.18 180)
 		(fields_autoplaced yes)
@@ -4481,7 +4481,7 @@
 		)
 		(uuid "1c0f9fae-d19d-4cdb-a3ae-7199e1c75841")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 131.03 43.18 0)
+			(at 134.84 43.18 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4493,7 +4493,7 @@
 			)
 		)
 	)
-	(global_label "IO1"
+	(global_label "IO5"
 		(shape input)
 		(at 140.97 38.1 180)
 		(fields_autoplaced yes)
@@ -4517,7 +4517,7 @@
 			)
 		)
 	)
-	(global_label "IO5"
+	(global_label "IO2"
 		(shape input)
 		(at 138.43 91.44 0)
 		(fields_autoplaced yes)
@@ -4637,7 +4637,7 @@
 			)
 		)
 	)
-	(global_label "IO4"
+	(global_label "IO3"
 		(shape input)
 		(at 138.43 93.98 0)
 		(fields_autoplaced yes)
@@ -4685,7 +4685,7 @@
 			)
 		)
 	)
-	(global_label "IO3"
+	(global_label "IO4"
 		(shape input)
 		(at 138.43 96.52 0)
 		(fields_autoplaced yes)
@@ -4733,7 +4733,7 @@
 			)
 		)
 	)
-	(global_label "IO2"
+	(global_label "IO6"
 		(shape input)
 		(at 138.43 99.06 0)
 		(fields_autoplaced yes)
@@ -4757,7 +4757,7 @@
 			)
 		)
 	)
-	(global_label "IO2"
+	(global_label "IO6"
 		(shape input)
 		(at 140.97 40.64 180)
 		(fields_autoplaced yes)
@@ -4781,7 +4781,7 @@
 			)
 		)
 	)
-	(global_label "IO3"
+	(global_label "IO4"
 		(shape input)
 		(at 248.92 105.41 180)
 		(fields_autoplaced yes)
@@ -4829,7 +4829,7 @@
 			)
 		)
 	)
-	(global_label "IO3{slash}RX"
+	(global_label "IO7"
 		(shape input)
 		(at 138.43 86.36 0)
 		(fields_autoplaced yes)
@@ -4841,7 +4841,7 @@
 		)
 		(uuid "7139ea1d-2569-4a2a-bfa3-a5e9d4f2c8e9")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 148.37 86.36 0)
+			(at 144.56 86.36 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4853,7 +4853,7 @@
 			)
 		)
 	)
-	(global_label "IO4"
+	(global_label "IO3"
 		(shape input)
 		(at 248.92 82.55 180)
 		(fields_autoplaced yes)
@@ -4925,7 +4925,7 @@
 			)
 		)
 	)
-	(global_label "IO5"
+	(global_label "IO2"
 		(shape input)
 		(at 248.92 63.5 180)
 		(fields_autoplaced yes)
@@ -4973,7 +4973,7 @@
 			)
 		)
 	)
-	(global_label "SCL"
+	(global_label "IO10"
 		(shape input)
 		(at 81.28 93.98 180)
 		(fields_autoplaced yes)
@@ -4985,7 +4985,7 @@
 		)
 		(uuid "b9b8ffdf-9151-4976-b435-8770963bb847")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 74.7872 93.98 0)
+			(at 73.9405 93.98 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5045,7 +5045,7 @@
 			)
 		)
 	)
-	(global_label "IO1"
+	(global_label "IO5"
 		(shape input)
 		(at 138.43 101.6 0)
 		(fields_autoplaced yes)
@@ -5069,7 +5069,7 @@
 			)
 		)
 	)
-	(global_label "SDA"
+	(global_label "IO9"
 		(shape input)
 		(at 81.28 91.44 180)
 		(fields_autoplaced yes)
@@ -5081,7 +5081,7 @@
 		)
 		(uuid "d93122bc-59c8-4a13-a952-b51e37d499e8")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 74.7267 91.44 0)
+			(at 75.15 91.44 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5093,7 +5093,7 @@
 			)
 		)
 	)
-	(global_label "IO4{slash}TX"
+	(global_label "IO8"
 		(shape input)
 		(at 138.43 83.82 0)
 		(fields_autoplaced yes)
@@ -5105,7 +5105,7 @@
 		)
 		(uuid "dcdc2997-e351-49ee-b980-a212e1087bce")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 148.0676 83.82 0)
+			(at 144.56 83.82 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5117,7 +5117,7 @@
 			)
 		)
 	)
-	(global_label "IO6"
+	(global_label "IO1"
 		(shape input)
 		(at 248.92 44.45 180)
 		(fields_autoplaced yes)
@@ -5141,7 +5141,7 @@
 			)
 		)
 	)
-	(global_label "IO4{slash}TX"
+	(global_label "IO8"
 		(shape input)
 		(at 140.97 45.72 180)
 		(fields_autoplaced yes)
@@ -5153,7 +5153,7 @@
 		)
 		(uuid "e3858ed1-a342-484d-a793-1197afc0ce80")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 131.3324 45.72 0)
+			(at 134.84 45.72 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5165,7 +5165,7 @@
 			)
 		)
 	)
-	(global_label "IO6"
+	(global_label "IO1"
 		(shape input)
 		(at 138.43 88.9 0)
 		(fields_autoplaced yes)
