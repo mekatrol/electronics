@@ -41,10 +41,13 @@ g_pfnVectors:
   .word 0
   .word PendSV_Handler
   .word SysTick_Handler
-  /* Route all 35 external interrupt slots to the default handler until a
-   * peripheral requires its own interrupt.
+  /* External IRQ 0 is the watchdog. IRQ 1 is Timer 0, which generates
+   * stepper edges. Route the remaining 33 peripheral slots to the fault
+   * handler.
    */
-  .rept 35
+  .word Default_Handler
+  .word TIMER0_IRQHandler
+  .rept 33
   .word Default_Handler
   .endr
 

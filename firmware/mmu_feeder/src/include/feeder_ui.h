@@ -19,7 +19,8 @@ typedef enum {
   FEEDER_UI_SENSOR,
   FEEDER_UI_SETUP,
   FEEDER_UI_BACKLIGHT,
-  FEEDER_UI_SD_CONFIRM
+  FEEDER_UI_SD_CONFIRM,
+  FEEDER_UI_SCOPE_Y /* Signal-only Y test controls. */
 } feeder_screen_t;
 
 /* The channel can equal the channel count on the home screen to represent
@@ -43,20 +44,27 @@ typedef struct {
    */
   uint8_t option;
   /* Pending editor choice. Holds a material, filament or backlight color,
-   * a backlight cancel selection, or the SD reset confirmation choice,
+   * a backlight cancel selection, an SD reset choice, or a Y scope action,
    * depending on screen.
    */
   uint8_t value;
+  /* Selected electrical DIR level for the next continuous Y scope run. */
+  bool scope_dir_high;
+  /* Current continuous Y scope state, refreshed from the timer by the panel. */
+  bool scope_running;
 } feeder_ui_t;
 
 void feeder_ui_move(feeder_ui_t *ui, bool forward);
-/* A press can request persistence or reset. The panel dispatches the request
+/* A press can request persistence, reset, or a bench signal test. The panel dispatches the request
  * separately from rendering.
  */
 typedef enum {
   FEEDER_UI_NO_CHANGE,
   FEEDER_UI_SAVE,
-  FEEDER_UI_INITIALIZE_SD
+  FEEDER_UI_INITIALIZE_SD,
+  FEEDER_UI_SCOPE_Y_LOW, /* Start Y STEP with DIR low and ENABLE inactive. */
+  FEEDER_UI_SCOPE_Y_HIGH, /* Start Y STEP with DIR high and ENABLE inactive. */
+  FEEDER_UI_SCOPE_STOP /* Cancel the active burst. */
 } feeder_ui_action_t;
 
 feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui);

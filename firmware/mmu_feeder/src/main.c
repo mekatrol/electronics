@@ -14,6 +14,7 @@
 #include "i2c.h"
 #include "scheduler.h"
 #include "sd_card.h"
+#include "stepper.h"
 #include "temperature.h"
 #include "uart.h"
 
@@ -45,13 +46,60 @@ static feeder_controller_t feeder;
  */
 static void service_control(void) { temperature_service(); }
 
+/* UART bench commands and reply bytes use ASCII. The Y train lasts about
+ * two seconds for scope capture. The X jog is shorter and slower for bring-up
+ * after its enable configuration has been verified.
+ */
+enum {
+  UART_SCOPE_Y_LOW = 'y', /* Scope train with DIR low. */
+  UART_SCOPE_Y_HIGH = 'Y', /* Scope train with DIR high. */
+  UART_JOG_X_LOW = 'x', /* Powered jog with DIR low, when verified. */
+  UART_JOG_X_HIGH = 'X', /* Powered jog with DIR high, when verified. */
+  UART_STOP_STEPPER = '!', /* Cancel either type of burst. */
+  UART_STEPPER_ACCEPTED = '+', /* Start accepted or stop processed. */
+  UART_STEPPER_REJECTED = '-', /* Start rejected, no change to active burst. */
+  JOG_STEP_COUNT = 100u, /* Rising edges per short motor jog. */
+  JOG_PERIOD_US = 5000u, /* Nominal 200 Hz bench jog rate. */
+};
+
 static void service_communication(void) {
   uint8_t value;
+
+  /* Advance UART and dispatch at most one received byte per pass. A start
+   * arms the timer and returns while LCD and encoder services keep running.
+   */
   uart_service();
-  /* Diagnostic loopback is bounded to one byte per scheduler pass. */
-  if (uart_read_byte(&value)) {
-    (void)uart_write_byte(value);
+  if (!uart_read_byte(&value)) {
+    return;
   }
+
+  /* Route scope commands only to Y. The X commands require an independently
+   * verified enable configuration and are rejected on the default build.
+   */
+  switch (value) {
+  case UART_SCOPE_Y_LOW:
+  case UART_SCOPE_Y_HIGH:
+    value = stepper_start_scope_y(value == UART_SCOPE_Y_HIGH)
+                ? UART_STEPPER_ACCEPTED : UART_STEPPER_REJECTED;
+    break;
+  case UART_JOG_X_LOW:
+  case UART_JOG_X_HIGH:
+    value = stepper_start(STEPPER_X, value == UART_JOG_X_HIGH,
+                          JOG_STEP_COUNT, JOG_PERIOD_US, true)
+                ? UART_STEPPER_ACCEPTED : UART_STEPPER_REJECTED;
+    break;
+  case UART_STOP_STEPPER:
+    /* Cancel Timer 0 and return the current socket to its idle state. */
+    stepper_stop();
+    value = UART_STEPPER_ACCEPTED;
+    break;
+  default:
+    /* Keep existing loopback behavior for unreserved bytes. */
+    break;
+  }
+
+  /* Queue the acknowledgment or echo without waiting for UART transmission. */
+  (void)uart_write_byte(value);
 }
 
 /* Advance the SD transport first so the settings layer can observe the
@@ -93,6 +141,7 @@ int main(void) {
   __asm volatile("cpsid i" ::: "memory");
   clock_initialize();
   hal_initialize_safe_outputs();
+  stepper_initialize();
   hal_initialize_tick();
   uart_initialize();
   i2c_initialize();

@@ -29,6 +29,25 @@ enum {
   BOARD_DISPLAY_SD_DETECT_PIN = LPC_PIN(1u, 31u),
   BOARD_DISPLAY_ENCODER_A_PIN = LPC_PIN(3u, 26u),
   BOARD_DISPLAY_ENCODER_B_PIN = LPC_PIN(3u, 25u),
+  /* Driver socket logic inputs. STEP advances the driver, DIR selects
+   * direction and ENABLE is expected to be inactive high.
+   * TODO: verify on hardware, including polarity and levels during reset.
+   */
+  BOARD_X_STEP_PIN = LPC_PIN(2u, 2u),
+  BOARD_X_DIR_PIN = LPC_PIN(2u, 6u),
+  BOARD_X_ENABLE_PIN = LPC_PIN(2u, 1u),
+  BOARD_Y_STEP_PIN = LPC_PIN(0u, 19u),
+  BOARD_Y_DIR_PIN = LPC_PIN(0u, 20u),
+  BOARD_Y_ENABLE_PIN = LPC_PIN(2u, 8u),
+  BOARD_Z_STEP_PIN = LPC_PIN(0u, 22u),
+  BOARD_Z_DIR_PIN = LPC_PIN(2u, 11u),
+  BOARD_Z_ENABLE_PIN = LPC_PIN(0u, 21u),
+  BOARD_E0_STEP_PIN = LPC_PIN(2u, 13u),
+  BOARD_E0_DIR_PIN = LPC_PIN(0u, 11u),
+  BOARD_E0_ENABLE_PIN = LPC_PIN(2u, 12u),
+  BOARD_E1_STEP_PIN = LPC_PIN(1u, 15u),
+  BOARD_E1_DIR_PIN = LPC_PIN(1u, 14u),
+  BOARD_E1_ENABLE_PIN = LPC_PIN(1u, 16u),
   /* Power-switch outputs are named for the original loads and kept inactive
    * by the firmware.
    */

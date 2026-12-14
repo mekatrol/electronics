@@ -20,7 +20,15 @@ enum {
 enum {
   SETUP_INITIALIZE_SD, /* Ask for confirmation before resetting settings. */
   SETUP_BACKLIGHT,     /* Preview and choose a panel backlight color. */
+  SETUP_SCOPE_Y,       /* Open the signal-only Y timing controls. */
   SETUP_BACK,          /* Return home. */
+};
+
+/* Scope rows use a single Start/Stop toggle and a separate direction choice. */
+enum {
+  SCOPE_Y_BACK,
+  SCOPE_Y_DIRECTION,
+  SCOPE_Y_TOGGLE,
 };
 
 enum {
@@ -52,6 +60,7 @@ static const char cancel_label[] = "Cancel";
 static const char return_hint[] = "Press to go back";
 static const char save_hint[] = "Press to save";
 static const char setup_title[] = "Setup";
+static const char scope_y_title[] = "Y scope test";
 static const char feeder_title_prefix[] = "Feeder ";
 static const char sd_reset_prompt[] = "Reset all settings?";
 static const char sd_reset_label[] = "Reset and save";
@@ -68,8 +77,15 @@ static const char *const options[] = {
 static const char *const setup_options[] = {
     [SETUP_INITIALIZE_SD] = "Initialise SD card",
     [SETUP_BACKLIGHT] = "Backlight color",
+    [SETUP_SCOPE_Y] = scope_y_title,
     [SETUP_BACK] = back_label,
 };
+/* Scope labels describe electrical DIR and the action available now. */
+static const char scope_dir_low[] = "DIR low";
+static const char scope_dir_high[] = "DIR high";
+static const char scope_start[] = "Start";
+static const char scope_stop[] = "Stop (running)";
+
 /* Backlight captions follow the order of the saved color enum. */
 static const char *const backlight_colors[FEEDER_BACKLIGHT_COUNT] = {
     "White", "Red", "Green", "Blue", "Yellow", "Cyan", "Magenta",
@@ -116,6 +132,10 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
     case FEEDER_UI_SETUP:
       ui->option = move(ui->option, SETUP_INITIALIZE_SD, SETUP_BACK, forward);
       break;
+    case FEEDER_UI_SCOPE_Y:
+      /* Cycle through Back, direction and the Start/Stop toggle. */
+      ui->value = move(ui->value, SCOPE_Y_BACK, SCOPE_Y_TOGGLE, forward);
+      break;
     case FEEDER_UI_BACKLIGHT:
       ui->value = move(ui->value, FEEDER_BACKLIGHT_WHITE,
                        BACKLIGHT_CANCEL, forward);
@@ -150,18 +170,42 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       return FEEDER_UI_NO_CHANGE;
     case FEEDER_UI_SETUP:
       /* Setup can return home, open a preview at the current backlight color
-       * or open a reset prompt with cancellation selected.
+       * or open a reset prompt or scope controls with the safe choice selected.
        */
       if (ui->option == SETUP_BACK) {
         ui->screen = FEEDER_UI_HOME;
       } else if (ui->option == SETUP_BACKLIGHT) {
         ui->value = ui->controller->backlight;
         ui->screen = FEEDER_UI_BACKLIGHT;
+      } else if (ui->option == SETUP_SCOPE_Y) {
+        ui->value = SCOPE_Y_BACK;
+        ui->screen = FEEDER_UI_SCOPE_Y;
       } else {
         ui->value = UI_SD_CANCEL;
         ui->screen = FEEDER_UI_SD_CONFIRM;
       }
       return FEEDER_UI_NO_CHANGE;
+    case FEEDER_UI_SCOPE_Y:
+      /* Back always requests cancellation so a scope run cannot outlive
+       * its screen. The panel ignores cancellation when it owns no run.
+       */
+      if (ui->value == SCOPE_Y_BACK) {
+        ui->screen = FEEDER_UI_SETUP;
+        return FEEDER_UI_SCOPE_STOP;
+      }
+      /* Keep DIR steady throughout a run. Select the next direction while
+       * stopped, and use the same toggle row to start or stop the output.
+       */
+      if (ui->value == SCOPE_Y_DIRECTION) {
+        if (!ui->scope_running) {
+          ui->scope_dir_high = !ui->scope_dir_high;
+        }
+        return FEEDER_UI_NO_CHANGE;
+      }
+      if (ui->scope_running) {
+        return FEEDER_UI_SCOPE_STOP;
+      }
+      return ui->scope_dir_high ? FEEDER_UI_SCOPE_Y_HIGH : FEEDER_UI_SCOPE_Y_LOW;
     /* Return to Setup and persist a color only if the user selected a real
      * color.
      */
@@ -246,7 +290,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
    * displays the screen title.
    */
   line[0] = '\0';
-  if (page == UI_TITLE_PAGE) {
+  if (page == UI_TITLE_PAGE && ui->screen != FEEDER_UI_SCOPE_Y) {
     if (ui->screen == FEEDER_UI_SETUP || ui->screen == FEEDER_UI_SD_CONFIRM ||
         ui->screen == FEEDER_UI_BACKLIGHT) {
       /* Copy the fixed title including its terminator. */
@@ -284,6 +328,22 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     }
     label = setup_options[page - UI_FIRST_CONTENT_PAGE];
     selected = page == ui->option + UI_FIRST_CONTENT_PAGE;
+  } else if (ui->screen == FEEDER_UI_SCOPE_Y) {
+    /* Show the timer-backed state on the toggle row even when another row
+     * is highlighted. Blank any pages below the three controls.
+     */
+    switch (page) {
+      case UI_TITLE_PAGE: label = scope_y_title; break;
+      case SCOPE_Y_BACK + UI_FIRST_CONTENT_PAGE: label = back_label; break;
+      case SCOPE_Y_DIRECTION + UI_FIRST_CONTENT_PAGE:
+        label = ui->scope_dir_high ? scope_dir_high : scope_dir_low;
+        break;
+      case SCOPE_Y_TOGGLE + UI_FIRST_CONTENT_PAGE:
+        label = ui->scope_running ? scope_stop : scope_start;
+        break;
+      default: return false;
+    }
+    selected = page == ui->value + UI_FIRST_CONTENT_PAGE;
   } else if (ui->screen == FEEDER_UI_SD_CONFIRM) {
     switch (page) {
       case UI_FIRST_CONTENT_PAGE: label = sd_reset_prompt; break;

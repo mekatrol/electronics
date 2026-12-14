@@ -1,5 +1,5 @@
 /* The panel adapter links actual pins, the encoder decoder, the menu state,
- * the SD settings service and the display driver. It reads inputs and
+ * the SD settings service, the stepper timer and the display driver. It reads inputs and
  * translates menu events into requests for other modules.
  */
 
@@ -11,6 +11,7 @@
 #include "feeder_settings.h"
 #include "feeder_ui.h"
 #include "gpio.h"
+#include "stepper.h"
 
 static encoder_t encoder;
 static feeder_ui_t ui;
@@ -70,12 +71,28 @@ void feeder_panel_input(void) {
    * restored settings.
    */
   if (click && !feeder_settings_loading()) {
-    switch (feeder_ui_press(&ui)) {
+    /* Read the actual timer state before interpreting Start/Stop. UART
+     * cancellation can change it between panel clicks.
+     */
+    ui.scope_running = stepper_continuous_scope_y_running();
+    feeder_ui_action_t const action = feeder_ui_press(&ui);
+    switch (action) {
       case FEEDER_UI_SAVE:
         feeder_settings_changed();
         break;
       case FEEDER_UI_INITIALIZE_SD:
         feeder_settings_initialize_card();
+        break;
+      case FEEDER_UI_SCOPE_Y_LOW:
+      case FEEDER_UI_SCOPE_Y_HIGH:
+        /* Arm the continuous disabled-driver test and return to polling.
+         * A busy timer leaves the toggle in its stopped state.
+         */
+        (void)stepper_start_continuous_scope_y(action == FEEDER_UI_SCOPE_Y_HIGH);
+        break;
+      case FEEDER_UI_SCOPE_STOP:
+        /* Stop on the toggle or Back without cancelling an unrelated jog. */
+        stepper_stop_continuous_scope_y();
         break;
       case FEEDER_UI_NO_CHANGE:
         break;
@@ -134,6 +151,8 @@ void feeder_panel_display(void) {
   const uint8_t *rgb = backlight_rgb[feeder_ui_backlight(&ui)];
   display_module_set_backlight(rgb[0], rgb[1], rgb[2]);
 
+  /* Render the actual timer state, including stops initiated through UART. */
+  ui.scope_running = stepper_continuous_scope_y_running();
   char line[FEEDER_HOME_COLUMNS + 1u];
   const char *text = line;
   bool inverted = false;

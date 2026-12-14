@@ -585,6 +585,38 @@ int main(void) {
   assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_RED);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
   feeder_ui_move(&panel_ui, true);
+  /* Enter the scope menu at Back, select a direction and check that both
+   * states of the toggle use the same row. Simulate timer state updates
+   * from the panel adapter to exercise the running label and stop action.
+   */
+  assert(feeder_ui_line(&panel_ui, 3u, setup_line));
+  assert(strcmp(setup_line, "Y scope test") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(panel_ui.screen == FEEDER_UI_SCOPE_Y);
+  assert(feeder_ui_line(&panel_ui, 1u, setup_line));
+  assert(strcmp(setup_line, "Back") == 0);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(feeder_ui_line(&panel_ui, 2u, setup_line));
+  assert(strcmp(setup_line, "DIR high") == 0);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_line(&panel_ui, 3u, setup_line));
+  assert(strcmp(setup_line, "Start") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SCOPE_Y_HIGH);
+  panel_ui.scope_running = true;
+  assert(feeder_ui_line(&panel_ui, 3u, setup_line));
+  assert(strcmp(setup_line, "Stop (running)") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SCOPE_STOP);
+  assert(panel_ui.screen == FEEDER_UI_SCOPE_Y);
+
+  /* Back must request a stop even when used instead of the toggle. Keep
+   * the simulated run active to exercise that exit path independently.
+   */
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SCOPE_STOP);
+  assert(panel_ui.screen == FEEDER_UI_SETUP);
+  assert(feeder_ui_line(&panel_ui, 3u, setup_line));
+  feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(panel_ui.screen == FEEDER_UI_HOME);
   assert(panel_ui.channel == FEEDER_CHANNEL_COUNT);

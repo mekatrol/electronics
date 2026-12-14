@@ -34,6 +34,44 @@ and detected and halted the Cortex-M3 at `0x1fff0080`. OpenOCD then reported
 were not confirmed. The board revision, firmware commit and wiring were not
 provided.
 
+## Stepper signal and motion checks
+
+The project owner reported a motor connected to X. No driver identification,
+signal measurements or motion results have been recorded. Use Y for the first
+timing capture with motor power isolated, X left plugged in and no motor on Y.
+Probe the socket's logic pins using board ground as the reference.
+
+1. Capture all five ENABLE signals and the unused load signals through power-on,
+   reset, application start, watchdog reset and an unhandled fault. Record any
+   transient and its duration. Confirm the installed modules' inactive level
+   before enabling motor power.
+2. On the LCD, open **Setup → Y scope test** and select **Start**. Verify
+   **Stop (running)** appears and Y STEP (P0.19) continues beyond two seconds.
+   Measure about 500 µs high, 500 µs low and 1 ms between rising edges.
+   Trigger on the STEP channel's rising edge near 1.5 V and start at 500 µs/div.
+   Repeat at both DIR (P0.20) levels by clicking the DIR row while stopped.
+   Confirm Y ENABLE (P2.8) remains high and X STEP remains low with X ENABLE high.
+   Exercise the encoder during the run and record response and timing variation.
+3. Click **Stop (running)** and confirm STEP returns low with no further edges
+   and the row returns to **Start**. Start again and select **Back** to verify
+   the signal stops on leaving the menu. Reopen the menu and verify it shows
+   **Start**. The optional UART `y` and `Y` commands still emit finite trains.
+4. For each socket, record the driver model, mode, current limit and measured
+   STEP, DIR and ENABLE before a powered jog. Once verified, test one motor
+   at a time in both directions and record start, completion, cancellation
+   and driver release. The X UART jog is available only in a build with its
+   verified-enable bit set.
+
+### Reported Y STEP frequency
+
+On 15 December 2026, the project owner reported that one full cycle of
+the Y scope test occupied five horizontal divisions at 200 µs/div. That
+gives a period of 1 ms and a frequency of 1 kHz, matching the firmware
+target. The scope's automatic readout had previously shown 10 kHz.
+The project owner described the trace as extremely noisy with the probe set
+to 10×. The firmware revision, scope channel attenuation, probe ground
+arrangement, duty cycle and stop behavior were not recorded.
+
 ## ADS1015 sensor checks
 
 The connected ADS1015 A0 reading on the LCD home screen was reported working

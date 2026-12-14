@@ -10,6 +10,7 @@
 #include "board_pins.h"
 #include "gpio.h"
 #include "hal.h"
+#include "stepper.h"
 
 #define SYSTICK_CONTROL (*(volatile uint32_t *)0xE000E010u)
 #define SYSTICK_RELOAD (*(volatile uint32_t *)0xE000E014u)
@@ -48,14 +49,15 @@ void hal_initialize_safe_outputs(void) {
   fault_latched = false;
 }
 
-/* Mask interrupts while setting the outputs and latch. The health task uses
- * the latch to stop watchdog refreshes.
+/* Prevent further step edges and shut down the load outputs. The default
+ * exception handler parks after this call, with ordinary interrupts masked,
+ * until the watchdog resets the board.
  */
 void hal_fault(void) {
   __asm volatile("cpsid i" ::: "memory");
+  stepper_stop();
   force_outputs_off();
   fault_latched = true;
-  __asm volatile("cpsie i" ::: "memory");
 }
 
 /* Expose the recorded fault to foreground services.

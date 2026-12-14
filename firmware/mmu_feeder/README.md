@@ -2,7 +2,7 @@
 
 Board bring-up firmware for the BIGTREETECH SKR 1.4 Turbo (LPC1769) and Mini
 12864 V1.0. The firmware initializes the board clock, GPIO, SysTick and watchdog,
-and runs a cooperative scheduler. It services UART0 diagnostic loopback, the
+and runs a cooperative scheduler. It services UART0 bench commands and diagnostic loopback, the
 onboard temperature ADC, the onboard SD interface and the LCD. The startup path initializes the onboard SD card and loads feeder settings
 from FAT16 or FAT32 when a settings file is present.
 
@@ -233,8 +233,49 @@ tests passed with `make test`.
 The image is linked after the factory BTT bootloader. Copy `firmware.bin` to a
 FAT32 SD card, then follow the SKR update procedure. Verify the pin map and reset-state behavior before connecting motor power or loads.
 
-The diagnostic UART is UART0 at 115200 8N1. The scheduler echoes up to one
-byte per communication task run.
+## Stepper bring-up
+
+Timer 0 generates STEP edges in interrupts while the foreground continues
+servicing the LCD, encoder and other devices. The backend maps all five driver
+sockets and accepts one waveform at a time. Motor jogs are finite. Completion or
+cancellation returns STEP low and ENABLE high. Driver ENABLE is assumed active low.
+TODO: verify on hardware, including the levels while the bootloader or reset
+controls the pins. [SKR 1.4 pin reference](https://github.com/MarlinFirmware/Marlin/blob/bugfix-2.1.x/Marlin/src/pins/lpc1768/pins_BTT_SKR_V1_4.h)
+[NXP LPC1769 timer reference](https://media.digikey.com/pdf/Data%20Sheets/NXP%20PDFs/LPC176x%2C5x_UM.pdf#page=501)
+
+For the initial scope run, keep motor power isolated and leave the X motor
+plugged in. Use the Y driver socket logic pins with a common ground.
+Probe STEP at P0.19, DIR at P0.20, and ENABLE at P2.8. On the Mini 12864,
+open **Setup → Y scope test**. Click **DIR low** or **DIR high** to choose the
+direction level while stopped. Select **Start** to run Y STEP continuously.
+The same row shows **Stop (running)** while the signal is active. Click it
+again to stop, or select **Back** to stop and return to Setup.
+
+A finite version of the signal test is available on UART0 at 115200 8N1 with a 3.3 V logic
+adapter. Send a single character.
+
+| Command | Action |
+| --- | --- |
+| `y` / `Y` | Send 2,000 Y STEP pulses at nominal 1 kHz with DIR low / high. All driver enables stay at the expected inactive level. |
+| `!` | Cancel the current burst. |
+| `x` / `X` | Request a 100-step X jog at nominal 200 Hz with DIR low / high. The default build rejects powered jogs. |
+
+The scheduler handles one byte per communication pass and replies `+` for an
+accepted command or `-` for a rejected start. Other bytes echo as before. An
+accepted start produces no additional reply when it finishes.
+
+The LCD scope signal is nominally a 1 kHz square wave with 500 µs high and
+500 µs low. Timer 0 schedules a match every 500 µs and the interrupt toggles
+Y STEP. Individual edges can still shift briefly with interrupt latency.
+The finite UART train uses a 1 ms setup interval and 20 µs high, 980 µs low.
+See [BENCH_TESTS.md](BENCH_TESTS.md#stepper-signal-and-motion-checks) for
+the capture procedure.
+
+After confirming the X module, pin mapping, active-low enable, current limit
+and safe reset and fault behavior, bit 0 of `VERIFIED_ENABLE_MASK` in
+`src/hal/stepper.c` permits X jogs in a bench build. The firmware assumes
+the module is configured externally for STEP/DIR operation. Actual rotation
+direction depends on motor wiring and driver configuration.
 
 ## Program The SKR Firmware
 
