@@ -311,6 +311,7 @@ static void test_panel(void) {
   assert(controller.filament[4].material == FEEDER_MATERIAL_PETG);
   assert(controller.filament[4].color == FEEDER_COLOR_ORANGE);
   assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
+  assert(controller.brightness == FEEDER_BRIGHTNESS_DEFAULT);
   /* Legacy records leave the newly introduced motor fields at defaults. */
   assert(controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
   assert(controller.stepper[4].jog == FEEDER_JOG_MIN);
@@ -329,21 +330,18 @@ static void test_panel(void) {
   char line[FEEDER_HOME_COLUMNS + 1u];
   feeder_ui_line(&ui, 0, line);
   assert(strcmp(line, "Feeder 5") == 0);
-  /* Check that the final entry is rendered before it is highlighted
-   * and that moving the highlight leaves the first entry in place.
+  /* Back is highlighted on entry. Turning backward wraps to Stepper
+   * while Back stays in the first row.
    */
-  assert(!feeder_ui_line(&ui, 7u, line));
+  assert(feeder_ui_line(&ui, 1u, line));
   assert(strcmp(line, "Back") == 0);
   feeder_ui_move(&ui, false);
   assert(feeder_ui_line(&ui, 7u, line));
-  assert(strcmp(line, "Back") == 0);
-  assert(!feeder_ui_line(&ui, 1u, line));
-  assert(strcmp(line, "Load") == 0);
-  feeder_ui_move(&ui, false);
-  assert(feeder_ui_line(&ui, 6, line));
   assert(strcmp(line, "Stepper") == 0);
+  assert(!feeder_ui_line(&ui, 1u, line));
+  assert(strcmp(line, "Back") == 0);
   feeder_ui_move(&ui, false);
-  assert(feeder_ui_line(&ui, 5, line));
+  assert(feeder_ui_line(&ui, 6u, line));
   assert(strcmp(line, "Sensor") == 0);
   assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
   assert(ui.screen == FEEDER_UI_SENSOR && ui.channel == 4u);
@@ -351,7 +349,7 @@ static void test_panel(void) {
   assert(strcmp(line, "Sensor") == 0);
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
-  assert(feeder_ui_line(&ui, 5, line));
+  assert(feeder_ui_line(&ui, 6u, line));
   feeder_ui_move(&ui, true);
   feeder_ui_move(&ui, true);
   feeder_ui_move(&ui, true);
@@ -364,9 +362,12 @@ static void test_panel(void) {
   assert(controller.filament[4].color == FEEDER_COLOR_ORANGE);
 
   assert(!feeder_ui_press(&ui));
+  feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui));
   assert(controller.filament[4].presence == FEEDER_FILAMENT_LOADED);
+  /* Open the material picker and save the previous material in the list. */
   assert(!feeder_ui_press(&ui));
+  feeder_ui_move(&ui, true);
   feeder_ui_move(&ui, true);
   feeder_ui_move(&ui, true);
   assert(!feeder_ui_press(&ui));
@@ -377,10 +378,11 @@ static void test_panel(void) {
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui));
 
-  /* Save the edited values and confirm the record upgrades to version four.
+  /* Save the edited values and confirm the record upgrades to version five.
    * Repeated service while busy must avoid duplicate writes.
    */
   controller.backlight = FEEDER_BACKLIGHT_CYAN;
+  controller.brightness = FEEDER_BRIGHTNESS_MAX;
   /* Different settings on both ends of the array verify per-feeder layout. */
   controller.stepper[0].current = FEEDER_CURRENT_MIN;
   controller.stepper[4].current = FEEDER_CURRENT_MAX;
@@ -397,7 +399,8 @@ static void test_panel(void) {
     TEST_MOTOR_FIVE_OFFSET = 28u,   /* Fifth current byte at two bytes per feeder. */
     TEST_MOTOR_JOG_FIELD = 1u,      /* Jog byte follows the current byte. */
     TEST_IDLE_TIMEOUT_OFFSET = 30u, /* Timeout array follows motor records. */
-    TEST_SETTINGS_VERSION = 4u,     /* First version with per-feeder timeouts. */
+    TEST_BRIGHTNESS_OFFSET = 35u,   /* Percentage byte follows the timeout array. */
+    TEST_SETTINGS_VERSION = 5u,     /* First version with backlight brightness. */
   };
   assert(settings_sector[TEST_VERSION_OFFSET] == TEST_SETTINGS_VERSION);
   assert(settings_sector[TEST_IDLE_TIMEOUT_OFFSET] == FEEDER_IDLE_MIN_SECONDS);
@@ -406,7 +409,8 @@ static void test_panel(void) {
   assert(settings_sector[TEST_MOTOR_ONE_OFFSET + TEST_MOTOR_JOG_FIELD] == FEEDER_JOG_MIN);
   assert(settings_sector[TEST_MOTOR_FIVE_OFFSET] == FEEDER_CURRENT_MAX);
   assert(settings_sector[TEST_MOTOR_FIVE_OFFSET + TEST_MOTOR_JOG_FIELD] == FEEDER_JOG_MAX);
-  assert(settings_sector[19] == FEEDER_BACKLIGHT_CYAN);
+  assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_CYAN);
+  assert(settings_sector[TEST_BRIGHTNESS_OFFSET] == FEEDER_BRIGHTNESS_MAX);
   assert(settings_sector[16] == FEEDER_FILAMENT_LOADED);
   assert(settings_sector[17] == FEEDER_MATERIAL_PLA);
   assert(settings_sector[18] == FEEDER_COLOR_YELLOW);
@@ -530,7 +534,9 @@ static void test_panel(void) {
   assert(controller.filament[4].color == FEEDER_COLOR_BLACK);
   /* Verify the live color and the saved byte the next boot will restore. */
   assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
+  assert(controller.brightness == FEEDER_BRIGHTNESS_DEFAULT);
   assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_WHITE);
+  assert(settings_sector[TEST_BRIGHTNESS_OFFSET] == FEEDER_BRIGHTNESS_DEFAULT);
   assert(controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
   assert(controller.stepper[4].jog == FEEDER_JOG_MIN);
   assert(controller.stepper[4].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS);
@@ -576,7 +582,9 @@ static void test_panel(void) {
   assert(settings_sector[16] == FEEDER_FILAMENT_UNLOADED);
   /* A newly created settings file also persists the white reset default. */
   assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
+  assert(controller.brightness == FEEDER_BRIGHTNESS_DEFAULT);
   assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_WHITE);
+  assert(settings_sector[TEST_BRIGHTNESS_OFFSET] == FEEDER_BRIGHTNESS_DEFAULT);
 
   /* Save again through the new directory entry to verify it can be found as
    * an ordinary file.
@@ -597,6 +605,7 @@ int main(void) {
    * once selects the Setup row.
    */
   feeder_controller_t menu_controller = {0};
+  feeder_settings_defaults(&menu_controller);
   feeder_ui_t panel_ui = {.controller = &menu_controller, .channel = 4u};
   char setup_line[FEEDER_HOME_COLUMNS + 1u];
   assert(!feeder_ui_line(&panel_ui, 0u, setup_line));
@@ -616,9 +625,14 @@ int main(void) {
   feeder_ui_line(&panel_ui, 0u, setup_line);
   assert(strcmp(setup_line, "Setup") == 0);
   assert(feeder_ui_line(&panel_ui, 1u, setup_line));
+  assert(strcmp(setup_line, "Back") == 0);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_line(&panel_ui, 2u, setup_line));
   assert(strcmp(setup_line, "Initialise SD card") == 0);
 
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(feeder_ui_line(&panel_ui, 1u, setup_line));
+  assert(strcmp(setup_line, "Back") == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(panel_ui.screen == FEEDER_UI_SETUP);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
@@ -633,7 +647,8 @@ int main(void) {
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(panel_ui.screen == FEEDER_UI_SETUP);
   feeder_ui_move(&panel_ui, true);
-  assert(feeder_ui_line(&panel_ui, 2u, setup_line));
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_line(&panel_ui, 3u, setup_line));
   assert(strcmp(setup_line, "Backlight color") == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   feeder_ui_move(&panel_ui, true);
@@ -641,13 +656,13 @@ int main(void) {
   assert(strcmp(setup_line, "Red") == 0);
   assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_RED);
   assert(menu_controller.backlight == FEEDER_BACKLIGHT_WHITE);
-  /* Wrap from White to Cancel and check that cancellation restores the
+  /* Wrap backward through White to Back and check that cancellation restores the
    * stored color.
    */
   feeder_ui_move(&panel_ui, false);
   feeder_ui_move(&panel_ui, false);
-  assert(feeder_ui_line(&panel_ui, 2u, setup_line));
-  assert(strcmp(setup_line, "Cancel") == 0);
+  assert(feeder_ui_line(&panel_ui, 1u, setup_line));
+  assert(strcmp(setup_line, "Back") == 0);
   assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_WHITE);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(panel_ui.screen == FEEDER_UI_SETUP);
@@ -663,11 +678,37 @@ int main(void) {
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_RED);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
-  feeder_ui_move(&panel_ui, true);
-  /* Setup ends at Back. Every feeder opens its own Stepper menu with
-   * the same navigation and a safe default selection.
+  /* Preview and save brightness without changing the committed color.
+   * Reopening starts at the saved percentage. Back discards subsequent
+   * changes and restores the committed intensity.
    */
-  assert(feeder_ui_line(&panel_ui, 3u, setup_line));
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_line(&panel_ui, 4u, setup_line));
+  assert(strcmp(setup_line, "Backlight brightness") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(feeder_ui_line(&panel_ui, 2u, setup_line));
+  assert(strcmp(setup_line, "25%") == 0);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_brightness(&panel_ui) == FEEDER_BRIGHTNESS_DEFAULT + FEEDER_BRIGHTNESS_STEP);
+  assert(menu_controller.brightness == FEEDER_BRIGHTNESS_DEFAULT);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
+  assert(menu_controller.brightness == FEEDER_BRIGHTNESS_DEFAULT + FEEDER_BRIGHTNESS_STEP);
+  assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_RED);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(feeder_ui_line(&panel_ui, 2u, setup_line));
+  assert(strcmp(setup_line, "30%") == 0);
+  for (uint8_t level = menu_controller.brightness; level >= FEEDER_BRIGHTNESS_MIN;
+       level -= FEEDER_BRIGHTNESS_STEP) {
+    feeder_ui_move(&panel_ui, false);
+  }
+  assert(feeder_ui_line(&panel_ui, 1u, setup_line));
+  assert(strcmp(setup_line, "Back") == 0);
+  assert(feeder_ui_brightness(&panel_ui) == menu_controller.brightness);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+
+  /* Wrap to the first Setup row and return Home. */
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_line(&panel_ui, 1u, setup_line));
   assert(strcmp(setup_line, "Back") == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(panel_ui.screen == FEEDER_UI_HOME);
@@ -676,8 +717,7 @@ int main(void) {
     panel_ui.channel = channel;
     assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
     feeder_ui_move(&panel_ui, false);
-    feeder_ui_move(&panel_ui, false);
-    assert(feeder_ui_line(&panel_ui, 6u, setup_line));
+    assert(feeder_ui_line(&panel_ui, 7u, setup_line));
     assert(strcmp(setup_line, "Stepper") == 0);
     assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
     assert(panel_ui.screen == FEEDER_UI_STEPPER);
@@ -691,7 +731,7 @@ int main(void) {
       assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
       assert(panel_ui.channel == channel);
       assert(panel_ui.screen == FEEDER_UI_MENU);
-      assert(feeder_ui_line(&panel_ui, 6u, setup_line));
+      assert(feeder_ui_line(&panel_ui, 7u, setup_line));
       feeder_ui_move(&panel_ui, true);
       assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
       assert(panel_ui.screen == FEEDER_UI_HOME);

@@ -85,7 +85,8 @@ enum {
   /* Version two added the backlight byte. Version three adds motor settings. */
   SETTINGS_VERSION_BACKLIGHT = 2u,
   SETTINGS_VERSION_STEPPER = 3u, /* Current and jog settings per feeder. */
-  SETTINGS_VERSION = 4u,         /* Adds one idle timeout byte per feeder. */
+  SETTINGS_VERSION_IDLE_TIMEOUT = 4u, /* Adds one idle timeout byte per feeder. */
+  SETTINGS_VERSION = 5u,              /* Adds the panel brightness percentage. */
   /* The version occupies one byte immediately after the file signature. */
   VERSION_OFFSET = sizeof(signature),
   /* The first channel record starts immediately after the version byte. */
@@ -107,8 +108,9 @@ enum {
   STEPPER_RECORD_BYTES = 2u,  /* Byte stride between motor records. */
   /* The old checksum position starts the per-feeder timeout array in v4. */
   IDLE_TIMEOUT_OFFSET = STEPPER_OFFSET + STEPPER_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
-  /* Cover all preceding bytes, including the new timeout array. */
-  CHECKSUM_OFFSET = IDLE_TIMEOUT_OFFSET + FEEDER_CHANNEL_COUNT,
+  /* Version five reuses the old checksum position for brightness. */
+  BRIGHTNESS_OFFSET = IDLE_TIMEOUT_OFFSET + FEEDER_CHANNEL_COUNT,
+  CHECKSUM_OFFSET = BRIGHTNESS_OFFSET + 1u, /* Covers all preferences. */
   /* Process eight bits for each byte mixed into the checksum. */
   SETTINGS_CRC_BITS = 8u,
   /* The outgoing bit determines whether to apply the polynomial. */
@@ -128,6 +130,7 @@ void feeder_settings_defaults(feeder_controller_t *controller) {
     controller->stepper[i] = stepper_defaults;
   }
   controller->backlight = backlight_default;
+  controller->brightness = FEEDER_BRIGHTNESS_DEFAULT;
 }
 
 /* An eight-bit cyclic redundancy check (CRC) uses polynomial 0x07 to detect
@@ -156,7 +159,8 @@ static bool has_signature(void) {
     }
   }
   return record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY || record[VERSION_OFFSET] == SETTINGS_VERSION_BACKLIGHT ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER || record[VERSION_OFFSET] == SETTINGS_VERSION;
+         record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER ||
+         record[VERSION_OFFSET] == SETTINGS_VERSION_IDLE_TIMEOUT || record[VERSION_OFFSET] == SETTINGS_VERSION;
 }
 
 /* Allow an all-zero placeholder to be written for the first time. A nonzero
@@ -176,14 +180,22 @@ static bool restore(feeder_controller_t *controller) {
    * backlight or motor settings that the saved version predates.
    */
   bool const legacy = record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY;
-  bool const has_idle_timeout = record[VERSION_OFFSET] == SETTINGS_VERSION;
+  bool const has_brightness = record[VERSION_OFFSET] == SETTINGS_VERSION;
+  bool const has_idle_timeout = has_brightness || record[VERSION_OFFSET] == SETTINGS_VERSION_IDLE_TIMEOUT;
   bool const has_stepper = has_idle_timeout || record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER;
-  uint8_t const checksum_offset = has_idle_timeout ? CHECKSUM_OFFSET
+  uint8_t const checksum_offset = has_brightness   ? CHECKSUM_OFFSET
+                                  : has_idle_timeout ? BRIGHTNESS_OFFSET
                                   : has_stepper    ? IDLE_TIMEOUT_OFFSET
                                   : legacy         ? BACKLIGHT_OFFSET
                                                    : STEPPER_OFFSET;
   uint8_t const backlight = legacy ? FEEDER_BACKLIGHT_WHITE : record[BACKLIGHT_OFFSET];
-  if (!has_signature() || record[checksum_offset] != checksum(checksum_offset) || backlight >= FEEDER_BACKLIGHT_COUNT) {
+  /* Old records keep the original LED level. Reject invalid settings before
+   * copying any decoded fields into the live controller.
+   */
+  uint8_t const brightness = has_brightness ? record[BRIGHTNESS_OFFSET] : FEEDER_BRIGHTNESS_DEFAULT;
+  if (!has_signature() || record[checksum_offset] != checksum(checksum_offset) ||
+      backlight >= FEEDER_BACKLIGHT_COUNT || brightness < FEEDER_BRIGHTNESS_MIN ||
+      brightness > FEEDER_BRIGHTNESS_MAX || brightness % FEEDER_BRIGHTNESS_STEP != 0u) {
     return false;
   }
   /* Stage motor preferences alongside filament validation so a corrupt
@@ -232,6 +244,7 @@ static bool restore(feeder_controller_t *controller) {
     controller->filament[i].color = (feeder_color_t)fields[FILAMENT_COLOR_FIELD];
   }
   controller->backlight = (feeder_backlight_t)backlight;
+  controller->brightness = brightness;
   return true;
 }
 
@@ -499,6 +512,7 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
   }
   /* Store the enum as one byte so reset and the next boot agree on color. */
   record[BACKLIGHT_OFFSET] = (uint8_t)(initializing ? backlight_default : controller->backlight);
+  record[BRIGHTNESS_OFFSET] = initializing ? FEEDER_BRIGHTNESS_DEFAULT : controller->brightness;
   record[CHECKSUM_OFFSET] = checksum(CHECKSUM_OFFSET);
   /* Ask the FAT layer to allocate and publish the file only when the
    * explicit reset is creating a new record.

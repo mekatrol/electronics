@@ -37,17 +37,24 @@ at white with a level of 64 out of 255 per active color component. The home scre
 Turn the wheel to move the inverted highlight in either direction with
 wraparound. Press it on a channel number to open that feeder's menu.
 Select **[ Setup ]** below Feeder 5 to open the shared settings menu.
+**Back** is the first selectable row below the title in submenus and value
+pickers.
 In **Setup → Backlight color**, turn the encoder to preview white, red, green,
 blue, yellow, cyan, or magenta. Press the encoder to confirm the color and
-queue a save to SD. Select **Cancel** to restore the previous color and press
-to return to Setup. The firmware restores the saved color at startup.
+queue a save to SD. Select **Back** to restore the previous color and press
+to return to Setup.
+In **Setup → Backlight brightness**, turn the encoder to preview **5% to 100%**
+in 5-point steps. Press to save the displayed percentage, or turn past either
+end of the range to select **Back** and discard the preview. Brightness applies
+to every color. The firmware restores both settings at startup.
 
+- **Back** returns home.
 - **Load** and **Unload** record manual filament status and return to the home
   screen. They do not move motors or verify filament presence.
 - **Material type** and **Material color** open a value picker. Turn the wheel
-  to cycle through values and press to save the selected value.
+  to cycle through values and press to save the selected value. Select **Back**
+  to exit without saving.
 - **Stepper** opens the selected feeder’s enable, current, jog and idle timeout controls.
-- **Back** returns home.
 
 Each feeder defaults to **Unloaded**, **PLA**, and **Black**. Unloading from
 the menu preserves the chosen material and color. The LCD bottom row reports
@@ -57,13 +64,11 @@ SD loading and save status on screens outside the feeder menu.
 
 Use the onboard SKR slot with a FAT16 or FAT32 card. The firmware supports
 an unpartitioned volume or a primary MBR partition. Open **Setup** below
-Feeder 5 and select **Initialise SD card**. Turn the wheel from **Cancel** to
+Feeder 5 and select **Initialise SD card**. Turn the wheel from **Back** to
 **Reset and save**, then press to create a missing `FEEDER.CFG` or reset an
 existing settings record to **Unloaded**, **PLA**, and **Black** for all five
-feeders, a **White** backlight, and each stepper’s defaults of **16/32**
-current, **100** jog pulses and a **20-second** idle timeout. The reset saves
-White to the card so it is restored on the next boot. The card keeps its
-format and other files.
+feeders, a **White** backlight at **25%**, and each stepper’s defaults of **16/32**
+current, **100** jog pulses and a **20-second** idle timeout. The card keeps its format and other files.
 Confirming the reset returns to Home. Wait for `SD initialised` before
 removing power. The message appears only on Home for five seconds after
 settings load successfully at boot or an SD settings reset completes.
@@ -73,11 +78,12 @@ directory.
 Power down before removing or inserting the card. The firmware starts the
 onboard card in SPI mode at 400 kHz and switches to 15 MHz after initialization.
 Load, Unload, and committed editor changes queue a save of all five feeders’
-filament and stepper settings and the backlight color. Existing version-one
+filament and stepper settings and the backlight color and brightness. Existing version-one
 and version-two files load with default stepper settings. Version-three
 files retain current and jog settings and default each timeout to 20 seconds.
-Older files upgrade on the next save. Version one defaults the backlight
-to white. Motor enable and motion state are never saved. The LCD shows `SD saved`
+Versions one through four default brightness to **25%**, matching the previous
+level. Version one defaults the color to white. Older files upgrade to version
+five on the next save. Motor enable and motion state are never saved. The LCD shows `SD saved`
 after the card reports completion and the firmware reads back and verifies the
 written sector.
 `SD init failed` indicates that the card did not initialize at boot. Edits

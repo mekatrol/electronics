@@ -10,20 +10,21 @@
 
 /* Channel menu options are ordered for navigation and index the labels. */
 enum {
+  CHANNEL_BACK,     /* First option returns home. */
   CHANNEL_LOAD,     /* Record filament as loaded and return home. */
   CHANNEL_UNLOAD,   /* Record filament as unloaded and return home. */
   CHANNEL_MATERIAL, /* Open the material editor for the selected channel. */
   CHANNEL_COLOR,    /* Open the filament color editor. */
   CHANNEL_SENSOR,   /* Open the sensor diagnostic view. */
   CHANNEL_STEPPER,  /* Open bench controls for the selected channel. */
-  CHANNEL_BACK,     /* Return home. */
 };
 
 /* Setup options are ordered for navigation and index the setup labels. */
 enum {
+  SETUP_BACK,          /* First option returns home. */
   SETUP_INITIALIZE_SD, /* Ask for confirmation before resetting settings. */
   SETUP_BACKLIGHT,     /* Preview and choose a panel backlight color. */
-  SETUP_BACK,          /* Return home. */
+  SETUP_BRIGHTNESS,   /* Preview and choose the panel intensity. */
 };
 
 /* Six rows fit between the title and the SD status page. */
@@ -47,8 +48,9 @@ enum {
 };
 
 enum {
-  /* Place Cancel after the last color so it cannot index the color table. */
-  BACKLIGHT_CANCEL = FEEDER_BACKLIGHT_COUNT,
+  /* Use an out-of-range choice for Back in the color and brightness pickers. */
+  BACKLIGHT_BACK = FEEDER_BACKLIGHT_COUNT,
+  BRIGHTNESS_BACK = 0u,
   /* Place Setup after the five channel selections on the home screen. */
   UI_SETUP_SELECTION = FEEDER_CHANNEL_COUNT,
   /* Reserve the first LCD text page for the screen title. */
@@ -57,24 +59,19 @@ enum {
   UI_FIRST_CONTENT_PAGE = 1u,
   /* Display the selected editor value below its label. */
   UI_VALUE_PAGE = 2u,
-  /* Display the safe default choice below the SD reset prompt. */
-  UI_SD_CANCEL_PAGE = 2u,
-  /* Display the reset action below the cancel choice. */
-  UI_SD_CONFIRM_PAGE = 3u,
   /* Leave a blank row after an editor value before the button hint. */
   UI_HINT_PAGE = 4u,
   UI_STALL_SPEED_PAGE = 3u, /* Rate below the two raw load values. */
   UI_STALL_EXIT_PAGE = 5u, /* Dedicated click hint when the knob adjusts speed. */
   UI_STALL_THRESHOLD_PAGE = 6u, /* Show the configured trip point beside live readings. */
-  /* Select cancellation by default and when turning backward. */
-  UI_SD_CANCEL = 0u,
+  /* Select Back by default and when turning backward. */
+  UI_SD_BACK = 0u,
   /* Select reset when turning forward. */
   UI_SD_CONFIRM = 1u,
 };
 
 /* Shared captions keep the same wording across menus and editors. */
 static const char back_label[] = "Back";
-static const char cancel_label[] = "Cancel";
 static const char return_hint[] = "Press to go back";
 static const char save_hint[] = "Press to save";
 static const char setup_title[] = "Setup";
@@ -84,18 +81,19 @@ static const char sd_reset_label[] = "Reset and save";
 
 /* Designated indexes keep the captions tied to their actions. */
 static const char *const options[] = {
+    [CHANNEL_BACK] = back_label,
     [CHANNEL_LOAD] = "Load",
     [CHANNEL_UNLOAD] = "Unload",
     [CHANNEL_MATERIAL] = "Material type",
     [CHANNEL_COLOR] = "Material color",
     [CHANNEL_SENSOR] = "Sensor",
     [CHANNEL_STEPPER] = "Stepper",
-    [CHANNEL_BACK] = back_label,
 };
 static const char *const setup_options[] = {
+    [SETUP_BACK] = back_label,
     [SETUP_INITIALIZE_SD] = "Initialise SD card",
     [SETUP_BACKLIGHT] = "Backlight color",
-    [SETUP_BACK] = back_label,
+    [SETUP_BRIGHTNESS] = "Backlight brightness",
 };
 /* Electrical DIR labels stay meaningful before shaft direction is measured.
  * Current displays the exact fraction of the carrier's VREF limit.
@@ -137,13 +135,23 @@ static const char *const backlight_colors[FEEDER_BACKLIGHT_COUNT] = {
 };
 
 feeder_backlight_t feeder_ui_backlight(const feeder_ui_t *ui) {
-  /* Preview the selected backlight color while editing. The cancel entry
+  /* Preview the selected backlight color while editing. The Back entry
    * previews the saved color.
    */
-  if (ui->screen == FEEDER_UI_BACKLIGHT && ui->value != BACKLIGHT_CANCEL) {
+  if (ui->screen == FEEDER_UI_BACKLIGHT && ui->value != BACKLIGHT_BACK) {
     return (feeder_backlight_t)ui->value;
   }
   return ui->controller->backlight;
+}
+
+uint8_t feeder_ui_brightness(const feeder_ui_t *ui) {
+  /* Restore the committed intensity while Back is highlighted or the
+   * brightness picker is closed.
+   */
+  if (ui->screen == FEEDER_UI_BRIGHTNESS && ui->value != BRIGHTNESS_BACK) {
+    return ui->value;
+  }
+  return ui->controller->brightness;
 }
 
 /* Cycle an inclusive range so the encoder can traverse options continuously
@@ -183,14 +191,14 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
       ui->channel = move(ui->channel, 0u, UI_SETUP_SELECTION, forward);
       break;
     case FEEDER_UI_MENU:
-      ui->option = move(ui->option, CHANNEL_LOAD, CHANNEL_BACK, forward);
+      ui->option = move(ui->option, CHANNEL_BACK, CHANNEL_STEPPER, forward);
       break;
     case FEEDER_UI_MATERIAL:
-      ui->value = move(ui->value, FEEDER_MATERIAL_PLA,
+      ui->value = move(ui->value, FEEDER_MATERIAL_UNKNOWN,
                        FEEDER_MATERIAL_COUNT - 1u, forward);
       break;
     case FEEDER_UI_SETUP:
-      ui->option = move(ui->option, SETUP_INITIALIZE_SD, SETUP_BACK, forward);
+      ui->option = move(ui->option, SETUP_BACK, SETUP_BRIGHTNESS, forward);
       break;
     case FEEDER_UI_STEPPER:
       /* Rotate through rows, or adjust a pending value inside its range. */
@@ -218,17 +226,31 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
       }
       break;
     case FEEDER_UI_BACKLIGHT:
-      ui->value = move(ui->value, FEEDER_BACKLIGHT_WHITE,
-                       BACKLIGHT_CANCEL, forward);
+      /* Wrap backward from White to the Back choice. */
+      ui->value = move(ui->value, FEEDER_BACKLIGHT_WHITE, BACKLIGHT_BACK, forward);
+      break;
+    case FEEDER_UI_BRIGHTNESS:
+      /* Back sits between the endpoints in the encoder cycle. Each other
+       * detent previews one five-percentage-point change.
+       */
+      if (ui->value == BRIGHTNESS_BACK) {
+        ui->value = forward ? FEEDER_BRIGHTNESS_MIN : FEEDER_BRIGHTNESS_MAX;
+      } else if (forward) {
+        ui->value = ui->value == FEEDER_BRIGHTNESS_MAX ? BRIGHTNESS_BACK
+                    : ui->value + FEEDER_BRIGHTNESS_STEP;
+      } else {
+        ui->value = ui->value == FEEDER_BRIGHTNESS_MIN ? BRIGHTNESS_BACK
+                    : ui->value - FEEDER_BRIGHTNESS_STEP;
+      }
       break;
     /* Choose between the two confirmation choices based on the turn
      * direction.
      */
     case FEEDER_UI_SD_CONFIRM:
-      ui->value = forward ? UI_SD_CONFIRM : UI_SD_CANCEL;
+      ui->value = forward ? UI_SD_CONFIRM : UI_SD_BACK;
       break;
     case FEEDER_UI_COLOR:
-      ui->value = move(ui->value, FEEDER_COLOR_BLACK,
+      ui->value = move(ui->value, FEEDER_COLOR_UNKNOWN,
                        FEEDER_COLOR_COUNT - 1u, forward);
       break;
   }
@@ -242,24 +264,27 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
   switch (ui->screen) {
     case FEEDER_UI_HOME:
       if (ui->channel == UI_SETUP_SELECTION) {
-        ui->option = SETUP_INITIALIZE_SD;
+        ui->option = SETUP_BACK;
         ui->screen = FEEDER_UI_SETUP;
       } else {
-        ui->option = CHANNEL_LOAD;
+        ui->option = CHANNEL_BACK;
         ui->screen = FEEDER_UI_MENU;
       }
       return FEEDER_UI_NO_CHANGE;
     case FEEDER_UI_SETUP:
-      /* Setup can return home, open a preview at the current backlight color
-       * or open the reset prompt with Cancel selected.
+      /* Setup can return home, open a backlight preview at the saved value
+       * or open the reset prompt with Back selected.
        */
       if (ui->option == SETUP_BACK) {
         ui->screen = FEEDER_UI_HOME;
       } else if (ui->option == SETUP_BACKLIGHT) {
         ui->value = ui->controller->backlight;
         ui->screen = FEEDER_UI_BACKLIGHT;
+      } else if (ui->option == SETUP_BRIGHTNESS) {
+        ui->value = ui->controller->brightness;
+        ui->screen = FEEDER_UI_BRIGHTNESS;
       } else {
-        ui->value = UI_SD_CANCEL;
+        ui->value = UI_SD_BACK;
         ui->screen = FEEDER_UI_SD_CONFIRM;
       }
       return FEEDER_UI_NO_CHANGE;
@@ -358,12 +383,22 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
      */
     case FEEDER_UI_BACKLIGHT:
       ui->screen = FEEDER_UI_SETUP;
-      if (ui->value == BACKLIGHT_CANCEL) {
+      if (ui->value == BACKLIGHT_BACK) {
         return FEEDER_UI_NO_CHANGE;
       }
       ui->controller->backlight = (feeder_backlight_t)ui->value;
       return FEEDER_UI_SAVE;
-    /* Show the reset result on Home. Cancel returns to Setup so the user
+    case FEEDER_UI_BRIGHTNESS:
+      /* Leave the picker on Back or commit a changed percentage and queue
+       * the same asynchronous SD save used by the color picker.
+       */
+      ui->screen = FEEDER_UI_SETUP;
+      if (ui->value == BRIGHTNESS_BACK || ui->value == ui->controller->brightness) {
+        return FEEDER_UI_NO_CHANGE;
+      }
+      ui->controller->brightness = ui->value;
+      return FEEDER_UI_SAVE;
+    /* Show the reset result on Home. Back returns to Setup so the user
      * can continue browsing its options.
      */
     case FEEDER_UI_SD_CONFIRM:
@@ -387,13 +422,21 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
    */
   feeder_filament_t *filament = &ui->controller->filament[ui->channel];
   if (ui->screen == FEEDER_UI_MATERIAL) {
-    filament->material = (feeder_material_t)ui->value;
+    /* Back leaves the spool metadata intact and skips the SD write. */
     ui->screen = FEEDER_UI_MENU;
+    if (ui->value == FEEDER_MATERIAL_UNKNOWN) {
+      return FEEDER_UI_NO_CHANGE;
+    }
+    filament->material = (feeder_material_t)ui->value;
     return FEEDER_UI_SAVE;
   }
   if (ui->screen == FEEDER_UI_COLOR) {
-    filament->color = (feeder_color_t)ui->value;
+    /* Back leaves the spool metadata intact and skips the SD write. */
     ui->screen = FEEDER_UI_MENU;
+    if (ui->value == FEEDER_COLOR_UNKNOWN) {
+      return FEEDER_UI_NO_CHANGE;
+    }
+    filament->color = (feeder_color_t)ui->value;
     return FEEDER_UI_SAVE;
   }
 
@@ -505,16 +548,8 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
    * displays the screen title.
    */
   line[0] = '\0';
-  if (page == UI_TITLE_PAGE && ui->screen != FEEDER_UI_STEPPER &&
-      ui->screen != FEEDER_UI_STALL_TEST) {
-    if (ui->screen == FEEDER_UI_SETUP || ui->screen == FEEDER_UI_SD_CONFIRM ||
-        ui->screen == FEEDER_UI_BACKLIGHT) {
-      /* Copy the fixed title including its terminator. */
-      for (uint8_t i = 0; i < sizeof(setup_title); ++i) {
-        line[i] = setup_title[i];
-      }
-      return false;
-    }
+  if (page == UI_TITLE_PAGE &&
+      (ui->screen == FEEDER_UI_MENU || ui->screen == FEEDER_UI_SENSOR)) {
     /* Leave room for the one-based channel digit and terminator. */
     for (uint8_t i = 0; i < sizeof(feeder_title_prefix) - 1u; ++i) {
       line[i] = feeder_title_prefix[i];
@@ -530,7 +565,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
   const char *label;
   bool selected = false;
   if (ui->screen == FEEDER_UI_MENU &&
-      page <= CHANNEL_BACK + UI_FIRST_CONTENT_PAGE) {
+      page <= CHANNEL_STEPPER + UI_FIRST_CONTENT_PAGE) {
     /* Translate the display page below the title to a menu option index. */
     uint8_t const entry = page - UI_FIRST_CONTENT_PAGE;
     label = options[entry];
@@ -542,11 +577,15 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
       default: return false;
     }
   } else if (ui->screen == FEEDER_UI_SETUP) {
-    if (page > SETUP_BACK + UI_FIRST_CONTENT_PAGE) {
+    /* The first option immediately below the title is always Back. */
+    if (page == UI_TITLE_PAGE) {
+      label = setup_title;
+    } else if (page <= SETUP_BRIGHTNESS + UI_FIRST_CONTENT_PAGE) {
+      label = setup_options[page - UI_FIRST_CONTENT_PAGE];
+      selected = page == ui->option + UI_FIRST_CONTENT_PAGE;
+    } else {
       return false;
     }
-    label = setup_options[page - UI_FIRST_CONTENT_PAGE];
-    selected = page == ui->option + UI_FIRST_CONTENT_PAGE;
   } else if (ui->screen == FEEDER_UI_STALL_TEST) {
     /* Keep both the last load and the minimum visible as the motor slows.
      * A valid zero is a number, while startup and errors have status text.
@@ -713,33 +752,51 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
       return selected;
     }
   } else if (ui->screen == FEEDER_UI_SD_CONFIRM) {
+    /* Keep the reset action below Back so a second click is harmless. */
     switch (page) {
-      case UI_FIRST_CONTENT_PAGE: label = sd_reset_prompt; break;
-      case UI_SD_CANCEL_PAGE: label = cancel_label; selected = ui->value == UI_SD_CANCEL; break;
-      case UI_SD_CONFIRM_PAGE: label = sd_reset_label; selected = ui->value == UI_SD_CONFIRM; break;
+      case UI_TITLE_PAGE: label = sd_reset_prompt; break;
+      case UI_FIRST_CONTENT_PAGE: label = back_label; selected = ui->value == UI_SD_BACK; break;
+      case UI_VALUE_PAGE: label = sd_reset_label; selected = ui->value == UI_SD_CONFIRM; break;
       default: return false;
     }
-  } else if (ui->screen == FEEDER_UI_BACKLIGHT) {
+  } else if (ui->screen != FEEDER_UI_MENU) {
+    /* All value pickers reserve the first option for Back and keep the
+     * current choice on the next line, even during a live preview.
+     */
+    bool const brightness = ui->screen == FEEDER_UI_BRIGHTNESS;
+    bool const backlight = ui->screen == FEEDER_UI_BACKLIGHT;
+    bool const material = ui->screen == FEEDER_UI_MATERIAL;
+    bool const back = brightness ? ui->value == BRIGHTNESS_BACK
+                      : backlight ? ui->value == BACKLIGHT_BACK
+                      : ui->value == (material ? FEEDER_MATERIAL_UNKNOWN : FEEDER_COLOR_UNKNOWN);
     switch (page) {
-      case UI_FIRST_CONTENT_PAGE: label = setup_options[SETUP_BACKLIGHT]; break;
+      case UI_TITLE_PAGE:
+        label = brightness || backlight ? setup_options[ui->option] : options[ui->option];
+        break;
+      case UI_FIRST_CONTENT_PAGE:
+        label = back_label;
+        selected = back;
+        break;
       case UI_VALUE_PAGE:
-        label = ui->value == BACKLIGHT_CANCEL ? cancel_label : backlight_colors[ui->value];
-        selected = true;
+        /* While Back is selected, display the committed value again. */
+        selected = !back;
+        if (brightness) {
+          char *out = motor_decimal(line, feeder_ui_brightness(ui));
+          *out++ = '%';
+          *out = '\0';
+          return selected;
+        }
+        if (backlight) {
+          label = backlight_colors[feeder_ui_backlight(ui)];
+        } else {
+          const feeder_filament_t *filament = &ui->controller->filament[ui->channel];
+          label = material ? feeder_material_label(back ? filament->material : (feeder_material_t)ui->value)
+                           : feeder_color_label(back ? filament->color : (feeder_color_t)ui->value);
+        }
         break;
-      case UI_HINT_PAGE:
-        label = ui->value == BACKLIGHT_CANCEL ? return_hint : save_hint;
-        break;
+      case UI_HINT_PAGE: label = back ? return_hint : save_hint; break;
       default: return false;
     }
-  } else if (ui->screen != FEEDER_UI_MENU && page == UI_FIRST_CONTENT_PAGE) {
-    label = options[ui->option];
-  } else if (ui->screen != FEEDER_UI_MENU && page == UI_VALUE_PAGE) {
-    label = ui->screen == FEEDER_UI_MATERIAL
-                ? feeder_material_label((feeder_material_t)ui->value)
-                : feeder_color_label((feeder_color_t)ui->value);
-    selected = true;
-  } else if (ui->screen != FEEDER_UI_MENU && page == UI_HINT_PAGE) {
-    label = save_hint;
   } else {
     return false;
   }

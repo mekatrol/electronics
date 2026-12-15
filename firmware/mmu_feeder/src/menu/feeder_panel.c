@@ -27,7 +27,7 @@ static uint32_t stall_poll_ms; /* Millisecond timestamp of last rate change or r
 static bool stall_first_poll; /* True until the initial read at the requested speed starts. */
 
 enum {
-  BACKLIGHT_LEVEL = 64u,
+  BACKLIGHT_ROUNDING = FEEDER_BRIGHTNESS_MAX / 2u, /* Round to the nearest LED code. */
   STALL_SETTLE_MS = 250u, /* Allow several full steps at the target before sampling. */
   STALL_SAMPLE_MS = 25u, /* Leave room for one UART read and bus gap per request. */
 };
@@ -38,17 +38,17 @@ enum {
 static const stepper_channel_t feeder_sockets[FEEDER_CHANNEL_COUNT] = {
     STEPPER_X, STEPPER_Y, STEPPER_Z, STEPPER_E0, STEPPER_E1,
 };
-/* Map each menu color to red, green and blue intensities. Values are per
- * component in the LED's 0 to 255 range.
+/* Map each menu color to its active red, green and blue components. The
+ * selected brightness supplies the intensity for each active component.
  */
-static const uint8_t backlight_rgb[FEEDER_BACKLIGHT_COUNT][3] = {
-    [FEEDER_BACKLIGHT_WHITE] = {BACKLIGHT_LEVEL, BACKLIGHT_LEVEL, BACKLIGHT_LEVEL},
-    [FEEDER_BACKLIGHT_RED] = {BACKLIGHT_LEVEL, 0u, 0u},
-    [FEEDER_BACKLIGHT_GREEN] = {0u, BACKLIGHT_LEVEL, 0u},
-    [FEEDER_BACKLIGHT_BLUE] = {0u, 0u, BACKLIGHT_LEVEL},
-    [FEEDER_BACKLIGHT_YELLOW] = {BACKLIGHT_LEVEL, BACKLIGHT_LEVEL, 0u},
-    [FEEDER_BACKLIGHT_CYAN] = {0u, BACKLIGHT_LEVEL, BACKLIGHT_LEVEL},
-    [FEEDER_BACKLIGHT_MAGENTA] = {BACKLIGHT_LEVEL, 0u, BACKLIGHT_LEVEL},
+static const bool backlight_rgb[FEEDER_BACKLIGHT_COUNT][3] = {
+    [FEEDER_BACKLIGHT_WHITE] = {true, true, true},
+    [FEEDER_BACKLIGHT_RED] = {true, 0u, 0u},
+    [FEEDER_BACKLIGHT_GREEN] = {0u, true, 0u},
+    [FEEDER_BACKLIGHT_BLUE] = {0u, 0u, true},
+    [FEEDER_BACKLIGHT_YELLOW] = {true, true, 0u},
+    [FEEDER_BACKLIGHT_CYAN] = {0u, true, true},
+    [FEEDER_BACKLIGHT_MAGENTA] = {true, 0u, true},
 };
 
 /* Pack the two encoder signals into the form expected by the transition
@@ -304,11 +304,14 @@ static const char *adc_line(char *line) {
 }
 
 void feeder_panel_display(void) {
-  /* Apply either a preview color or the saved color. The driver caches the
+  /* Apply the preview or saved color and brightness. The driver caches the
    * applied color to avoid repeating unchanged LED data.
    */
-  const uint8_t *rgb = backlight_rgb[feeder_ui_backlight(&ui)];
-  display_module_set_backlight(rgb[0], rgb[1], rgb[2]);
+  const bool *rgb = backlight_rgb[feeder_ui_backlight(&ui)];
+  uint8_t const level = (feeder_ui_brightness(&ui) * UINT8_MAX + BACKLIGHT_ROUNDING)
+                        / FEEDER_BRIGHTNESS_MAX;
+  display_module_set_backlight(rgb[0] ? level : 0u, rgb[1] ? level : 0u,
+                              rgb[2] ? level : 0u);
 
   /* Render the actual timer state, including stops initiated through UART. */
   sample_stepper_state();

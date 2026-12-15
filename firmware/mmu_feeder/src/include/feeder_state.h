@@ -36,6 +36,14 @@ typedef enum {
   FEEDER_BACKLIGHT_COUNT
 } feeder_backlight_t;
 
+/* Brightness is stored as percent of the NeoPixel component range. */
+enum {
+  FEEDER_BRIGHTNESS_MIN = 5u,      /* Keep the LCD illuminated at minimum. */
+  FEEDER_BRIGHTNESS_MAX = 100u,    /* Full component intensity. */
+  FEEDER_BRIGHTNESS_STEP = 5u,     /* Percentage points per encoder detent. */
+  FEEDER_BRIGHTNESS_DEFAULT = 25u, /* Rounds to the original 64/255 intensity. */
+};
+
 /* Store current in 1/32 fractions of the driver's reference limit and
  * jog length in groups of 100 STEP rising edges. Full scale uses the
  * carrier's hardware reference voltage and sense resistors.
@@ -76,6 +84,8 @@ typedef struct {
   feeder_stepper_settings_t stepper[FEEDER_CHANNEL_COUNT];
   /* Committed panel backlight color used when no edit preview is active. */
   feeder_backlight_t backlight;
+  /* Committed backlight intensity in percent, shared by all color choices. */
+  uint8_t brightness;
 } feeder_controller_t;
 
 /* Initialize with {0}. Call from one service context, outside interrupts. */
