@@ -10,10 +10,6 @@
 #include "display.h"
 #include "feeder_home.h"
 
-enum {
-  FEEDER_UI_STATUS_PAGE = DISPLAY_PAGE_COUNT - 1u, /* Global footer on the final LCD row. */
-};
-
 /* Default bench threshold. The menu encoding reserves zero for Off, then
  * uses setting = (raw SG_RESULT / 2) + 1, so raw 20 is encoded as 11.
  */
@@ -29,7 +25,7 @@ typedef enum {
   FEEDER_UI_SENSOR,
   FEEDER_UI_SETUP,
   FEEDER_UI_BACKLIGHT,
-  FEEDER_UI_STATUS_DURATION, /* Edit the footer lifetime in whole seconds. */
+  FEEDER_UI_STATUS_DURATION, /* Edit the dialog lifetime in whole seconds. */
   FEEDER_UI_BRIGHTNESS, /* Preview a panel intensity before saving. */
   FEEDER_UI_SD_CONFIRM,
   FEEDER_UI_STALL_TEST, /* Live load and press-to-stop for a powered motor. */
@@ -121,8 +117,15 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui);
 feeder_backlight_t feeder_ui_backlight(const feeder_ui_t *ui);
 /* Return the live preview or committed intensity in percent. */
 uint8_t feeder_ui_brightness(const feeder_ui_t *ui);
-/* Returns true when the rendered row should be inverted. */
+/* Format a row and report whether it is selected. The panel inverts titles
+ * and draws horizontal rules around selected rows.
+ */
 bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
                    char line[FEEDER_HOME_COLUMNS + 1u]);
+
+/* Identify the navigation symbol for a visible row using the same scroll
+ * offset as the text formatter.
+ */
+display_menu_arrow_t feeder_ui_arrow(const feeder_ui_t *ui, uint8_t page);
 
 #endif

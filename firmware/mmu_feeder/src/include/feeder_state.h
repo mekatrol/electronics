@@ -86,7 +86,7 @@ typedef struct {
   feeder_backlight_t backlight;
   /* Committed backlight intensity in percent, shared by all color choices. */
   uint8_t brightness;
-  /* Committed display time for new footer messages, in whole seconds. */
+  /* Committed display time for new status messages, in whole seconds. */
   uint8_t status_seconds;
 } feeder_controller_t;
 

@@ -17,6 +17,10 @@
 enum {
   /* Number of visible pixel columns to overwrite on each page refresh. */
   DISPLAY_WIDTH_PIXELS = 128u,
+  LCD_PAGE_TOP_PIXEL = 1u, /* UC1701 page bytes start with the top pixel at bit 0. */
+  LCD_PAGE_BOTTOM_PIXEL = 1u << 7u, /* Bit 7 draws the last pixel in an eight-pixel strip. */
+  LCD_ARROW_LEFT_PIXEL = DISPLAY_WIDTH_PIXELS - DISPLAY_FONT_ADVANCE_PIXELS,
+
   /* Busy-wait iterations used for reset settling and the startup pixel test.
    * These are loop counts because interrupts are still masked at startup. */
   LCD_STARTUP_DELAY_ITERATIONS = 2000000u,
@@ -144,21 +148,16 @@ static void display_write_data(uint8_t data) {
   display_write_selected_byte(true, data);
 }
 
-void display_module_write_text_page(uint8_t page, const char *text,
-                                    bool inverted) {
-  uint32_t current_column = 0u;
-  size_t text_length = 0u;
+/* Marlin menu symbols use the rightmost cell. The public-domain Marlin6x12
+ * symbols are fitted to the same seven-pixel height as the menu text.
+ */
+static const uint8_t next_arrow[DISPLAY_FONT_WIDTH_PIXELS] = {0x08u, 0x08u, 0x3Eu, 0x1Cu, 0x08u};
+static const uint8_t back_arrow[DISPLAY_FONT_WIDTH_PIXELS] = {0x44u, 0x46u, 0x7Fu, 0x06u, 0x04u};
 
-  /* Reject off-screen pages and bound the string scan to the number of cells
-   * that fit across the LCD.
-   */
-  if (page >= DISPLAY_PAGE_COUNT) {
-    return;
-  }
-  while (text_length < DISPLAY_TEXT_COLUMNS && text[text_length] != '\0') {
-    text_length++;
-  }
-
+/* Position the UC1701 RAM address for one complete strip. Callers supply
+ * on-screen pages in sequence and deselect the controller after writing.
+ */
+static void begin_page(uint8_t page) {
   /*
    * Refresh the Mini 12864 data-start sequence. These modules need the
    * controller setup refreshed before each page, particularly after startup.
@@ -189,26 +188,96 @@ void display_module_write_text_page(uint8_t page, const char *text,
   display_write_selected_byte(false, (uint8_t)(LCD_SELECT_PAGE | page));
   display_write_selected_byte(false, LCD_COLUMN_LOW_ZERO);
 
-  /* A glyph supplies five pixel columns and a blank space follows. Write
-   * every panel column so old text is erased. Invert both background and
-   * glyph for selection highlighting.
-   */
-  while (current_column < DISPLAY_WIDTH_PIXELS) {
-    uint8_t output = inverted ? LCD_FILLED_COLUMN : LCD_BLANK_COLUMN;
+}
 
-    uint32_t const character_index =
-        current_column / DISPLAY_FONT_ADVANCE_PIXELS;
-    uint32_t const glyph_column = current_column % DISPLAY_FONT_ADVANCE_PIXELS;
+/* Scan only the visible cells and reserve the trailing cell for a symbol. */
+static uint8_t text_width(const char *text, display_menu_arrow_t arrow) {
+  uint8_t length = 0u;
+  uint8_t const capacity = DISPLAY_TEXT_COLUMNS - (arrow != DISPLAY_ARROW_NONE);
+  while (length < capacity && text[length] != '\0') {
+    ++length;
+  }
+  return length * DISPLAY_FONT_ADVANCE_PIXELS;
+}
 
-    if (character_index < text_length && glyph_column < DISPLAY_FONT_WIDTH_PIXELS) {
-      uint8_t const glyph = display_font_column(text[character_index], glyph_column);
-      output = inverted ? (uint8_t)~glyph : glyph;
-    }
+/* Resolve one column inside a run of six-pixel character cells. */
+static uint8_t text_pixels(const char *text, uint8_t width, uint8_t x) {
+  uint8_t const glyph_column = x % DISPLAY_FONT_ADVANCE_PIXELS;
+  if (x >= width || glyph_column >= DISPLAY_FONT_WIDTH_PIXELS) {
+    return LCD_BLANK_COLUMN;
+  }
+  return display_font_column(text[x / DISPLAY_FONT_ADVANCE_PIXELS], glyph_column);
+}
 
-    display_write_data(output);
-    current_column++;
+/* Build a column of a logical row before slicing it into the RAM page.
+ * Text always starts two pixels from the row boundary, regardless of focus.
+ */
+static uint16_t menu_pixels(const display_menu_row_t *row, uint8_t width, uint8_t x) {
+  enum {
+    ROW_GLYPH_Y = 2u, /* Leave the rule pixel and a blank pixel above the glyph. */
+    ROW_RULE_PIXEL = 1u, /* The top pixel of the logical row. */
+    ROW_TITLE_MASK = (1u << DISPLAY_READOUT_ROW_HEIGHT) - 1u, /* Invert the first nine pixels. */
+  };
+
+  /* Get the label pixels or the navigation symbol in the reserved cell. */
+  uint16_t pixels = text_pixels(row->text, width, x);
+  if (row->arrow != DISPLAY_ARROW_NONE && x >= LCD_ARROW_LEFT_PIXEL &&
+      x < LCD_ARROW_LEFT_PIXEL + DISPLAY_FONT_WIDTH_PIXELS) {
+    const uint8_t *symbol = row->arrow == DISPLAY_ARROW_NEXT ? next_arrow : back_arrow;
+    pixels = symbol[x - LCD_ARROW_LEFT_PIXEL];
   }
 
+  /* Invert the title independently of selection. Menu rows leave a blank
+   * pixel after the glyph so the next boundary rule cannot touch it.
+   */
+  pixels <<= ROW_GLYPH_Y;
+  if (row->title) {
+    pixels ^= ROW_TITLE_MASK;
+  }
+  if (row->rule) {
+    pixels |= ROW_RULE_PIXEL;
+  }
+  return pixels;
+}
+
+void display_module_write_menu_page(uint8_t page, uint8_t offset, uint8_t row_height,
+                                    const display_menu_row_t rows[2]) {
+  /* The upper row starts at or above this page. After shifting its pixels
+   * down to bit zero, append any pixels from the following row.
+   */
+  uint8_t const first_width = text_width(rows[0].text, rows[0].arrow);
+  uint8_t const second_width = text_width(rows[1].text, rows[1].arrow);
+  uint8_t const split = row_height - offset;
+  begin_page(page);
+  for (uint8_t x = 0u; x < DISPLAY_WIDTH_PIXELS; ++x) {
+    uint16_t pixels = menu_pixels(&rows[0], first_width, x) >> offset;
+    if (split < DISPLAY_PAGE_HEIGHT) {
+      pixels |= (uint32_t)menu_pixels(&rows[1], second_width, x) << split;
+    }
+    /* The UC1701 accepts only the low eight pixels of the composed column. */
+    display_write_data((uint8_t)pixels);
+  }
+  display_deselect();
+}
+
+void display_module_write_dialog_page(uint8_t page, const char *text) {
+  /* Center the text within the full-width frame. */
+  uint8_t const width = text_width(text, DISPLAY_ARROW_NONE);
+  uint8_t const left = (DISPLAY_WIDTH_PIXELS - width) / 2u;
+  begin_page(page);
+  for (uint8_t x = 0u; x < DISPLAY_WIDTH_PIXELS; ++x) {
+    uint8_t pixels = x >= left ? text_pixels(text, width, x - left) : LCD_BLANK_COLUMN;
+
+    /* Sides run through every page. Close the rectangle at the top and bottom. */
+    if (x == 0u || x == DISPLAY_WIDTH_PIXELS - 1u) {
+      pixels = LCD_FILLED_COLUMN;
+    } else if (page == 0u) {
+      pixels |= LCD_PAGE_TOP_PIXEL;
+    } else if (page == DISPLAY_PAGE_COUNT - 1u) {
+      pixels |= LCD_PAGE_BOTTOM_PIXEL;
+    }
+    display_write_data(pixels);
+  }
   display_deselect();
 }
 

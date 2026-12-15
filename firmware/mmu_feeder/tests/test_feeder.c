@@ -44,12 +44,12 @@ static void test_status_message(void) {
   status_message_show(second_message, replaced_at_ms, REPLACEMENT_SECONDS);
   assert(strcmp(status_message_text(replaced_at_ms), second_message) == 0);
 
-  /* The new text lasts through the last tick and then the footer clears. */
+  /* The new text lasts through the last tick and then the dialog closes. */
   assert(strcmp(status_message_text(replaced_at_ms + LAST_VISIBLE_MS),
                 second_message) == 0);
   assert(status_message_text(replaced_at_ms + FIRST_EXPIRED_MS)[0] == '\0');
 
-  /* The global footer still owns its current message when the UI opens
+  /* The status module still owns its current message when the UI opens
    * a channel menu or returns Home. Reading it never restarts the timer.
    */
   feeder_controller_t controller = {0};
@@ -61,6 +61,15 @@ static void test_status_message(void) {
   assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
   assert(ui.screen == FEEDER_UI_HOME);
   assert(status_message_text(start_ms + FIRST_EXPIRED_MS)[0] == '\0');
+
+  /* A click consumes an active dialog exactly once and an expired one
+   * leaves the click available to the panel below it.
+   */
+  assert(!status_message_dismiss(start_ms + FIRST_EXPIRED_MS));
+  status_message_show(first_message, replaced_at_ms, REPLACEMENT_SECONDS);
+  assert(status_message_dismiss(replaced_at_ms));
+  assert(status_message_text(replaced_at_ms)[0] == '\0');
+  assert(!status_message_dismiss(replaced_at_ms));
 }
 
 static void test_home(void) {
@@ -355,36 +364,41 @@ static void test_panel(void) {
   assert(controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
   assert(controller.stepper[4].jog == FEEDER_JOG_MIN);
 
-  /* Verify wraparound through Setup and enter the last feeder's menu and
-   * Sensor page. A turn in the Sensor view must leave the selected channel
-   * in place.
+  /* Turning above Feeder 1 keeps it selected. Walk down to Feeder 5
+   * and open its menu to check scrolling and the sensor view.
    */
   feeder_ui_move(&ui, false);
-  assert(ui.channel == FEEDER_CHANNEL_COUNT);
-  feeder_ui_move(&ui, true);
-  assert(ui.channel == 0);
-  feeder_ui_move(&ui, false);
-  feeder_ui_move(&ui, false);
+  assert(ui.channel == 0u);
+  for (uint8_t channel = 1u; channel < FEEDER_CHANNEL_COUNT; ++channel) {
+    feeder_ui_move(&ui, true);
+    assert(ui.channel == channel);
+  }
   assert(!feeder_ui_press(&ui));
   char line[FEEDER_HOME_COLUMNS + 1u];
   feeder_ui_line(&ui, 0, line);
   assert(strcmp(line, "Feeder 5") == 0);
-  /* Back is highlighted on entry. Wrapping to Stepper scrolls it into
-   * view above the reserved footer. Moving to Sensor restores the top row.
+  /* Walking down from Back scrolls Stepper into the bottom visible row.
+   * Returning to Sensor brings Load back into view at the top.
    */
   assert(feeder_ui_line(&ui, 1u, line));
   assert(strcmp(line, "Back") == 0);
   feeder_ui_move(&ui, false);
-  assert(!feeder_ui_line(&ui, FEEDER_UI_STATUS_PAGE, line));
-  assert(line[0] == '\0');
-  assert(feeder_ui_line(&ui, FEEDER_UI_STATUS_PAGE - 1u, line));
+  assert(feeder_ui_line(&ui, 1u, line));
+  /* Six detents reach Stepper. The extra detent checks the bottom stop. */
+  for (unsigned detent = 0u; detent < 7u; ++detent) {
+    feeder_ui_move(&ui, true);
+  }
+  assert(feeder_ui_line(&ui, DISPLAY_MENU_ROW_COUNT - 1u, line));
   assert(strcmp(line, "Stepper") == 0);
   assert(!feeder_ui_line(&ui, 1u, line));
-  assert(strcmp(line, "Load") == 0);
+  assert(strcmp(line, "Unload") == 0);
+  assert(feeder_ui_arrow(&ui, 1u) == DISPLAY_ARROW_NONE);
+  assert(feeder_ui_arrow(&ui, DISPLAY_MENU_ROW_COUNT - 1u) == DISPLAY_ARROW_NEXT);
   feeder_ui_move(&ui, false);
   assert(!feeder_ui_line(&ui, 1u, line));
-  assert(strcmp(line, "Back") == 0);
-  assert(feeder_ui_line(&ui, 6u, line));
+  assert(strcmp(line, "Load") == 0);
+  assert(feeder_ui_arrow(&ui, 1u) == DISPLAY_ARROW_NONE);
+  assert(feeder_ui_line(&ui, DISPLAY_MENU_ROW_COUNT - 1u, line));
   assert(strcmp(line, "Sensor") == 0);
   assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
   assert(ui.screen == FEEDER_UI_SENSOR && ui.channel == 4u);
@@ -392,11 +406,11 @@ static void test_panel(void) {
   assert(strcmp(line, "Sensor") == 0);
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
-  assert(feeder_ui_line(&ui, 6u, line));
-  feeder_ui_move(&ui, true);
-  feeder_ui_move(&ui, true);
-  feeder_ui_move(&ui, true);
-  feeder_ui_move(&ui, true);
+  assert(feeder_ui_line(&ui, DISPLAY_MENU_ROW_COUNT - 1u, line));
+  /* Move from Sensor back up to Unload. */
+  feeder_ui_move(&ui, false);
+  feeder_ui_move(&ui, false);
+  feeder_ui_move(&ui, false);
   assert(feeder_ui_press(&ui));
   /* Manual unloading changes presence while retaining the configured spool
    * color.
@@ -445,7 +459,7 @@ static void test_panel(void) {
     TEST_IDLE_TIMEOUT_OFFSET = 30u, /* Timeout array follows motor records. */
     TEST_BRIGHTNESS_OFFSET = 35u,   /* Percentage byte follows the timeout array. */
     TEST_STATUS_DURATION_OFFSET = 36u, /* Whole seconds after brightness. */
-    TEST_SETTINGS_VERSION = 6u,     /* First version with footer duration. */
+    TEST_SETTINGS_VERSION = 6u,     /* First version with dialog duration. */
   };
   assert(settings_sector[TEST_VERSION_OFFSET] == TEST_SETTINGS_VERSION);
   assert(settings_sector[TEST_IDLE_TIMEOUT_OFFSET] == FEEDER_IDLE_MIN_SECONDS);
@@ -657,16 +671,21 @@ int main(void) {
   feeder_ui_t panel_ui = {.controller = &menu_controller, .channel = 4u};
   char setup_line[FEEDER_HOME_COLUMNS + 1u];
   assert(!feeder_ui_line(&panel_ui, 0u, setup_line));
-  assert(strspn(setup_line, " ") == FEEDER_HOME_COLUMNS);
+  assert(strcmp(setup_line, "MMU Feeder") == 0);
   assert(feeder_ui_line(&panel_ui, 5u, setup_line));
   assert(setup_line[1] == ' ');
-  /* Turn the encoder forward from the last feeder to reach Setup.
+  /* Turning to Setup scrolls the first feeder off the screen and keeps
+   * the selected item on the final visible row.
    */
   feeder_ui_move(&panel_ui, true);
-  assert(!feeder_ui_line(&panel_ui, 5u, setup_line));
-  assert(feeder_ui_line(&panel_ui, 6u, setup_line));
+  assert(!feeder_ui_line(&panel_ui, 1u, setup_line));
+  assert(setup_line[0] == '2');
+  assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
   /* Open Setup and check the initial choice and title.
    */
+  /* A further turn at the home screen's bottom keeps Setup selected. */
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
   const char setup_prefix[] = "[ Setup ]";
   assert(strncmp(setup_line, setup_prefix, sizeof(setup_prefix) - 1u) == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
@@ -704,13 +723,16 @@ int main(void) {
   assert(strcmp(setup_line, "Red") == 0);
   assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_RED);
   assert(menu_controller.backlight == FEEDER_BACKLIGHT_WHITE);
-  /* Wrap backward through White to Back and check that cancellation restores the
+  /* Turn backward through White to Back and check that cancellation restores the
    * stored color.
    */
   feeder_ui_move(&panel_ui, false);
   feeder_ui_move(&panel_ui, false);
   assert(feeder_ui_line(&panel_ui, 1u, setup_line));
   assert(strcmp(setup_line, "Back") == 0);
+  /* Turning backward on Back must preserve cancellation. */
+  feeder_ui_move(&panel_ui, false);
+  assert(feeder_ui_line(&panel_ui, 1u, setup_line));
   assert(feeder_ui_backlight(&panel_ui) == FEEDER_BACKLIGHT_WHITE);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(panel_ui.screen == FEEDER_UI_SETUP);
@@ -745,7 +767,15 @@ int main(void) {
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(feeder_ui_line(&panel_ui, 2u, setup_line));
   assert(strcmp(setup_line, "30%") == 0);
-  for (uint8_t level = menu_controller.brightness; level >= FEEDER_BRIGHTNESS_MIN;
+  /* Preview the maximum, then check that another turn holds it. Walk
+   * back down to verify cancellation restores the saved brightness.
+   */
+  for (uint8_t level = menu_controller.brightness; level <= FEEDER_BRIGHTNESS_MAX;
+       level += FEEDER_BRIGHTNESS_STEP) {
+    feeder_ui_move(&panel_ui, true);
+  }
+  assert(feeder_ui_brightness(&panel_ui) == FEEDER_BRIGHTNESS_MAX);
+  for (uint8_t level = FEEDER_BRIGHTNESS_MAX; level >= FEEDER_BRIGHTNESS_MIN;
        level -= FEEDER_BRIGHTNESS_STEP) {
     feeder_ui_move(&panel_ui, false);
   }
@@ -770,8 +800,13 @@ int main(void) {
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
   assert(menu_controller.status_seconds == STATUS_MESSAGE_DEFAULT_SECONDS + 1u);
 
-  /* Wrap to the first Setup row and return Home. */
+  /* The bottom of Setup holds at Status duration. Walk back up to exit. */
   feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_line(&panel_ui, 5u, setup_line));
+  for (unsigned row = 1u; row < 5u; ++row) {
+    feeder_ui_move(&panel_ui, false);
+  }
+  feeder_ui_move(&panel_ui, false);
   assert(feeder_ui_line(&panel_ui, 1u, setup_line));
   assert(strcmp(setup_line, "Back") == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
@@ -780,8 +815,11 @@ int main(void) {
   for (uint8_t channel = 0; channel < FEEDER_CHANNEL_COUNT; ++channel) {
     panel_ui.channel = channel;
     assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
-    feeder_ui_move(&panel_ui, false);
-    assert(feeder_ui_line(&panel_ui, FEEDER_UI_STATUS_PAGE - 1u, setup_line));
+    /* Stepper is six detents below Back in every feeder menu. */
+    for (unsigned detent = 0u; detent < 6u; ++detent) {
+      feeder_ui_move(&panel_ui, true);
+    }
+    assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
     assert(strcmp(setup_line, "Stepper") == 0);
     assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
     assert(panel_ui.screen == FEEDER_UI_STEPPER);
@@ -795,8 +833,11 @@ int main(void) {
       assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
       assert(panel_ui.channel == channel);
       assert(panel_ui.screen == FEEDER_UI_MENU);
-      assert(feeder_ui_line(&panel_ui, FEEDER_UI_STATUS_PAGE - 1u, setup_line));
-      feeder_ui_move(&panel_ui, true);
+      assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
+      /* Walk back to the top of the feeder menu to return Home. */
+      for (unsigned detent = 0u; detent < 6u; ++detent) {
+        feeder_ui_move(&panel_ui, false);
+      }
       assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
       assert(panel_ui.screen == FEEDER_UI_HOME);
     }
@@ -899,7 +940,7 @@ int main(void) {
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_JOG_HIGH);
   panel_ui.stepper_running = true;
-  assert(feeder_ui_line(&panel_ui, 6u, setup_line));
+  assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
   assert(strcmp(setup_line, "Stop + disable") == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
   /* Scroll to the timeout. Opening the editor at rest releases the hold
@@ -908,22 +949,28 @@ int main(void) {
   panel_ui.stepper_running = false;
   panel_ui.stepper_enabled = true;
   feeder_ui_move(&panel_ui, true);
-  assert(feeder_ui_line(&panel_ui, 6u, setup_line));
+  assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
   assert(strcmp(setup_line, "Idle timeout (s) 20") == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
   panel_ui.stepper_enabled = false;
   feeder_ui_move(&panel_ui, true);
-  assert(feeder_ui_line(&panel_ui, 6u, setup_line));
+  assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
   assert(strcmp(setup_line, "Idle timeout (s) 21") == 0);
   assert(menu_controller.stepper[4].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
   assert(menu_controller.stepper[4].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS + 1u);
   assert(menu_controller.stepper[0].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS);
   /* Restore the actual qualification status of E1 after the simulated
-   * enabled-driver tests. With no diagnostic row the next turn wraps to Back.
+   * enabled-driver tests. Idle timeout is the final row without diagnostics.
    */
   panel_ui.stepper_supported = false;
   feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
+  assert(strcmp(setup_line, "Idle timeout (s) 21") == 0);
+  /* Six backward detents return from Idle timeout to Back. */
+  for (unsigned detent = 0u; detent < 6u; ++detent) {
+    feeder_ui_move(&panel_ui, false);
+  }
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
   assert(panel_ui.screen == FEEDER_UI_MENU && panel_ui.channel == 4u);
 
@@ -939,8 +986,11 @@ int main(void) {
   /* Off and raw zero must be distinct. Edit a finite threshold and check
    * that the preview is applied only when the operator presses to save.
    */
-  feeder_ui_move(&stall_ui, false);
-  assert(feeder_ui_line(&stall_ui, 6u, setup_line));
+  /* The threshold is eight rows below Back. Check the bottom stop too. */
+  for (unsigned detent = 0u; detent < 9u; ++detent) {
+    feeder_ui_move(&stall_ui, true);
+  }
+  assert(feeder_ui_line(&stall_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
   assert(strcmp(setup_line, "SG threshold 20") == 0);
   /* At the default, the exact threshold trips and the next raw value above
    * it does not. Turning down to Off disables the stop for all samples.
@@ -951,23 +1001,23 @@ int main(void) {
   for (uint16_t detents = FEEDER_UI_STALL_THRESHOLD_DEFAULT; detents > 0u; --detents) {
     feeder_ui_move(&stall_ui, false);
   }
-  assert(feeder_ui_line(&stall_ui, 6u, setup_line));
+  assert(feeder_ui_line(&stall_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
   assert(strcmp(setup_line, "SG threshold Off") == 0);
   assert(feeder_ui_press(&stall_ui) == FEEDER_UI_NO_CHANGE);
   assert(!feeder_ui_stall_sample(&stall_ui, 0u));
   assert(feeder_ui_press(&stall_ui) == FEEDER_UI_NO_CHANGE);
   feeder_ui_move(&stall_ui, true);
-  assert(feeder_ui_line(&stall_ui, 6u, setup_line));
+  assert(feeder_ui_line(&stall_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
   assert(strcmp(setup_line, "SG threshold 0") == 0);
   feeder_ui_move(&stall_ui, true);
   feeder_ui_move(&stall_ui, true);
-  assert(feeder_ui_line(&stall_ui, 6u, setup_line));
+  assert(feeder_ui_line(&stall_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
   assert(strcmp(setup_line, "SG threshold 4") == 0);
   assert(!feeder_ui_stall_sample(&stall_ui, 0u));
   assert(feeder_ui_press(&stall_ui) == FEEDER_UI_NO_CHANGE);
 
   feeder_ui_move(&stall_ui, false);
-  assert(feeder_ui_line(&stall_ui, 6u, setup_line));
+  assert(feeder_ui_line(&stall_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
   assert(strcmp(setup_line, "Stall Detect") == 0);
   assert(feeder_ui_press(&stall_ui) == FEEDER_UI_STALL_START);
   assert(stall_ui.screen == FEEDER_UI_STALL_TEST);
@@ -1036,9 +1086,11 @@ int main(void) {
         .channel = channel,
         .stepper_supported = true,
     };
-    feeder_ui_move(&socket_ui, false);
-    feeder_ui_move(&socket_ui, false);
-    assert(feeder_ui_line(&socket_ui, 6u, setup_line));
+    /* Stall Detect is seven rows below Back on a supported socket. */
+    for (unsigned detent = 0u; detent < 7u; ++detent) {
+      feeder_ui_move(&socket_ui, true);
+    }
+    assert(feeder_ui_line(&socket_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
     assert(strcmp(setup_line, "Stall Detect") == 0);
     assert(feeder_ui_press(&socket_ui) == FEEDER_UI_STALL_START);
     assert(socket_ui.channel == channel);

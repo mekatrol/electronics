@@ -34,8 +34,8 @@ bring-up.
 The driver uses software SPI mode 3 and a UC1701 initialization sequence.
 It sets the LCD electronic volume to `0x3F` and starts the three NeoPixels
 at white with a level of 64 out of 255 per active color component. The home screen shows all five channels with a blank top row.
-Turn the wheel to move the inverted highlight in either direction with
-wraparound. Press it on a channel number to open that feeder's menu.
+Turn the wheel to move the inverted highlight. Scrolling stops at the first
+and last choices. Press it on a channel number to open that feeder's menu.
 Select **[ Setup ]** below Feeder 5 to open the shared settings menu.
 **Back** is the first selectable option in submenus and value pickers.
 In **Setup → Backlight color**, turn the encoder to preview white, red, green,
@@ -43,22 +43,29 @@ blue, yellow, cyan, or magenta. Press the encoder to confirm the color and
 queue a save to SD. Select **Back** to restore the previous color and press
 to return to Setup.
 In **Setup → Backlight brightness**, turn the encoder to preview **5% to 100%**
-in 5-point steps. Press to save the displayed percentage, or turn past either
-end of the range to select **Back** and discard the preview. Brightness applies
-to every color.
+in 5-point steps. Press to save the displayed percentage, or turn backward
+past 5% to select **Back** and discard the preview. Brightness applies to
+every color.
 In **Setup → Status duration**, turn the encoder to choose **1 to 60 seconds**
-in one-second steps. Press to save the displayed duration, or turn past either
-end to select **Back** and discard the preview. The default is **5 seconds**.
-Each new footer message replaces the previous one and starts a fresh timer.
-The bottom row is reserved for the same status message on every screen.
-Changing screens leaves the message and its timer in place. The firmware
-restores the panel settings at startup.
+in one-second steps. Press to save the displayed duration, or turn backward
+past 1 second to select **Back** and discard the preview. The default is
+**5 seconds**.
+Status messages open a bordered dialog over the current screen. Each new
+message replaces the previous one and starts a fresh timer. Press the
+encoder to dismiss the dialog immediately. Turns are ignored while it is
+open. When it closes, the menu or screen returns with its selection intact.
+If a bench move or motor setup is active, the dismiss press also releases
+the selected motor. The firmware restores the panel settings at startup.
+
+The title uses inverted colors. Horizontal rules frame the highlighted
+option. A right arrow opens another menu or screen, and the return arrow
+marks Back. Menu entries can use the bottom row.
 
 - **Back** returns home.
 - **Load** and **Unload** record manual filament status and return to the home
   screen. They do not move motors or verify filament presence.
 - **Material type** and **Material color** open a value picker. Turn the wheel
-  to cycle through values and press to save the selected value. Select **Back**
+  to scroll through values and press to save the selected value. Select **Back**
   to exit without saving.
 - **Stepper** opens the selected feeder’s enable, current, jog and idle timeout controls.
 
@@ -138,10 +145,12 @@ continue updating. TODO: verify on hardware.
 See the [bench procedure](BENCH_TESTS.md#ads1015-sensor-checks)
 and [ADS1015 datasheet](https://www.ti.com/lit/ds/symlink/ads1015.pdf).
 
-The LCD font lives in `src/display/display_font.c` and includes all 95
-printable ASCII characters. To replace the font, update the column bitmaps
-and, if the glyph width or spacing changes, the dimensions in
-`src/include/display_font.h`. Glyphs fit within one eight-pixel LCD page.
+The LCD uses the printable ASCII glyphs from Marlin's public-domain
+[Marlin6x12 Fixed bitmap font](https://github.com/MarlinFirmware/Marlin/blob/2.1.x/Marlin/src/lcd/dogm/fontdata/fontdata_ISO10646_1.h).
+The glyphs in `src/display/display_font.c` are stored as vertical columns.
+Tall glyphs and descenders are fitted to seven pixels. Fixed ten-pixel menu rows
+leave blank space between the lettering and selection rules. Home and longer
+menus scroll to keep the current option visible.
 
 The beeper and expansion SD detect pins are defined but unused. Runtime SD access uses the SKR onboard interface on separate pins.
 

@@ -1,4 +1,4 @@
-/* Own the text and lifetime of the panel footer. The panel decides which
+/* Own the text and lifetime of the status dialog. The panel decides which
  * LCD page to draw and producers supply their own message text.
  */
 
@@ -38,4 +38,17 @@ const char *status_message_text(uint32_t now_ms) {
     message[0] = '\0';
   }
   return message;
+}
+
+
+bool status_message_dismiss(uint32_t now_ms) {
+  /* Check the deadline before consuming the press, then retire the post so
+   * subsequent input and display passes both see the underlying screen.
+   */
+  if (status_message_text(now_ms)[0] == '\0') {
+    return false;
+  }
+  duration_ms = 0u;
+  message[0] = '\0';
+  return true;
 }

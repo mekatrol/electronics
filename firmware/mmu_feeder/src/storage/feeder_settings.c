@@ -84,7 +84,7 @@ enum {
   SETTINGS_VERSION_STEPPER = 3u, /* Current and jog settings per feeder. */
   SETTINGS_VERSION_IDLE_TIMEOUT = 4u, /* Adds one idle timeout byte per feeder. */
   SETTINGS_VERSION_BRIGHTNESS = 5u, /* Adds the panel brightness percentage. */
-  SETTINGS_VERSION = 6u, /* Adds the footer duration in whole seconds. */
+  SETTINGS_VERSION = 6u, /* Adds the status dialog duration in whole seconds. */
   /* The version occupies one byte immediately after the file signature. */
   VERSION_OFFSET = sizeof(signature),
   /* The first channel record starts immediately after the version byte. */
@@ -523,7 +523,7 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
   /* Store the enum as one byte so reset and the next boot agree on color. */
   record[BACKLIGHT_OFFSET] = (uint8_t)(initializing ? backlight_default : controller->backlight);
   record[BRIGHTNESS_OFFSET] = initializing ? FEEDER_BRIGHTNESS_DEFAULT : controller->brightness;
-  /* Store the footer duration before computing the checksum over the record. */
+  /* Store the status dialog duration before computing the checksum over the record. */
   record[STATUS_DURATION_OFFSET] = initializing ? STATUS_MESSAGE_DEFAULT_SECONDS : controller->status_seconds;
   record[CHECKSUM_OFFSET] = checksum(CHECKSUM_OFFSET);
   /* Ask the FAT layer to allocate and publish the file only when the

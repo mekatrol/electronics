@@ -22,12 +22,16 @@ static encoder_t encoder;
  * The operator can change it for the rest of the current session.
  */
 static feeder_ui_t ui = {.stall_threshold = FEEDER_UI_STALL_THRESHOLD_DEFAULT};
-static uint8_t page;
+static uint8_t page; /* Next eight-pixel LCD strip to refresh. */
+static bool dialog_drawn; /* True while the last refresh used the modal layout. */
 
 static uint32_t stall_poll_ms; /* Millisecond timestamp of last rate change or read request. */
 static bool stall_first_poll; /* True until the initial read at the requested speed starts. */
 
 enum {
+  PANEL_TITLE_PAGE = 0u, /* All normal screens reserve the first page for a title. */
+  PANEL_SENSOR_PAGE = 2u, /* ADC counts sit below the sensor caption. */
+  PANEL_DIALOG_TEXT_PAGE = 3u, /* Put the dialog text near the vertical center. */
   BACKLIGHT_ROUNDING = FEEDER_BRIGHTNESS_MAX / 2u, /* Round to the nearest LED code. */
   STALL_SETTLE_MS = 250u, /* Allow several full steps at the target before sampling. */
   STALL_SAMPLE_MS = 25u, /* Leave room for one UART read and bus gap per request. */
@@ -194,6 +198,28 @@ void feeder_panel_input(void) {
       !gpio_read(BOARD_DISPLAY_ENCODER_BUTTON_PIN), &click);
   /* Refresh supported-socket and motion state before interpreting input. */
   sample_stepper_state();
+  /* A modal consumes both turns and the dismiss click. Keep consuming input
+   * until the renderer switches back, so a click at expiry cannot activate
+   * an item that is still obscured. Driver service must still run.
+   */
+  uint32_t const now_ms = hal_milliseconds();
+  if (status_message_text(now_ms)[0] != '\0' || dialog_drawn) {
+    if (click) {
+      status_message_dismiss(now_ms);
+      page = PANEL_TITLE_PAGE;
+      /* Keep a stop available on the first press even when storage
+       * feedback appeared during a bench move or pending motor setup.
+       */
+      if ((ui.screen == FEEDER_UI_STEPPER || ui.screen == FEEDER_UI_STALL_TEST) &&
+          (ui.stepper_running || ui.stepper_configuring)) {
+        tmc2209_cancel();
+        ui.stepper_configuring = false;
+        stepper_bench_disable(feeder_sockets[ui.channel]);
+      }
+    }
+    service_motor_driver();
+    return;
+  }
   if (direction != 0) {
     uint16_t const previous_speed = ui.stall_speed;
     feeder_ui_move(&ui, direction > 0);
@@ -316,22 +342,57 @@ void feeder_panel_display(void) {
 
   /* Render the actual timer state, including stops initiated through UART. */
   sample_stepper_state();
-  char line[FEEDER_HOME_COLUMNS + 1u];
-  const char *text = line;
-  bool inverted = false;
-  /* Paint the global footer on every screen. The sensor screen substitutes
-   * live analog-to-digital converter text on its separate reading row.
+  /* Switch layouts at the top of the screen. Refresh one strip at a time
+   * so dismissing or replacing a message cannot block encoder polling.
    */
-  if (page == FEEDER_UI_STATUS_PAGE) {
-    text = status_message_text(hal_milliseconds());
-  } else if (page == 2u && ui.screen == FEEDER_UI_SENSOR) {
-    text = adc_line(line);
-  } else {
-    inverted = feeder_ui_line(&ui, page, line);
+  const char *status = status_message_text(hal_milliseconds());
+  bool const show_dialog = status[0] != '\0';
+  if (show_dialog != dialog_drawn) {
+    page = PANEL_TITLE_PAGE;
+    dialog_drawn = show_dialog;
   }
-  /* Write one eight-pixel-high page on each service pass to spread display
-   * work over time.
-   */
-  display_module_write_text_page(page, text, inverted);
+
+  if (show_dialog) {
+    /* Every dialog strip contributes to the border, including blank ones. */
+    static const char empty[] = "";
+    display_module_write_dialog_page(page, page == PANEL_DIALOG_TEXT_PAGE ? status : empty);
+  } else {
+    /* Menus use fixed ten-pixel rows. The selection-free stall readout
+     * keeps its seven diagnostic rows in a fixed nine-pixel layout.
+     */
+    uint8_t const height = ui.screen == FEEDER_UI_STALL_TEST
+                               ? DISPLAY_READOUT_ROW_HEIGHT : DISPLAY_MENU_ROW_HEIGHT;
+    uint8_t const y = page * DISPLAY_PAGE_HEIGHT;
+    uint8_t const first = y / height;
+    uint8_t const offset = y % height;
+
+    /* A row boundary carries a rule if the current or preceding row is
+     * selected. Use an empty logical row below the menu for the bottom rule.
+     */
+    char scratch[FEEDER_HOME_COLUMNS + 1u];
+    bool const previous = first > PANEL_TITLE_PAGE && feeder_ui_line(&ui, first - 1u, scratch);
+    char upper[FEEDER_HOME_COLUMNS + 1u];
+    char lower[FEEDER_HOME_COLUMNS + 1u];
+    bool const upper_selected = feeder_ui_line(&ui, first, upper);
+    bool const lower_selected = feeder_ui_line(&ui, first + 1u, lower);
+    display_menu_row_t rows[2] = {
+        {upper, feeder_ui_arrow(&ui, first), first == PANEL_TITLE_PAGE, previous || upper_selected},
+        {lower, feeder_ui_arrow(&ui, first + 1u), false, upper_selected || lower_selected},
+    };
+
+    /* The sensor view substitutes the latest ADC reading on its data row,
+     * whichever part of the hardware page contains that row.
+     */
+    if (ui.screen == FEEDER_UI_SENSOR) {
+      if (first == PANEL_SENSOR_PAGE) {
+        rows[0].text = adc_line(upper);
+      } else if (first + 1u == PANEL_SENSOR_PAGE) {
+        rows[1].text = adc_line(lower);
+      }
+    }
+    display_module_write_menu_page(page, offset, height, rows);
+  }
+
+  /* Refresh one bounded hardware page per service pass. */
   page = (page + 1u) % DISPLAY_PAGE_COUNT;
 }

@@ -10,7 +10,7 @@
 #include "feeder_state.h"
 
 void feeder_settings_defaults(feeder_controller_t *controller);
-/* Advance card work and timestamp any resulting footer message in ms. */
+/* Advance card work and timestamp any resulting status message in ms. */
 void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms);
 /* Queue storage work and timestamp the pending message with the current tick. */
 void feeder_settings_changed(const feeder_controller_t *controller, uint32_t now_ms);

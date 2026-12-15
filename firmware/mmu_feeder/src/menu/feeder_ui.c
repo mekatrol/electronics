@@ -26,7 +26,7 @@ enum {
   SETUP_INITIALIZE_SD, /* Ask for confirmation before resetting settings. */
   SETUP_BACKLIGHT,     /* Preview and choose a panel backlight color. */
   SETUP_BRIGHTNESS,   /* Preview and choose the panel intensity. */
-  SETUP_STATUS_DURATION, /* Choose how long footer messages stay visible. */
+  SETUP_STATUS_DURATION, /* Choose how long status dialogs stay visible. */
 };
 
 /* Stepper options are ordered for rotary navigation. */
@@ -59,7 +59,7 @@ enum {
   UI_TITLE_PAGE = 0u,
   /* Begin options and prompts on the page below the title. */
   UI_FIRST_CONTENT_PAGE = 1u,
-  UI_VISIBLE_MENU_ROWS = FEEDER_UI_STATUS_PAGE - UI_FIRST_CONTENT_PAGE, /* Rows between title and footer. */
+  UI_VISIBLE_MENU_ROWS = DISPLAY_MENU_ROW_COUNT - UI_FIRST_CONTENT_PAGE, /* Every row below the title. */
   /* Display the selected editor value below its label. */
   UI_VALUE_PAGE = 2u,
   /* Leave a blank row after an editor value before the button hint. */
@@ -78,6 +78,7 @@ static const char back_label[] = "Back";
 static const char return_hint[] = "Press to go back";
 static const char save_hint[] = "Press to save";
 static const char seconds_suffix[] = " s";
+static const char home_title[] = "MMU Feeder";
 static const char setup_title[] = "Setup";
 static const char feeder_title_prefix[] = "Feeder ";
 static const char sd_reset_prompt[] = "Reset all settings?";
@@ -159,15 +160,13 @@ uint8_t feeder_ui_brightness(const feeder_ui_t *ui) {
   return ui->controller->brightness;
 }
 
-/* Cycle an inclusive range so the encoder can traverse options continuously
- * in either direction.
- */
+/* Move one row per detent and retain the selection at either endpoint. */
 static uint8_t move(uint8_t value, uint8_t first, uint8_t last, bool forward) {
-  /* Wrap at the end in the direction selected by the encoder. */
+  /* Check the endpoint in the direction of travel before changing rows. */
   if (forward) {
-    return value == last ? first : value + 1u;
+    return value >= last ? value : value + 1u;
   }
-  return value == first ? last : value - 1u;
+  return value <= first ? value : value - 1u;
 }
 
 void feeder_ui_move(feeder_ui_t *ui, bool forward) {
@@ -231,22 +230,36 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
       }
       break;
     case FEEDER_UI_BACKLIGHT:
-      /* Wrap backward from White to the Back choice. */
-      ui->value = move(ui->value, FEEDER_BACKLIGHT_WHITE, BACKLIGHT_BACK, forward);
+      /* Back is displayed above White but stored after the color enum.
+       * Translate that sentinel at the first row boundary.
+       */
+      if (ui->value == BACKLIGHT_BACK) {
+        if (forward) {
+          ui->value = FEEDER_BACKLIGHT_WHITE;
+        }
+      } else if (!forward && ui->value == FEEDER_BACKLIGHT_WHITE) {
+        ui->value = BACKLIGHT_BACK;
+      } else {
+        ui->value = move(ui->value, FEEDER_BACKLIGHT_WHITE, BACKLIGHT_BACK - 1u, forward);
+      }
       break;
     case FEEDER_UI_STATUS_DURATION:
-      /* Each detent changes one second. Back sits between the endpoints. */
+      /* Each detent changes one second. Back precedes the minimum. */
       ui->value = move(ui->value, STATUS_DURATION_BACK, STATUS_MESSAGE_MAX_SECONDS, forward);
       break;
     case FEEDER_UI_BRIGHTNESS:
-      /* Back sits between the endpoints in the encoder cycle. Each other
+      /* Back precedes the minimum. Within the brightness range, each
        * detent previews one five-percentage-point change.
        */
       if (ui->value == BRIGHTNESS_BACK) {
-        ui->value = forward ? FEEDER_BRIGHTNESS_MIN : FEEDER_BRIGHTNESS_MAX;
+        if (forward) {
+          ui->value = FEEDER_BRIGHTNESS_MIN;
+        }
       } else if (forward) {
-        ui->value = ui->value == FEEDER_BRIGHTNESS_MAX ? BRIGHTNESS_BACK
-                    : ui->value + FEEDER_BRIGHTNESS_STEP;
+        /* Retain full brightness when turning past the last value. */
+        if (ui->value < FEEDER_BRIGHTNESS_MAX) {
+          ui->value += FEEDER_BRIGHTNESS_STEP;
+        }
       } else {
         ui->value = ui->value == FEEDER_BRIGHTNESS_MIN ? BRIGHTNESS_BACK
                     : ui->value - FEEDER_BRIGHTNESS_STEP;
@@ -557,7 +570,7 @@ static void stall_threshold_line(char *line, uint16_t setting) {
 }
 
 /* Scroll the menu only as far as necessary to fit the selected entry in the
- * visible rows. Page numbering stays fixed for the title and footer.
+ * visible rows. Page zero stays fixed for the title.
  */
 static uint8_t first_visible_entry(uint8_t selected) {
   return selected >= UI_VISIBLE_MENU_ROWS
@@ -567,8 +580,12 @@ static uint8_t first_visible_entry(uint8_t selected) {
 
 bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
                    char line[FEEDER_HOME_COLUMNS + 1u]) {
-  /* Reserve the footer on every screen. The panel supplies its global text. */
-  if (page >= FEEDER_UI_STATUS_PAGE) {
+  /* The compact live readout has an extra text row. Return a blank beyond
+   * the final logical row so the renderer can still draw a bottom rule.
+   */
+  uint8_t const row_count = ui->screen == FEEDER_UI_STALL_TEST
+                                ? DISPLAY_READOUT_ROW_COUNT : DISPLAY_MENU_ROW_COUNT;
+  if (page >= row_count) {
     line[0] = '\0';
     return false;
   }
@@ -577,8 +594,18 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
    * that matches the encoder selection.
    */
   if (ui->screen == FEEDER_UI_HOME) {
-    feeder_home_line(ui->controller, page, line);
-    return page == ui->channel + UI_FIRST_CONTENT_PAGE;
+    if (page == UI_TITLE_PAGE) {
+      for (uint8_t i = 0; i < sizeof(home_title); ++i) {
+        line[i] = home_title[i];
+      }
+      return false;
+    }
+    /* Scroll the channel list using the same offset as other menus. The
+     * home formatter takes a one-based row in the unscrolled list.
+     */
+    uint8_t const home_row = page + first_visible_entry(ui->channel);
+    feeder_home_line(ui->controller, home_row, line);
+    return home_row == ui->channel + UI_FIRST_CONTENT_PAGE;
   }
 
   /* Start with an empty row so unassigned pages clear old text. Page zero
@@ -602,9 +629,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
   const char *label;
   bool selected = false;
   if (ui->screen == FEEDER_UI_MENU) {
-    /* Map the visible rows to options. Selecting Stepper scrolls the list
-     * by one row so the final entry stays above the footer.
-     */
+    /* Scroll the last option into the final visible row as needed. */
     uint8_t const entry = first_visible_entry(ui->option) + page - UI_FIRST_CONTENT_PAGE;
     label = options[entry];
     selected = entry == ui->option;
@@ -705,7 +730,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     uint8_t const row_page = page == UI_TITLE_PAGE ? page : page + first;
     switch (row_page) {
       case UI_TITLE_PAGE:
-        /* Keep the operator informed while reserving the bottom page for status messages. */
+        /* Show the current driver state in the title row. */
         if (ui->stepper_editing) {
           label = motor_edit;
         } else if (!ui->stepper_supported) {
@@ -853,4 +878,52 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
   }
   line[column] = '\0';
   return selected;
+}
+
+
+display_menu_arrow_t feeder_ui_arrow(const feeder_ui_t *ui, uint8_t page) {
+  /* Titles and empty rows have no navigation affordance. */
+  uint8_t const row_count = ui->screen == FEEDER_UI_STALL_TEST
+                                ? DISPLAY_READOUT_ROW_COUNT : DISPLAY_MENU_ROW_COUNT;
+  if (page == UI_TITLE_PAGE || page >= row_count) {
+    return DISPLAY_ARROW_NONE;
+  }
+
+  /* Distinguish screen changes from actions such as Load, Save and Jog. */
+  uint8_t const row = page - UI_FIRST_CONTENT_PAGE;
+  switch (ui->screen) {
+    case FEEDER_UI_HOME:
+      /* All visible home entries, including Setup, open another screen. */
+      return DISPLAY_ARROW_NEXT;
+    case FEEDER_UI_MENU: {
+      /* Use the same scroll offset as the label formatter. */
+      uint8_t const entry = row + first_visible_entry(ui->option);
+      if (entry == CHANNEL_BACK) {
+        return DISPLAY_ARROW_BACK;
+      }
+      return entry >= CHANNEL_MATERIAL && entry <= CHANNEL_STEPPER
+                 ? DISPLAY_ARROW_NEXT : DISPLAY_ARROW_NONE;
+    }
+    case FEEDER_UI_SETUP:
+      if (row == SETUP_BACK) {
+        return DISPLAY_ARROW_BACK;
+      }
+      return row <= SETUP_STATUS_DURATION ? DISPLAY_ARROW_NEXT : DISPLAY_ARROW_NONE;
+    case FEEDER_UI_STEPPER: {
+      /* The diagnostic entry opens a screen and may scroll up from the bottom. */
+      uint8_t const entry = row + first_visible_entry(ui->value);
+      if (entry == STEPPER_BACK) {
+        return DISPLAY_ARROW_BACK;
+      }
+      return entry == STEPPER_DIAGNOSTIC && ui->stepper_supported
+                 ? DISPLAY_ARROW_NEXT : DISPLAY_ARROW_NONE;
+    }
+    case FEEDER_UI_SENSOR:
+      return page == UI_HINT_PAGE ? DISPLAY_ARROW_BACK : DISPLAY_ARROW_NONE;
+    case FEEDER_UI_STALL_TEST:
+      return page == UI_STALL_EXIT_PAGE ? DISPLAY_ARROW_BACK : DISPLAY_ARROW_NONE;
+    default:
+      /* The pickers and SD confirmation place Back immediately below the title. */
+      return row == UI_SD_BACK ? DISPLAY_ARROW_BACK : DISPLAY_ARROW_NONE;
+  }
 }
