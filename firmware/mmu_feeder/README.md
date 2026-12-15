@@ -302,12 +302,15 @@ qualifying them for powered operation. [SKR driver configuration](https://global
   the editor stops an active jog, cancels any pending enable and releases the
   driver. Select **Enable** to apply the saved limit. [TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf)
 - **Jog steps** sets **100–2,000 STEP pulses** in increments of 100. Press,
-  turn and press again to save. Mechanical travel depends on the motor and
-  input microstep settings.
-- **Enable** programs the saved current over the driver UART. The board
-  expects UART node 0 (MS1 and MS2 low) with the socket’s UART jumper
-  installed. The driver engages after the accepted-write counter confirms
-  both register writes. **Driver UART error** leaves the motor disabled.
+  turn and press again to save. The TMC2209 uses eight STEP pulses per motor
+  full step (1/8 microstepping). Mechanical travel also depends on the motor
+  and drive mechanism.
+- **Enable** programs the saved current and reapplies 1/8 microstepping over
+  the driver UART. Firmware also programs this resolution at boot with the
+  driver disabled. The board expects UART node 0 (MS1 and MS2 low) with the
+  socket’s UART jumper installed. The driver engages after the accepted-write
+  counter confirms all three register writes. **Driver UART error** leaves
+  the motor disabled.
   [SKR driver UART pin map](https://github.com/MarlinFirmware/Marlin/blob/bugfix-2.1.x/Marlin/src/pins/lpc1768/pins_BTT_SKR_V1_4.h)
 - **Jog DIR low** and **Jog DIR high** move an enabled motor in opposite
   directions at a nominal 200 pulses/s. A 2,000-pulse jog takes about ten

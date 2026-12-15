@@ -77,6 +77,10 @@ only after write confirmation, and stays inactive if the UART link is
 unavailable. Record the observed VREF, current and UART result. The
 firmware requests the saved value for both run and hold, with a default
 of 16/32 of the carrier’s reference limit.
+With the motor disconnected, capture the boot and Enable UART exchanges.
+Check that CHOPCONF.MRES is 5 (eight STEP pulses per full step) and that
+GCONF.mstep_reg_select is set so the register controls STEP resolution.
+Verify ENABLE stays inactive throughout boot. TODO: verify on hardware.
 Record observed travel and whether the motor holds after Enable and jog
 completion. Check that Disable, Stop + disable and Back release the motor.
 For the settings check, save different current and jog values for two

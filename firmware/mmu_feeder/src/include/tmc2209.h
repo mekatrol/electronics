@@ -1,6 +1,7 @@
 /* Asynchronous configuration of the TMC2209 in a supported SKR socket.
  * The panel keeps ENABLE inactive while this module programs and verifies
- * the driver's current scales over the separate single-wire driver UART.
+ * the driver's current scales and 1/8 STEP resolution over the separate
+ * single-wire driver UART.
  */
 #ifndef TMC2209_H
 #define TMC2209_H
@@ -20,7 +21,7 @@ typedef enum {
 /* Report whether a socket is configured for powered driver UART use. */
 bool tmc2209_supported(stepper_channel_t channel);
 
-/* Start a fresh configuration attempt before each enable. Current is in
+/* Start a fresh configuration attempt at boot or before enable. Current is in
  * units of 1/32 of the driver's analog reference limit. Returns false if
  * the request cannot start.
  */

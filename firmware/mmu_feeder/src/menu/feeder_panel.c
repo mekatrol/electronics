@@ -62,6 +62,12 @@ void feeder_panel_initialize(feeder_controller_t *controller) {
    */
   ui.controller = controller;
   feeder_settings_defaults(controller);
+
+  /* Set up the identified TMC2209 at boot, with ENABLE still inactive.
+   * Leave the UI's enable request clear so this transaction cannot energize
+   * the motor. An explicit Enable reapplies the selected current after SD load.
+   */
+  (void)tmc2209_configure(STEPPER_X, FEEDER_CURRENT_DEFAULT);
 }
 
 /* Sample the commanded enable and timer activity for button interpretation
@@ -78,16 +84,13 @@ static void sample_stepper_state(void) {
   }
 }
 
-/* Apply current before energizing the selected socket. Each poll advances
- * only completed UART frames, leaving the controls responsive to Stop.
+/* Advance boot and pre-enable UART configuration without blocking input.
+ * Only the user-initiated Enable transaction may energize a socket.
  */
 static void service_motor_driver(void) {
-  if (!ui.stepper_configuring) {
-    return;
-  }
-
+  /* Drain the boot transaction as well as any request from the panel. */
   tmc2209_result_t const result = tmc2209_service();
-  if (result == TMC2209_PENDING) {
+  if (!ui.stepper_configuring || result == TMC2209_PENDING) {
     return;
   }
 
@@ -141,9 +144,11 @@ void feeder_panel_input(void) {
         stepper_stop_continuous_scope_y();
         break;
       case FEEDER_UI_STEPPER_ENABLE:
-        /* Keep ENABLE inactive while the selected driver accepts its
-         * saved run and hold limit. Unsupported sockets refuse the start.
+        /* Supersede any pending boot setup so the user's request applies
+         * the saved run and hold limit along with the fixed STEP resolution.
+         * ENABLE stays inactive during configuration.
          */
+        tmc2209_cancel();
         ui.stepper_configuring = tmc2209_configure(
             feeder_sockets[ui.channel], ui.controller->stepper[ui.channel].current);
         ui.stepper_rejected = !ui.stepper_configuring;

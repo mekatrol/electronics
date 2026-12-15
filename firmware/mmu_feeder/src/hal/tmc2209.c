@@ -2,7 +2,8 @@
  * UART (one shared transmit/receive wire). Timer 1 clocks the GPIO serial
  * state machine and Timer 0 remains available for STEP pulse generation.
  * The foreground sends a bounded register sequence and checks IFCNT, the
- * driver's counter of accepted writes, before the panel can enable that socket.
+ * driver's counter of accepted writes. The panel uses this sequence at boot
+ * with the motor disabled and again before allowing the socket to energize.
  */
 #include <stdint.h>
 
@@ -51,6 +52,7 @@ enum {
   REG_GCONF = 0x00u, /* Global configuration, readable and writable. */
   REG_IFCNT = 0x02u, /* Accepted write counter, wraps modulo 256. */
   REG_IHOLD_IRUN = 0x10u, /* Write-only hold and run current register. */
+  REG_CHOPCONF = 0x6Cu, /* Read/write motor chopper settings, including STEP resolution. */
   WRITE_FLAG = 0x80u, /* High register-address bit selects writes. */
   CRC_POLY = 0x07u, /* CRC-8/ATM, processing each input byte LSB first. */
   CRC_TOP_BIT = 0x80u, /* Bit shifted out of the CRC accumulator. */
@@ -64,9 +66,13 @@ enum {
   GCONF_ANALOG = 1u << 0u, /* Use the carrier's VREF potentiometer. */
   GCONF_INTERNAL_SENSE = 1u << 1u, /* Clear for the V1.2 external resistors. */
   GCONF_UART_MODE = 1u << 6u, /* Disable power-down pin function on PDN_UART. */
+  GCONF_REGISTER_MICROSTEPS = 1u << 7u, /* Select CHOPCONF.MRES over the MS1/MS2 pin straps. */
   GCONF_TEST_MODE = 1u << 9u, /* Keep ENN operating normally. */
+  CHOPCONF_MRES_SHIFT = 24u, /* MRES starts at bit 24 of CHOPCONF. */
+  CHOPCONF_MRES_MASK = 0xFu << CHOPCONF_MRES_SHIFT, /* MRES occupies bits 27 through 24. */
+  TMC2209_MRES_EIGHTH_STEP = 5u, /* MRES 5 gives eight STEP pulses per motor full step, matching node 0 straps. */
   RUN_CURRENT_SHIFT = 8u, /* IRUN occupies bits 12 through 8. */
-  EXPECTED_WRITES = 2u, /* IHOLD_IRUN and GCONF must both be accepted. */
+  EXPECTED_WRITES = 3u, /* Confirm writes to IHOLD_IRUN, CHOPCONF and GCONF. */
 };
 
 /* The timer owns an active datagram. Foreground reads frame results only
@@ -85,7 +91,9 @@ typedef enum {
   CONFIG_IDLE,
   CONFIG_COUNTER,
   CONFIG_GLOBAL,
+  CONFIG_CHOPPER,
   CONFIG_WRITE_CURRENT,
+  CONFIG_WRITE_CHOPPER,
   CONFIG_WRITE_GLOBAL,
   CONFIG_VERIFY,
 } config_stage_t;
@@ -113,8 +121,9 @@ static const uint32_t uart_pins[STEPPER_CHANNEL_COUNT] = {
 static uint32_t uart_pin; /* GPIO encoded pin, fixed while a frame is active. */
 static uint8_t current_scale; /* Hardware field, requested fraction minus one. */
 static config_stage_t stage; /* Foreground register-sequence position. */
-static uint8_t initial_count; /* IFCNT before writing both registers. */
-static uint32_t global_config; /* Updated GCONF with microstep settings retained. */
+static uint8_t initial_count; /* IFCNT before the three configuration writes. */
+static uint32_t global_config; /* GCONF with UART and register-selected microstepping enabled. */
+static uint32_t chopper_config; /* CHOPCONF with the chosen MRES and other fields preserved. */
 static bool in_gap; /* Foreground has observed the frame finish. */
 static uint32_t gap_start_ms; /* Timestamp for inter-frame bus idle guard. */
 
@@ -278,7 +287,7 @@ tmc2209_result_t tmc2209_service(void) {
   uint32_t value;
   switch (stage) {
     case CONFIG_COUNTER:
-      /* Snapshot IFCNT before either write. */
+      /* Snapshot IFCNT before any configuration writes. */
       if (reply_value(REG_IFCNT, &value)) {
         initial_count = (uint8_t)value;
         stage = CONFIG_GLOBAL;
@@ -287,12 +296,25 @@ tmc2209_result_t tmc2209_service(void) {
       }
       break;
     case CONFIG_GLOBAL:
-      /* Preserve step resolution and other operating flags. Apply the
-       * lower current before selecting the analog reference and UART mode.
+      /* Preserve unrelated operating flags while selecting the analog
+       * reference, UART mode and software control of STEP resolution.
        */
       if (reply_value(REG_GCONF, &value)) {
-        global_config = (value | GCONF_ANALOG | GCONF_UART_MODE) &
+        global_config = (value | GCONF_ANALOG | GCONF_UART_MODE | GCONF_REGISTER_MICROSTEPS) &
                         ~(GCONF_INTERNAL_SENSE | GCONF_TEST_MODE);
+        stage = CONFIG_CHOPPER;
+        start_frame(REG_CHOPCONF, false, 0u);
+        return TMC2209_PENDING;
+      }
+      break;
+    case CONFIG_CHOPPER:
+      /* Replace only MRES. Preserve interpolation and winding current
+       * switching settings from the existing register.
+       */
+      if (reply_value(REG_CHOPCONF, &value)) {
+        chopper_config = (value & ~((uint32_t)CHOPCONF_MRES_MASK)) |
+                         ((uint32_t)TMC2209_MRES_EIGHTH_STEP << CHOPCONF_MRES_SHIFT);
+        /* Set run and hold current before applying the updated global mode. */
         stage = CONFIG_WRITE_CURRENT;
         start_frame(REG_IHOLD_IRUN, true,
                     ((uint32_t)current_scale << RUN_CURRENT_SHIFT) | current_scale);
@@ -300,6 +322,11 @@ tmc2209_result_t tmc2209_service(void) {
       }
       break;
     case CONFIG_WRITE_CURRENT:
+      /* Stage the intended STEP resolution before GCONF selects it. */
+      stage = CONFIG_WRITE_CHOPPER;
+      start_frame(REG_CHOPCONF, true, chopper_config);
+      return TMC2209_PENDING;
+    case CONFIG_WRITE_CHOPPER:
       /* Normal ENN operation and the carrier's external sense resistors
        * take effect before the panel asserts ENABLE.
        */
@@ -307,11 +334,12 @@ tmc2209_result_t tmc2209_service(void) {
       start_frame(REG_GCONF, true, global_config);
       return TMC2209_PENDING;
     case CONFIG_WRITE_GLOBAL:
-      /* The write-only current register is confirmed through IFCNT. */
+      /* Check acceptance of all three writes, including write-only IHOLD_IRUN. */
       stage = CONFIG_VERIFY;
       start_frame(REG_IFCNT, false, 0u);
       return TMC2209_PENDING;
     case CONFIG_VERIFY:
+      /* Compare modulo 256 so an IFCNT rollover still confirms the writes. */
       if (reply_value(REG_IFCNT, &value) &&
           (uint8_t)value == (uint8_t)(initial_count + EXPECTED_WRITES)) {
         stage = CONFIG_IDLE;
