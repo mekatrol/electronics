@@ -11,6 +11,7 @@
 
 #include "encoder.h"
 #include "feeder_home.h"
+#include "feeder_icons.h"
 #include "feeder_menu.h"
 #include "feeder_settings.h"
 #include "status_message.h"
@@ -72,44 +73,161 @@ static void test_status_message(void) {
   assert(!status_message_dismiss(replaced_at_ms));
 }
 
-static void test_home(void) {
-  feeder_controller_t controller = {0};
-  char line[FEEDER_HOME_COLUMNS + 1u];
+/* Read a screen pixel using the LCD's low-bit-first vertical page encoding. */
+static bool home_pixel(const feeder_controller_t *controller, uint8_t selected,
+                       uint8_t frame, uint8_t x, uint8_t y) {
+  uint8_t pixels[DISPLAY_WIDTH_PIXELS];
+  feeder_home_page(controller, selected, false, frame, y / DISPLAY_PAGE_HEIGHT, pixels);
+  return (pixels[x] & (1u << (y % DISPLAY_PAGE_HEIGHT))) != 0u;
+}
 
-  /* Check fixed row width, human-readable channel numbering and the zero-
-   * initialized unknown and idle status.
+static void test_home(void) {
+  enum {
+    FIRST_STATE_X = 21u, /* State artwork starts at this screen column. */
+    FIRST_STATE_Y = 9u, /* State artwork starts at this screen row. */
+    FIRST_NUMBER_X = 10u, /* Number artwork starts at this screen column. */
+    FIRST_NUMBER_Y = 12u, /* Number artwork starts at this screen row. */
+    SETUP_X = 99u, /* Gear starts at this column in the last tile. */
+    SETUP_Y = 41u, /* Gear starts at this row in the last tile. */
+    FIRST_FRAME_X = 3u, /* Top-left focus corner of feeder 1. */
+    FIRST_FRAME_Y = 2u, /* Top-left focus row of feeder 1. */
+    FRAME_WIDTH = 38u, /* Expected tile width including the focus outline. */
+    FRAME_HEIGHT = 28u, /* Expected tile height including the focus outline. */
+    FRAME_X_STEP = 42u, /* Expected distance between adjacent tile columns. */
+    FRAME_Y_STEP = 32u, /* Expected distance between tile rows. */
+    FRAME_COLUMNS = 3u, /* Expected tiles in each row. */
+    FRAME_INSET = 3u, /* Expected offset of the straight edge from a corner. */
+  };
+  feeder_controller_t controller = {0};
+  static const struct {
+    feeder_state_t operation; /* Controller operation supplied to the renderer. */
+    feeder_filament_presence_t presence; /* Filament report supplied independently of motion. */
+    const feeder_icon_symbol_t *symbol; /* Expected bitmap at frame zero. */
+  } cases[] = {
+      {FEEDER_IDLE, FEEDER_FILAMENT_UNKNOWN, &feeder_icon_idle},
+      {FEEDER_IDLE, FEEDER_FILAMENT_LOADED, &feeder_icon_loaded},
+      {FEEDER_IDLE, FEEDER_FILAMENT_UNLOADED, &feeder_icon_unloaded},
+      {FEEDER_FEED, FEEDER_FILAMENT_LOADED, &feeder_icon_feed},
+      {FEEDER_RETRACT, FEEDER_FILAMENT_LOADED, &feeder_icon_retract},
+      {FEEDER_LOAD_FILAMENT, FEEDER_FILAMENT_UNLOADED, &feeder_icon_feed},
+      {FEEDER_UNLOAD_FILAMENT, FEEDER_FILAMENT_LOADED, &feeder_icon_retract},
+  };
+
+  /* Compare each state across LCD page boundaries. Exercise active motion
+   * with stored presence to confirm that the arrows take priority.
    */
-  for (uint8_t page = 1; page <= FEEDER_CHANNEL_COUNT; ++page) {
-    feeder_home_line(&controller, page, line);
-    assert(strlen(line) == FEEDER_HOME_COLUMNS);
-    assert(line[0] == '0' + page);
-    assert(strncmp(line + 2, "? Idle", 6) == 0);
+  for (size_t state = 0u; state < sizeof(cases) / sizeof(cases[0]); ++state) {
+    controller.channels[0] = cases[state].operation;
+    controller.filament[0].presence = cases[state].presence;
+    for (uint8_t y = 0u; y < FEEDER_ICON_SYMBOL_SIZE; ++y) {
+      for (uint8_t x = 0u; x < FEEDER_ICON_SYMBOL_SIZE; ++x) {
+        assert(home_pixel(&controller, 0u, 0u, FIRST_STATE_X + x, FIRST_STATE_Y + y) ==
+               (*cases[state].symbol)[y][x]);
+        assert(home_pixel(&controller, 0u, 0u, SETUP_X + x, SETUP_Y + y) ==
+               feeder_icon_setup[y][x]);
+      }
+    }
   }
 
-  /* Report spool metadata and drive the logical state of the last channel
-   * through unload and completion. Also check the one-past-end index.
+  /* A quarter-turn must move source pixels in opposite directions for the
+   * two active states. Check every pixel so a reversed or skipped turn fails.
    */
-  feeder_filament_t filament = {
-      FEEDER_FILAMENT_LOADED,
-      FEEDER_MATERIAL_PETG,
-      FEEDER_COLOR_ORANGE,
+  enum {
+    NEXT_ARROW_FRAME = 1u, /* First quarter-turn after the source artwork. */
+    SYMBOL_EDGE = FEEDER_ICON_SYMBOL_SIZE - 1u, /* Last pixel on each symbol axis. */
   };
-  assert(!feeder_report_filament(&controller, FEEDER_CHANNEL_COUNT, filament));
-  assert(feeder_report_filament(&controller, 4, filament));
-  assert(feeder_start(&controller, 4, FEEDER_UNLOAD_FILAMENT));
-  feeder_home_line(&controller, 5, line);
-  assert(strcmp(line, "5 Y Unld  PETG Orange") == 0);
-  assert(feeder_finish(&controller, 4));
-  feeder_home_line(&controller, 5, line);
-  assert(strcmp(line, "5 Y Idle  PETG Orange") == 0);
+  for (uint8_t y = 0u; y < FEEDER_ICON_SYMBOL_SIZE; ++y) {
+    for (uint8_t x = 0u; x < FEEDER_ICON_SYMBOL_SIZE; ++x) {
+      controller.channels[0] = FEEDER_FEED;
+      assert(home_pixel(&controller, 0u, NEXT_ARROW_FRAME, FIRST_STATE_X + x,
+                        FIRST_STATE_Y + y) == feeder_icon_feed[SYMBOL_EDGE - x][y]);
+      controller.channels[0] = FEEDER_RETRACT;
+      assert(home_pixel(&controller, 0u, NEXT_ARROW_FRAME, FIRST_STATE_X + x,
+                        FIRST_STATE_Y + y) == feeder_icon_retract[x][SYMBOL_EDGE - y]);
+    }
+  }
+  controller.channels[0] = FEEDER_IDLE;
+  controller.filament[0].presence = FEEDER_FILAMENT_UNLOADED;
 
-  /* Verify that an explicit controller report of unloaded clears the spool
-   * metadata in the summary.
+  /* The first number remains visible after unloading. Focus moves away
+   * from that tile when the encoder selects Setup.
    */
-  filament.presence = FEEDER_FILAMENT_UNLOADED;
-  assert(feeder_report_filament(&controller, 4, filament));
-  feeder_home_line(&controller, 5, line);
-  assert(strcmp(line, "5 - Idle  -    -     ") == 0);
+  for (uint8_t y = 0u; y < FEEDER_ICON_NUMBER_HEIGHT; ++y) {
+    for (uint8_t x = 0u; x < FEEDER_ICON_NUMBER_WIDTH; ++x) {
+      assert(home_pixel(&controller, FEEDER_CHANNEL_COUNT, 0u, FIRST_NUMBER_X + x,
+                        FIRST_NUMBER_Y + y) == feeder_icon_numbers[0][y][x]);
+    }
+  }
+  /* Each entry uses the same rounded bounds. The diagonal joins the inset
+   * top edge, and the opposite edge sits at the same offset from the bottom.
+   */
+  for (uint8_t entry = 0u; entry <= FEEDER_CHANNEL_COUNT; ++entry) {
+    uint8_t const x = FIRST_FRAME_X + (entry % FRAME_COLUMNS) * FRAME_X_STEP;
+    uint8_t const y = FIRST_FRAME_Y + (entry / FRAME_COLUMNS) * FRAME_Y_STEP;
+    assert(!home_pixel(&controller, entry, 0u, x, y));
+    assert(home_pixel(&controller, entry, 0u, x + FRAME_INSET, y));
+    assert(home_pixel(&controller, entry, 0u, x + FRAME_INSET - 1u, y + 1u));
+    assert(home_pixel(&controller, entry, 0u, x + FRAME_WIDTH - 1u, y + FRAME_INSET));
+    assert(home_pixel(&controller, entry, 0u, x + FRAME_INSET, y + FRAME_HEIGHT - 1u));
+  }
+  assert(!home_pixel(&controller, FEEDER_CHANNEL_COUNT, 0u,
+                     FIRST_FRAME_X + FRAME_INSET, FIRST_FRAME_Y));
+
+  /* Boot defaults mark all five feeders unloaded. Compare the complete
+   * symbol in each tile and require visible artwork even without focus.
+   */
+  feeder_settings_defaults(&controller);
+  for (uint8_t entry = 0u; entry < FEEDER_CHANNEL_COUNT; ++entry) {
+    uint8_t const left = FIRST_STATE_X + (entry % FRAME_COLUMNS) * FRAME_X_STEP;
+    uint8_t const top = FIRST_STATE_Y + (entry / FRAME_COLUMNS) * FRAME_Y_STEP;
+    bool visible = false;
+    for (uint8_t y = 0u; y < FEEDER_ICON_SYMBOL_SIZE; ++y) {
+      for (uint8_t x = 0u; x < FEEDER_ICON_SYMBOL_SIZE; ++x) {
+        bool const pixel = home_pixel(&controller, FEEDER_CHANNEL_COUNT, 0u, left + x, top + y);
+        assert(pixel == feeder_icon_unloaded[y][x]);
+        visible |= pixel;
+      }
+    }
+    assert(visible);
+  }
+
+  /* With all real feeders unloaded, check the preview's five distinct
+   * bitmaps at frame zero and the direction of each arrow at frame one.
+   */
+  static const feeder_icon_symbol_t *const preview[] = {
+      &feeder_icon_idle, &feeder_icon_unloaded, &feeder_icon_loaded,
+      &feeder_icon_feed, &feeder_icon_retract,
+  };
+  for (uint8_t entry = 0u; entry < FEEDER_CHANNEL_COUNT; ++entry) {
+    uint8_t const left = FIRST_STATE_X + (entry % FRAME_COLUMNS) * FRAME_X_STEP;
+    uint8_t const top = FIRST_STATE_Y + (entry / FRAME_COLUMNS) * FRAME_Y_STEP;
+    for (uint8_t frame = 0u; frame <= NEXT_ARROW_FRAME; ++frame) {
+      for (uint8_t y = 0u; y < FEEDER_ICON_SYMBOL_SIZE; ++y) {
+        uint8_t pixels[DISPLAY_WIDTH_PIXELS];
+        uint8_t const screen_y = top + y;
+        feeder_home_page(&controller, FEEDER_CHANNEL_COUNT, true, frame,
+                         screen_y / DISPLAY_PAGE_HEIGHT, pixels);
+        for (uint8_t x = 0u; x < FEEDER_ICON_SYMBOL_SIZE; ++x) {
+          /* Static icons retain their source pixels on the second frame. */
+          bool expected = (*preview[entry])[y][x];
+          if (frame == NEXT_ARROW_FRAME && preview[entry] == &feeder_icon_feed) {
+            expected = feeder_icon_feed[SYMBOL_EDGE - x][y];
+          } else if (frame == NEXT_ARROW_FRAME && preview[entry] == &feeder_icon_retract) {
+            expected = feeder_icon_retract[x][SYMBOL_EDGE - y];
+          }
+          assert(((pixels[left + x] >> (screen_y % DISPLAY_PAGE_HEIGHT)) & 1u) == expected);
+        }
+      }
+    }
+  }
+
+  /* Pressing a focused feeder opens its menu and retains the chosen channel. */
+  for (uint8_t entry = 0u; entry < FEEDER_CHANNEL_COUNT; ++entry) {
+    feeder_ui_t ui = {.controller = &controller, .screen = FEEDER_UI_HOME, .channel = entry};
+    assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
+    assert(ui.screen == FEEDER_UI_MENU);
+    assert(ui.channel == entry);
+  }
 }
 
 /* FAT32 superfloppy with FEEDER.CFG in the first root directory sector. */
@@ -663,31 +781,20 @@ static void test_panel(void) {
 int main(void) {
   test_home();
   test_status_message();
-  /* Use the final channel row as the starting point and verify that moving
-   * once selects the Setup row.
+  /* Start on feeder five, then confirm Setup is the final selection and
+   * Home contributes neither text nor text navigation arrows.
    */
   feeder_controller_t menu_controller = {0};
   feeder_settings_defaults(&menu_controller);
-  feeder_ui_t panel_ui = {.controller = &menu_controller, .channel = 4u};
+  feeder_ui_t panel_ui = {.controller = &menu_controller, .channel = FEEDER_CHANNEL_COUNT - 1u};
   char setup_line[FEEDER_HOME_COLUMNS + 1u];
   assert(!feeder_ui_line(&panel_ui, 0u, setup_line));
-  assert(strcmp(setup_line, "MMU Feeder") == 0);
-  assert(feeder_ui_line(&panel_ui, 5u, setup_line));
-  assert(setup_line[1] == ' ');
-  /* Turning to Setup scrolls the first feeder off the screen and keeps
-   * the selected item on the final visible row.
-   */
+  assert(setup_line[0] == '\0');
+  assert(feeder_ui_arrow(&panel_ui, 1u) == DISPLAY_ARROW_NONE);
   feeder_ui_move(&panel_ui, true);
-  assert(!feeder_ui_line(&panel_ui, 1u, setup_line));
-  assert(setup_line[0] == '2');
-  assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
-  /* Open Setup and check the initial choice and title.
-   */
-  /* A further turn at the home screen's bottom keeps Setup selected. */
+  assert(panel_ui.channel == FEEDER_CHANNEL_COUNT);
   feeder_ui_move(&panel_ui, true);
-  assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
-  const char setup_prefix[] = "[ Setup ]";
-  assert(strncmp(setup_line, setup_prefix, sizeof(setup_prefix) - 1u) == 0);
+  assert(panel_ui.channel == FEEDER_CHANNEL_COUNT);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   feeder_ui_line(&panel_ui, 0u, setup_line);
   assert(strcmp(setup_line, "Setup") == 0);
@@ -800,15 +907,37 @@ int main(void) {
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
   assert(menu_controller.status_seconds == STATUS_MESSAGE_DEFAULT_SECONDS + 1u);
 
-  /* The bottom of Setup holds at Status duration. Walk back up to exit. */
+  /* The last Setup choice scrolls into view. Pressing it toggles the
+   * preview in place without returning a settings-save action.
+   */
+  feeder_ui_move(&panel_ui, true);
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_line(&panel_ui, 5u, setup_line));
+  assert(strcmp(setup_line, "Emulate icons: Off") == 0);
+  assert(feeder_ui_arrow(&panel_ui, 5u) == DISPLAY_ARROW_NONE);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(panel_ui.emulate_icons);
+  assert(feeder_ui_line(&panel_ui, 5u, setup_line));
+  assert(strcmp(setup_line, "Emulate icons: On") == 0);
   for (unsigned row = 1u; row < 5u; ++row) {
     feeder_ui_move(&panel_ui, false);
   }
   feeder_ui_move(&panel_ui, false);
   assert(feeder_ui_line(&panel_ui, 1u, setup_line));
   assert(strcmp(setup_line, "Back") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(panel_ui.screen == FEEDER_UI_HOME);
+  assert(panel_ui.emulate_icons);
+  /* Reopening Setup allows the same option to switch back to live icons. */
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  for (unsigned detent = 0u; detent < 5u; ++detent) {
+    feeder_ui_move(&panel_ui, true);
+  }
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  assert(!panel_ui.emulate_icons);
+  for (unsigned detent = 0u; detent < 5u; ++detent) {
+    feeder_ui_move(&panel_ui, false);
+  }
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(panel_ui.screen == FEEDER_UI_HOME);
   feeder_settings_defaults(&menu_controller);

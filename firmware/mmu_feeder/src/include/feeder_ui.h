@@ -52,6 +52,8 @@ typedef struct {
    * Retained when opening a submenu so the highlight can be restored.
    */
   uint8_t option;
+  /* True when Home previews the five icons. Starts false after reset and lives only in RAM. */
+  bool emulate_icons;
   /* Pending editor choice. Holds a material, filament or backlight color,
    * a brightness percentage, a picker Back choice, an SD reset choice, or a bench menu row,
    * depending on screen.

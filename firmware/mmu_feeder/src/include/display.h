@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 enum {
+  DISPLAY_WIDTH_PIXELS = 128u, /* Visible pixel columns across the Mini 12864. */
   DISPLAY_PAGE_COUNT = 8u, /* Number of UC1701 RAM pages in 64 pixels. */
   DISPLAY_PAGE_HEIGHT = 8u, /* Vertical pixels represented by one RAM byte. */
   DISPLAY_TEXT_COLUMNS = 21u, /* Six-pixel character cells across 128 pixels. */
@@ -46,6 +47,9 @@ typedef struct {
  */
 void display_module_write_menu_page(uint8_t page, uint8_t offset, uint8_t row_height,
                                     const display_menu_row_t rows[2]);
+
+/* Write a composed RAM page, with its top pixel in bit zero of each byte. */
+void display_module_write_pixel_page(uint8_t page, const uint8_t pixels[DISPLAY_WIDTH_PIXELS]);
 
 /* Write one strip of the full-screen status dialog with centered text. */
 void display_module_write_dialog_page(uint8_t page, const char *text);

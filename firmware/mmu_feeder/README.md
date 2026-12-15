@@ -33,11 +33,21 @@ bring-up.
 
 The driver uses software SPI mode 3 and a UC1701 initialization sequence.
 It sets the LCD electronic volume to `0x3F` and starts the three NeoPixels
-at white with a level of 64 out of 255 per active color component. The home screen shows all five channels with a blank top row.
-Turn the wheel to move the inverted highlight. Scrolling stops at the first
-and last choices. Press it on a channel number to open that feeder's menu.
-Select **[ Setup ]** below Feeder 5 to open the shared settings menu.
+at white with a level of 64 out of 255 per active color component. Home is a
+title-free grid of six icons, with feeders 1–3 on top and feeders 4–5 plus
+the Setup gear below. All six tiles share the same 38 × 28 pixel footprint.
+Turn the wheel to move the rounded focus outline and press to open the
+focused feeder menu or Setup. Each feeder shows its number next to the loaded
+icon when filament is present and stopped, a clockwise arrow while feeding or
+loading, or a counterclockwise arrow while retracting or unloading. The arrows rotate in quarter-turns
+every 400 ms. An unloaded feeder at rest shows the unloaded icon beside its
+number. With default settings, all five feeders start as unloaded. Unknown
+filament presence at rest shows the hourglass.
 **Back** is the first selectable option in submenus and value pickers.
+In **Setup → Emulate icons**, press the encoder to toggle the Home preview,
+then return to Home. Feeders 1–5 show idle, unloaded, loaded, animated feed,
+and animated retract, respectively. The preview only affects the display.
+It starts off after a device reset and is never saved to SD.
 In **Setup → Backlight color**, turn the encoder to preview white, red, green,
 blue, yellow, cyan, or magenta. Press the encoder to confirm the color and
 queue a save to SD. Select **Back** to restore the previous color and press
@@ -149,8 +159,11 @@ The LCD uses the printable ASCII glyphs from Marlin's public-domain
 [Marlin6x12 Fixed bitmap font](https://github.com/MarlinFirmware/Marlin/blob/2.1.x/Marlin/src/lcd/dogm/fontdata/fontdata_ISO10646_1.h).
 The glyphs in `src/display/display_font.c` are stored as vertical columns.
 Tall glyphs and descenders are fitted to seven pixels. Fixed ten-pixel menu rows
-leave blank space between the lettering and selection rules. Home and longer
-menus scroll to keep the current option visible.
+leave blank space between the lettering and selection rules. Longer menus scroll to keep the
+current option visible. Home artwork lives in
+[src/display/feeder_icons.c](src/display/feeder_icons.c) as compile-time
+`const` arrays. Each initializer row corresponds to a row on the LCD,
+with columns ordered left to right. Change a `0` to `1` to draw that pixel.
 
 The beeper and expansion SD detect pins are defined but unused. Runtime SD access uses the SKR onboard interface on separate pins.
 

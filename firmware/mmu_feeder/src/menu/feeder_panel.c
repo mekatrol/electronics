@@ -23,13 +23,15 @@ static encoder_t encoder;
  */
 static feeder_ui_t ui = {.stall_threshold = FEEDER_UI_STALL_THRESHOLD_DEFAULT};
 static uint8_t page; /* Next eight-pixel LCD strip to refresh. */
+static uint8_t home_arrow_frame; /* Quarter-turn sampled once per full Home refresh. */
 static bool dialog_drawn; /* True while the last refresh used the modal layout. */
 
 static uint32_t stall_poll_ms; /* Millisecond timestamp of last rate change or read request. */
 static bool stall_first_poll; /* True until the initial read at the requested speed starts. */
 
 enum {
-  PANEL_TITLE_PAGE = 0u, /* All normal screens reserve the first page for a title. */
+  PANEL_TITLE_PAGE = 0u, /* First refresh strip and top of each text menu title. */
+  PANEL_HOME_FRAME_MS = 400u, /* Hold each quarter-turn for 400 ms so it is readable on the LCD. */
   PANEL_SENSOR_PAGE = 2u, /* ADC counts sit below the sensor caption. */
   PANEL_DIALOG_TEXT_PAGE = 3u, /* Put the dialog text near the vertical center. */
   BACKLIGHT_ROUNDING = FEEDER_BRIGHTNESS_MAX / 2u, /* Round to the nearest LED code. */
@@ -345,7 +347,8 @@ void feeder_panel_display(void) {
   /* Switch layouts at the top of the screen. Refresh one strip at a time
    * so dismissing or replacing a message cannot block encoder polling.
    */
-  const char *status = status_message_text(hal_milliseconds());
+  uint32_t const now_ms = hal_milliseconds();
+  const char *status = status_message_text(now_ms);
   bool const show_dialog = status[0] != '\0';
   if (show_dialog != dialog_drawn) {
     page = PANEL_TITLE_PAGE;
@@ -356,6 +359,16 @@ void feeder_panel_display(void) {
     /* Every dialog strip contributes to the border, including blank ones. */
     static const char empty[] = "";
     display_module_write_dialog_page(page, page == PANEL_DIALOG_TEXT_PAGE ? status : empty);
+  } else if (ui.screen == FEEDER_UI_HOME) {
+    /* Hold the same arrow orientation across all strips of this refresh. */
+    if (page == PANEL_TITLE_PAGE) {
+      home_arrow_frame = (now_ms / PANEL_HOME_FRAME_MS) % FEEDER_HOME_ARROW_FRAMES;
+    }
+
+    /* Transfer one graphical strip per panel pass to keep refresh bounded. */
+    uint8_t pixels[DISPLAY_WIDTH_PIXELS];
+    feeder_home_page(ui.controller, ui.channel, ui.emulate_icons, home_arrow_frame, page, pixels);
+    display_module_write_pixel_page(page, pixels);
   } else {
     /* Menus use fixed ten-pixel rows. The selection-free stall readout
      * keeps its seven diagnostic rows in a fixed nine-pixel layout.

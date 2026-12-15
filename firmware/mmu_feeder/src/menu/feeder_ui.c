@@ -27,6 +27,7 @@ enum {
   SETUP_BACKLIGHT,     /* Preview and choose a panel backlight color. */
   SETUP_BRIGHTNESS,   /* Preview and choose the panel intensity. */
   SETUP_STATUS_DURATION, /* Choose how long status dialogs stay visible. */
+  SETUP_EMULATE_ICONS, /* Toggle the Home artwork preview until device reset. */
 };
 
 /* Stepper options are ordered for rotary navigation. */
@@ -78,8 +79,9 @@ static const char back_label[] = "Back";
 static const char return_hint[] = "Press to go back";
 static const char save_hint[] = "Press to save";
 static const char seconds_suffix[] = " s";
-static const char home_title[] = "MMU Feeder";
 static const char setup_title[] = "Setup";
+static const char emulate_icons_off[] = "Emulate icons: Off";
+static const char emulate_icons_on[] = "Emulate icons: On";
 static const char feeder_title_prefix[] = "Feeder ";
 static const char sd_reset_prompt[] = "Reset all settings?";
 static const char sd_reset_label[] = "Reset and save";
@@ -202,7 +204,7 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
                        FEEDER_MATERIAL_COUNT - 1u, forward);
       break;
     case FEEDER_UI_SETUP:
-      ui->option = move(ui->option, SETUP_BACK, SETUP_STATUS_DURATION, forward);
+      ui->option = move(ui->option, SETUP_BACK, SETUP_EMULATE_ICONS, forward);
       break;
     case FEEDER_UI_STEPPER:
       /* Rotate through rows, or adjust a pending value inside its range. */
@@ -308,6 +310,11 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       } else if (ui->option == SETUP_STATUS_DURATION) {
         ui->value = ui->controller->status_seconds;
         ui->screen = FEEDER_UI_STATUS_DURATION;
+      } else if (ui->option == SETUP_EMULATE_ICONS) {
+        /* Toggle only the RAM preview flag. The ordinary no-change action
+         * keeps the panel from queuing an SD write or commanding motion.
+         */
+        ui->emulate_icons = !ui->emulate_icons;
       } else {
         ui->value = UI_SD_BACK;
         ui->screen = FEEDER_UI_SD_CONFIRM;
@@ -590,22 +597,10 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     return false;
   }
 
-  /* Delegate home rows to the fixed-width formatter and highlight the page
-   * that matches the encoder selection.
-   */
+  /* Home is drawn as pixels by the panel, so it has no text rows. */
   if (ui->screen == FEEDER_UI_HOME) {
-    if (page == UI_TITLE_PAGE) {
-      for (uint8_t i = 0; i < sizeof(home_title); ++i) {
-        line[i] = home_title[i];
-      }
-      return false;
-    }
-    /* Scroll the channel list using the same offset as other menus. The
-     * home formatter takes a one-based row in the unscrolled list.
-     */
-    uint8_t const home_row = page + first_visible_entry(ui->channel);
-    feeder_home_line(ui->controller, home_row, line);
-    return home_row == ui->channel + UI_FIRST_CONTENT_PAGE;
+    line[0] = '\0';
+    return false;
   }
 
   /* Start with an empty row so unassigned pages clear old text. Page zero
@@ -640,14 +635,15 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
       default: return false;
     }
   } else if (ui->screen == FEEDER_UI_SETUP) {
-    /* The first option immediately below the title is always Back. */
+    /* Keep the title fixed and scroll the choices when focus reaches the last row. */
     if (page == UI_TITLE_PAGE) {
       label = setup_title;
-    } else if (page <= SETUP_STATUS_DURATION + UI_FIRST_CONTENT_PAGE) {
-      label = setup_options[page - UI_FIRST_CONTENT_PAGE];
-      selected = page == ui->option + UI_FIRST_CONTENT_PAGE;
     } else {
-      return false;
+      uint8_t const entry = first_visible_entry(ui->option) + page - UI_FIRST_CONTENT_PAGE;
+      label = entry == SETUP_EMULATE_ICONS
+                  ? (ui->emulate_icons ? emulate_icons_on : emulate_icons_off)
+                  : setup_options[entry];
+      selected = entry == ui->option;
     }
   } else if (ui->screen == FEEDER_UI_STALL_TEST) {
     /* Keep both the last load and the minimum visible as the motor slows.
@@ -882,19 +878,16 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
 
 
 display_menu_arrow_t feeder_ui_arrow(const feeder_ui_t *ui, uint8_t page) {
-  /* Titles and empty rows have no navigation affordance. */
+  /* Home tiles, titles and empty rows have no text arrows. */
   uint8_t const row_count = ui->screen == FEEDER_UI_STALL_TEST
                                 ? DISPLAY_READOUT_ROW_COUNT : DISPLAY_MENU_ROW_COUNT;
-  if (page == UI_TITLE_PAGE || page >= row_count) {
+  if (ui->screen == FEEDER_UI_HOME || page == UI_TITLE_PAGE || page >= row_count) {
     return DISPLAY_ARROW_NONE;
   }
 
   /* Distinguish screen changes from actions such as Load, Save and Jog. */
   uint8_t const row = page - UI_FIRST_CONTENT_PAGE;
   switch (ui->screen) {
-    case FEEDER_UI_HOME:
-      /* All visible home entries, including Setup, open another screen. */
-      return DISPLAY_ARROW_NEXT;
     case FEEDER_UI_MENU: {
       /* Use the same scroll offset as the label formatter. */
       uint8_t const entry = row + first_visible_entry(ui->option);
@@ -904,11 +897,14 @@ display_menu_arrow_t feeder_ui_arrow(const feeder_ui_t *ui, uint8_t page) {
       return entry >= CHANNEL_MATERIAL && entry <= CHANNEL_STEPPER
                  ? DISPLAY_ARROW_NEXT : DISPLAY_ARROW_NONE;
     }
-    case FEEDER_UI_SETUP:
-      if (row == SETUP_BACK) {
+    case FEEDER_UI_SETUP: {
+      /* Follow the scrolled label and leave the inline toggle without a submenu arrow. */
+      uint8_t const entry = row + first_visible_entry(ui->option);
+      if (entry == SETUP_BACK) {
         return DISPLAY_ARROW_BACK;
       }
-      return row <= SETUP_STATUS_DURATION ? DISPLAY_ARROW_NEXT : DISPLAY_ARROW_NONE;
+      return entry == SETUP_EMULATE_ICONS ? DISPLAY_ARROW_NONE : DISPLAY_ARROW_NEXT;
+    }
     case FEEDER_UI_STEPPER: {
       /* The diagnostic entry opens a screen and may scroll up from the bottom. */
       uint8_t const entry = row + first_visible_entry(ui->value);

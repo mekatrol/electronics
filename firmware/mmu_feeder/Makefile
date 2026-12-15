@@ -40,7 +40,8 @@ HOST_RUNTIME_CFLAGS := -std=c11 -Wall -Wextra -Werror -Isrc/include
 HOST_FEEDER_TEST := build/feeder-tests
 HOST_FEEDER_TEST_SRC := tests/test_feeder.c
 FEEDER_STORAGE_SRCS := src/storage/fat_volume.c src/storage/feeder_settings.c
-FEEDER_SRCS := src/feeder/feeder_state.c src/menu/feeder_menu.c src/menu/feeder_home.c src/menu/feeder_ui.c src/menu/status_message.c src/menu/encoder.c
+# Build the home compositor and its artwork on the host for pixel tests.
+FEEDER_SRCS := src/feeder/feeder_state.c src/menu/feeder_menu.c src/menu/feeder_home.c src/display/feeder_icons.c src/menu/feeder_ui.c src/menu/status_message.c src/menu/encoder.c
 
 # Include the portable modules and add the board-specific peripherals and
 # startup assembly for the firmware image.
@@ -137,7 +138,7 @@ test: $(HOST_RUNTIME_TEST) $(HOST_FEEDER_TEST)
 
 # Rebuild the feeder tests when their listed sources or public headers change.
 # Link the host card substitutes from the test file.
-$(HOST_FEEDER_TEST): $(HOST_FEEDER_TEST_SRC) $(FEEDER_SRCS) $(FEEDER_STORAGE_SRCS) src/include/feeder_state.h src/include/feeder_menu.h src/include/feeder_home.h src/include/feeder_ui.h src/include/display.h src/include/encoder.h src/include/feeder_filament.h src/include/feeder_settings.h src/include/status_message.h src/include/sd_card.h src/include/fat_volume.h
+$(HOST_FEEDER_TEST): $(HOST_FEEDER_TEST_SRC) $(FEEDER_SRCS) $(FEEDER_STORAGE_SRCS) src/include/feeder_state.h src/include/feeder_menu.h src/include/feeder_home.h src/include/feeder_icons.h src/include/feeder_ui.h src/include/display.h src/include/encoder.h src/include/feeder_filament.h src/include/feeder_settings.h src/include/status_message.h src/include/sd_card.h src/include/fat_volume.h
 	$(call make_output_dir)
 	$(HOST_CC) $(HOST_RUNTIME_CFLAGS) $(HOST_FEEDER_TEST_SRC) $(FEEDER_SRCS) $(FEEDER_STORAGE_SRCS) -o $@
 

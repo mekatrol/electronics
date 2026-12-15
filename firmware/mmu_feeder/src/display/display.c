@@ -15,8 +15,6 @@
 #include "neopixel.h"
 
 enum {
-  /* Number of visible pixel columns to overwrite on each page refresh. */
-  DISPLAY_WIDTH_PIXELS = 128u,
   LCD_PAGE_TOP_PIXEL = 1u, /* UC1701 page bytes start with the top pixel at bit 0. */
   LCD_PAGE_BOTTOM_PIXEL = 1u << 7u, /* Bit 7 draws the last pixel in an eight-pixel strip. */
   LCD_ARROW_LEFT_PIXEL = DISPLAY_WIDTH_PIXELS - DISPLAY_FONT_ADVANCE_PIXELS,
@@ -256,6 +254,15 @@ void display_module_write_menu_page(uint8_t page, uint8_t offset, uint8_t row_he
     }
     /* The UC1701 accepts only the low eight pixels of the composed column. */
     display_write_data((uint8_t)pixels);
+  }
+  display_deselect();
+}
+
+void display_module_write_pixel_page(uint8_t page, const uint8_t pixels[DISPLAY_WIDTH_PIXELS]) {
+  /* Overwrite the full strip so stale pixels disappear on a layout change. */
+  begin_page(page);
+  for (uint8_t x = 0u; x < DISPLAY_WIDTH_PIXELS; ++x) {
+    display_write_data(pixels[x]);
   }
   display_deselect();
 }
