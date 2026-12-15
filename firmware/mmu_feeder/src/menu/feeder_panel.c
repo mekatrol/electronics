@@ -14,6 +14,7 @@
 #include "gpio.h"
 #include "hal.h"
 #include "stepper.h"
+#include "status_message.h"
 #include "tmc2209.h"
 
 static encoder_t encoder;
@@ -214,10 +215,10 @@ void feeder_panel_input(void) {
     feeder_ui_action_t const action = feeder_ui_press(&ui);
     switch (action) {
       case FEEDER_UI_SAVE:
-        feeder_settings_changed();
+        feeder_settings_changed(ui.controller, hal_milliseconds());
         break;
       case FEEDER_UI_INITIALIZE_SD:
-        feeder_settings_initialize_card();
+        feeder_settings_initialize_card(ui.controller, hal_milliseconds());
         break;
       case FEEDER_UI_STALL_START:
       case FEEDER_UI_STEPPER_ENABLE:
@@ -318,12 +319,11 @@ void feeder_panel_display(void) {
   char line[FEEDER_HOME_COLUMNS + 1u];
   const char *text = line;
   bool inverted = false;
-  /* Use the full display for feeder menu entries. On other screens use
-   * that page for SD status, and substitute live ADC text on the sensor
-   * screen's reading row.
+  /* Paint the global footer on every screen. The sensor screen substitutes
+   * live analog-to-digital converter text on its separate reading row.
    */
-  if (page == DISPLAY_PAGE_COUNT - 1u && ui.screen != FEEDER_UI_MENU) {
-    text = feeder_settings_status(ui.screen == FEEDER_UI_HOME);
+  if (page == FEEDER_UI_STATUS_PAGE) {
+    text = status_message_text(hal_milliseconds());
   } else if (page == 2u && ui.screen == FEEDER_UI_SENSOR) {
     text = adc_line(line);
   } else {

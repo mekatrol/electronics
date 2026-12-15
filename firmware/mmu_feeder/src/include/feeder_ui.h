@@ -7,7 +7,12 @@
 #ifndef FEEDER_UI_H
 #define FEEDER_UI_H
 
+#include "display.h"
 #include "feeder_home.h"
+
+enum {
+  FEEDER_UI_STATUS_PAGE = DISPLAY_PAGE_COUNT - 1u, /* Global footer on the final LCD row. */
+};
 
 /* Default bench threshold. The menu encoding reserves zero for Off, then
  * uses setting = (raw SG_RESULT / 2) + 1, so raw 20 is encoded as 11.
@@ -24,6 +29,7 @@ typedef enum {
   FEEDER_UI_SENSOR,
   FEEDER_UI_SETUP,
   FEEDER_UI_BACKLIGHT,
+  FEEDER_UI_STATUS_DURATION, /* Edit the footer lifetime in whole seconds. */
   FEEDER_UI_BRIGHTNESS, /* Preview a panel intensity before saving. */
   FEEDER_UI_SD_CONFIRM,
   FEEDER_UI_STALL_TEST, /* Live load and press-to-stop for a powered motor. */

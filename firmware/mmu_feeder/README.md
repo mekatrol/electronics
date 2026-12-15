@@ -37,8 +37,7 @@ at white with a level of 64 out of 255 per active color component. The home scre
 Turn the wheel to move the inverted highlight in either direction with
 wraparound. Press it on a channel number to open that feeder's menu.
 Select **[ Setup ]** below Feeder 5 to open the shared settings menu.
-**Back** is the first selectable row below the title in submenus and value
-pickers.
+**Back** is the first selectable option in submenus and value pickers.
 In **Setup → Backlight color**, turn the encoder to preview white, red, green,
 blue, yellow, cyan, or magenta. Press the encoder to confirm the color and
 queue a save to SD. Select **Back** to restore the previous color and press
@@ -46,7 +45,14 @@ to return to Setup.
 In **Setup → Backlight brightness**, turn the encoder to preview **5% to 100%**
 in 5-point steps. Press to save the displayed percentage, or turn past either
 end of the range to select **Back** and discard the preview. Brightness applies
-to every color. The firmware restores both settings at startup.
+to every color.
+In **Setup → Status duration**, turn the encoder to choose **1 to 60 seconds**
+in one-second steps. Press to save the displayed duration, or turn past either
+end to select **Back** and discard the preview. The default is **5 seconds**.
+Each new footer message replaces the previous one and starts a fresh timer.
+The bottom row is reserved for the same status message on every screen.
+Changing screens leaves the message and its timer in place. The firmware
+restores the panel settings at startup.
 
 - **Back** returns home.
 - **Load** and **Unload** record manual filament status and return to the home
@@ -57,8 +63,7 @@ to every color. The firmware restores both settings at startup.
 - **Stepper** opens the selected feeder’s enable, current, jog and idle timeout controls.
 
 Each feeder defaults to **Unloaded**, **PLA**, and **Black**. Unloading from
-the menu preserves the chosen material and color. The LCD bottom row reports
-SD loading and save status on screens outside the feeder menu.
+the menu preserves the chosen material and color. The feeder menu scrolls to show **Stepper** above the status row.
 
 ### SD settings setup
 
@@ -68,22 +73,24 @@ Feeder 5 and select **Initialise SD card**. Turn the wheel from **Back** to
 **Reset and save**, then press to create a missing `FEEDER.CFG` or reset an
 existing settings record to **Unloaded**, **PLA**, and **Black** for all five
 feeders, a **White** backlight at **25%**, and each stepper’s defaults of **16/32**
-current, **100** jog pulses and a **20-second** idle timeout. The card keeps its format and other files.
+current, **100** jog pulses and a **20-second** idle timeout. Reset also restores
+the **5-second** status duration. The card keeps its format and other files.
 Confirming the reset returns to Home. Wait for `SD initialised` before
-removing power. The message appears only on Home for five seconds after
-settings load successfully at boot or an SD settings reset completes.
+removing power. The message is posted after settings load successfully at boot or an SD
+settings reset completes.
 Creation needs a free data cluster and a free slot in the existing root
 directory.
 
 Power down before removing or inserting the card. The firmware starts the
 onboard card in SPI mode at 400 kHz and switches to 15 MHz after initialization.
 Load, Unload, and committed editor changes queue a save of all five feeders’
-filament and stepper settings and the backlight color and brightness. Existing version-one
+filament and stepper settings, backlight color and brightness, and status duration. Existing version-one
 and version-two files load with default stepper settings. Version-three
 files retain current and jog settings and default each timeout to 20 seconds.
 Versions one through four default brightness to **25%**, matching the previous
-level. Version one defaults the color to white. Older files upgrade to version
-five on the next save. Motor enable and motion state are never saved. The LCD shows `SD saved`
+level. Version one defaults the color to white. Versions one through five
+default the status duration to **5 seconds**. Older files upgrade to version
+six on the next save. Motor enable and motion state are never saved. The LCD shows `SD saved`
 after the card reports completion and the firmware reads back and verifies the
 written sector.
 `SD init failed` indicates that the card did not initialize at boot. Edits

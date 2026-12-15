@@ -1,5 +1,5 @@
 /* In-memory state for the five zero-indexed feeder channels and the
- * stepper and backlight preferences. Start and finish update operation
+ * stepper and panel preferences. Start and finish update operation
  * bookkeeping. The caller is responsible for actual mechanics and safe output
  * transitions.
  */
@@ -86,6 +86,8 @@ typedef struct {
   feeder_backlight_t backlight;
   /* Committed backlight intensity in percent, shared by all color choices. */
   uint8_t brightness;
+  /* Committed display time for new footer messages, in whole seconds. */
+  uint8_t status_seconds;
 } feeder_controller_t;
 
 /* Initialize with {0}. Call from one service context, outside interrupts. */

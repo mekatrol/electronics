@@ -9,6 +9,7 @@
 #include "fat_volume.h"
 #include "feeder_settings.h"
 #include "sd_card.h"
+#include "status_message.h"
 
 /* Panel messages describe the outcome of each settings operation. */
 static const char message_sd_starting[] = "SD starting";
@@ -29,7 +30,6 @@ static const char message_sd_initialising[] = "SD initialising";
 static const char message_sd_root_full[] = "SD root full";
 static const char message_sd_card_full[] = "SD card full";
 static const char message_sd_create_failed[] = "SD create failed";
-static const char message_sd_hidden[] = "";
 static const char message_using_defaults[] = "Using defaults";
 static const char message_creating_feeder_cfg[] = "Creating FEEDER.CFG";
 static const char message_sd_saving[] = "SD saving";
@@ -37,7 +37,6 @@ static const char message_sd_saving[] = "SD saving";
 /* The settings file occupies one 512-byte logical sector. */
 enum {
   SETTINGS_SECTOR_BYTES = 512u,
-  SD_INITIALISED_DURATION_MS = 5000u, /* Display time after successful completion. */
 };
 
 /* Keep the intended sector and readback separate so a completed write can be
@@ -56,9 +55,7 @@ static bool searching;
 static bool loaded;
 static bool dirty;
 static bool saving;
-static const char *status = message_sd_starting;
-/* Millisecond tick captured when the current initialization result succeeded. */
-static uint32_t sd_initialised_at_ms;
+static bool startup_reported; /* True once the initial SD progress was posted. */
 static const feeder_filament_t defaults = {
     FEEDER_FILAMENT_UNLOADED,
     FEEDER_MATERIAL_PLA,
@@ -86,7 +83,8 @@ enum {
   SETTINGS_VERSION_BACKLIGHT = 2u,
   SETTINGS_VERSION_STEPPER = 3u, /* Current and jog settings per feeder. */
   SETTINGS_VERSION_IDLE_TIMEOUT = 4u, /* Adds one idle timeout byte per feeder. */
-  SETTINGS_VERSION = 5u,              /* Adds the panel brightness percentage. */
+  SETTINGS_VERSION_BRIGHTNESS = 5u, /* Adds the panel brightness percentage. */
+  SETTINGS_VERSION = 6u, /* Adds the footer duration in whole seconds. */
   /* The version occupies one byte immediately after the file signature. */
   VERSION_OFFSET = sizeof(signature),
   /* The first channel record starts immediately after the version byte. */
@@ -110,7 +108,8 @@ enum {
   IDLE_TIMEOUT_OFFSET = STEPPER_OFFSET + STEPPER_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
   /* Version five reuses the old checksum position for brightness. */
   BRIGHTNESS_OFFSET = IDLE_TIMEOUT_OFFSET + FEEDER_CHANNEL_COUNT,
-  CHECKSUM_OFFSET = BRIGHTNESS_OFFSET + 1u, /* Covers all preferences. */
+  STATUS_DURATION_OFFSET = BRIGHTNESS_OFFSET + 1u, /* Reuses the v5 checksum byte. */
+  CHECKSUM_OFFSET = STATUS_DURATION_OFFSET + 1u, /* Covers all preferences. */
   /* Process eight bits for each byte mixed into the checksum. */
   SETTINGS_CRC_BITS = 8u,
   /* The outgoing bit determines whether to apply the polynomial. */
@@ -131,6 +130,7 @@ void feeder_settings_defaults(feeder_controller_t *controller) {
   }
   controller->backlight = backlight_default;
   controller->brightness = FEEDER_BRIGHTNESS_DEFAULT;
+  controller->status_seconds = STATUS_MESSAGE_DEFAULT_SECONDS;
 }
 
 /* An eight-bit cyclic redundancy check (CRC) uses polynomial 0x07 to detect
@@ -160,7 +160,8 @@ static bool has_signature(void) {
   }
   return record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY || record[VERSION_OFFSET] == SETTINGS_VERSION_BACKLIGHT ||
          record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_IDLE_TIMEOUT || record[VERSION_OFFSET] == SETTINGS_VERSION;
+         record[VERSION_OFFSET] == SETTINGS_VERSION_IDLE_TIMEOUT ||
+         record[VERSION_OFFSET] == SETTINGS_VERSION_BRIGHTNESS || record[VERSION_OFFSET] == SETTINGS_VERSION;
 }
 
 /* Allow an all-zero placeholder to be written for the first time. A nonzero
@@ -180,10 +181,12 @@ static bool restore(feeder_controller_t *controller) {
    * backlight or motor settings that the saved version predates.
    */
   bool const legacy = record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY;
-  bool const has_brightness = record[VERSION_OFFSET] == SETTINGS_VERSION;
+  bool const has_status_duration = record[VERSION_OFFSET] == SETTINGS_VERSION;
+  bool const has_brightness = has_status_duration || record[VERSION_OFFSET] == SETTINGS_VERSION_BRIGHTNESS;
   bool const has_idle_timeout = has_brightness || record[VERSION_OFFSET] == SETTINGS_VERSION_IDLE_TIMEOUT;
   bool const has_stepper = has_idle_timeout || record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER;
-  uint8_t const checksum_offset = has_brightness   ? CHECKSUM_OFFSET
+  uint8_t const checksum_offset = has_status_duration ? CHECKSUM_OFFSET
+                                  : has_brightness ? STATUS_DURATION_OFFSET
                                   : has_idle_timeout ? BRIGHTNESS_OFFSET
                                   : has_stepper    ? IDLE_TIMEOUT_OFFSET
                                   : legacy         ? BACKLIGHT_OFFSET
@@ -193,7 +196,11 @@ static bool restore(feeder_controller_t *controller) {
    * copying any decoded fields into the live controller.
    */
   uint8_t const brightness = has_brightness ? record[BRIGHTNESS_OFFSET] : FEEDER_BRIGHTNESS_DEFAULT;
-  if (!has_signature() || record[checksum_offset] != checksum(checksum_offset) ||
+  /* Versions before six keep the original five-second display time. */
+  uint8_t const status_seconds = has_status_duration ? record[STATUS_DURATION_OFFSET]
+                                                    : STATUS_MESSAGE_DEFAULT_SECONDS;
+  if (status_seconds < STATUS_MESSAGE_MIN_SECONDS || status_seconds > STATUS_MESSAGE_MAX_SECONDS ||
+      !has_signature() || record[checksum_offset] != checksum(checksum_offset) ||
       backlight >= FEEDER_BACKLIGHT_COUNT || brightness < FEEDER_BRIGHTNESS_MIN ||
       brightness > FEEDER_BRIGHTNESS_MAX || brightness % FEEDER_BRIGHTNESS_STEP != 0u) {
     return false;
@@ -245,6 +252,7 @@ static bool restore(feeder_controller_t *controller) {
   }
   controller->backlight = (feeder_backlight_t)backlight;
   controller->brightness = brightness;
+  controller->status_seconds = status_seconds;
   return true;
 }
 
@@ -324,16 +332,18 @@ static bool read_settings(uint32_t *block, const char **error) {
 
 /* Record the need to save. The foreground service does the card I/O later.
  */
-void feeder_settings_changed(void) {
+void feeder_settings_changed(const feeder_controller_t *controller, uint32_t now_ms) {
   dirty = true;
-  status = message_sd_save_pending;
+  status_message_show(message_sd_save_pending, now_ms,
+                      controller->status_seconds);
 }
 
 /* Queue an explicit reset request so it can wait for existing writes.
  */
-void feeder_settings_initialize_card(void) {
+void feeder_settings_initialize_card(const feeder_controller_t *controller, uint32_t now_ms) {
   initialize_requested = true;
-  status = message_sd_init_pending;
+  status_message_show(message_sd_init_pending, now_ms,
+                      controller->status_seconds);
 }
 
 /* Tell the panel to suspend clicks until initial loading or requested
@@ -341,22 +351,11 @@ void feeder_settings_initialize_card(void) {
  */
 bool feeder_settings_loading(void) { return !loaded || initialize_requested || initializing; }
 
-/* Hide successful initialization outside Home while keeping pending
- * operations, save results and errors visible as before.
- */
-const char *feeder_settings_status(bool on_home_screen) {
-  if (!on_home_screen && status == message_sd_initialised) {
-    return message_sd_hidden;
-  }
-  return status;
-}
-
 void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
-  /* Expire the message even while a submenu is open. Unsigned subtraction
-   * measures elapsed milliseconds across the tick counter's wraparound.
-   */
-  if (status == message_sd_initialised && now_ms - sd_initialised_at_ms >= SD_INITIALISED_DURATION_MS) {
-    status = message_sd_hidden;
+  /* Report startup once while the SD transport brings the card online. */
+  if (!startup_reported) {
+    startup_reported = true;
+    status_message_show(message_sd_starting, now_ms, controller->status_seconds);
   }
 
   uint32_t block;
@@ -377,15 +376,18 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
       initializing = false;
       if (verified) {
         feeder_settings_defaults(controller);
-        sd_initialised_at_ms = now_ms;
       }
-      status = verified ? message_sd_initialised : message_sd_reset_failed;
+      status_message_show(verified ? message_sd_initialised : message_sd_reset_failed, now_ms,
+                          controller->status_seconds);
     } else if (initialize_requested) {
-      status = message_sd_init_pending;
+      status_message_show(message_sd_init_pending, now_ms,
+                          controller->status_seconds);
     } else if (dirty) {
-      status = message_sd_save_pending;
+      status_message_show(message_sd_save_pending, now_ms,
+                          controller->status_seconds);
     } else {
-      status = verified ? message_sd_saved : message_sd_save_failed;
+      status_message_show(verified ? message_sd_saved : message_sd_save_failed, now_ms,
+                          controller->status_seconds);
     }
     return;
   }
@@ -399,7 +401,8 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
     dirty = false;
     searching = false;
     sd_card_initialize();
-    status = message_sd_initialising;
+    status_message_show(message_sd_initialising, now_ms,
+                        controller->status_seconds);
     return;
   }
   /* Advance file creation and show the specific capacity or write result
@@ -416,17 +419,20 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
     case FAT_CREATE_DONE:
       dirty = false;
       feeder_settings_defaults(controller);
-      sd_initialised_at_ms = now_ms;
-      status = message_sd_initialised;
+      status_message_show(message_sd_initialised, now_ms,
+                          controller->status_seconds);
       break;
     case FAT_CREATE_NO_SLOT:
-      status = message_sd_root_full;
+      status_message_show(message_sd_root_full, now_ms,
+                          controller->status_seconds);
       break;
     case FAT_CREATE_NO_SPACE:
-      status = message_sd_card_full;
+      status_message_show(message_sd_card_full, now_ms,
+                          controller->status_seconds);
       break;
     default:
-      status = message_sd_create_failed;
+      status_message_show(message_sd_create_failed, now_ms,
+                          controller->status_seconds);
       break;
     }
     return;
@@ -457,12 +463,14 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
      * Keep lookup errors and invalid records visible for diagnosis.
      */
     if (error) {
-      status = error;
+      status_message_show(error, now_ms,
+                          controller->status_seconds);
     } else if (restore(controller)) {
-      sd_initialised_at_ms = now_ms;
-      status = message_sd_initialised;
+      status_message_show(message_sd_initialised, now_ms,
+                          controller->status_seconds);
     } else {
-      status = message_using_defaults;
+      status_message_show(message_using_defaults, now_ms,
+                          controller->status_seconds);
     }
     return;
   }
@@ -472,14 +480,16 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
   if (error && !(initializing && settings_missing)) {
     dirty = false;
     initializing = false;
-    status = error;
+    status_message_show(error, now_ms,
+                        controller->status_seconds);
     return;
   }
   /* Guard an unfamiliar nonblank record against an ordinary preference save.
    */
   if (!initializing && !has_signature() && !blank_record()) {
     dirty = false;
-    status = message_check_feeder_cfg;
+    status_message_show(message_check_feeder_cfg, now_ms,
+                        controller->status_seconds);
     return;
   }
   if (initializing) {
@@ -513,6 +523,8 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
   /* Store the enum as one byte so reset and the next boot agree on color. */
   record[BACKLIGHT_OFFSET] = (uint8_t)(initializing ? backlight_default : controller->backlight);
   record[BRIGHTNESS_OFFSET] = initializing ? FEEDER_BRIGHTNESS_DEFAULT : controller->brightness;
+  /* Store the footer duration before computing the checksum over the record. */
+  record[STATUS_DURATION_OFFSET] = initializing ? STATUS_MESSAGE_DEFAULT_SECONDS : controller->status_seconds;
   record[CHECKSUM_OFFSET] = checksum(CHECKSUM_OFFSET);
   /* Ask the FAT layer to allocate and publish the file only when the
    * explicit reset is creating a new record.
@@ -521,7 +533,8 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
     fat_volume_begin_create();
     creating = true;
     saving = false;
-    status = message_creating_feeder_cfg;
+    status_message_show(message_creating_feeder_cfg, now_ms,
+                        controller->status_seconds);
     return;
   }
   if (!initializing) {
@@ -532,7 +545,8 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
    */
   saving_block = block;
   saving = sd_card_start_write(saving_block, record);
-  status = saving ? message_sd_saving : message_sd_save_failed;
+  status_message_show(saving ? message_sd_saving : message_sd_save_failed, now_ms,
+                      controller->status_seconds);
   if (!saving) {
     initializing = false;
   } else if (initializing) {

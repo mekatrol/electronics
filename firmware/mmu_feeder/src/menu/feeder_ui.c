@@ -7,6 +7,7 @@
 
 #include "feeder_ui.h"
 #include "stepper.h"
+#include "status_message.h"
 
 /* Channel menu options are ordered for navigation and index the labels. */
 enum {
@@ -25,9 +26,10 @@ enum {
   SETUP_INITIALIZE_SD, /* Ask for confirmation before resetting settings. */
   SETUP_BACKLIGHT,     /* Preview and choose a panel backlight color. */
   SETUP_BRIGHTNESS,   /* Preview and choose the panel intensity. */
+  SETUP_STATUS_DURATION, /* Choose how long footer messages stay visible. */
 };
 
-/* Six rows fit between the title and the SD status page. */
+/* Stepper options are ordered for rotary navigation. */
 enum {
   STEPPER_BACK,
   STEPPER_ENABLE,
@@ -38,7 +40,6 @@ enum {
   STEPPER_IDLE_TIMEOUT, /* Whole seconds before automatic driver release. */
   STEPPER_DIAGNOSTIC, /* Powered StallGuard test on the selected socket. */
   STEPPER_STALL_THRESHOLD, /* Set the raw SG_RESULT value that stops the test. */
-  STEPPER_VISIBLE_ROWS = 6u, /* Keep the bottom page available for SD. */
   STEPPER_DECIMAL_BASE = 10u, /* Display motor values in decimal. */
   STEPPER_DECIMAL_FIRST_PLACE = 1000u, /* Largest place in 2000 pulses. */
   STALL_THRESHOLD_OFF = 0u, /* Zero-initialized setting leaves threshold trips off. */
@@ -51,12 +52,14 @@ enum {
   /* Use an out-of-range choice for Back in the color and brightness pickers. */
   BACKLIGHT_BACK = FEEDER_BACKLIGHT_COUNT,
   BRIGHTNESS_BACK = 0u,
+  STATUS_DURATION_BACK = STATUS_MESSAGE_MIN_SECONDS - 1u, /* Cancel the duration edit. */
   /* Place Setup after the five channel selections on the home screen. */
   UI_SETUP_SELECTION = FEEDER_CHANNEL_COUNT,
   /* Reserve the first LCD text page for the screen title. */
   UI_TITLE_PAGE = 0u,
   /* Begin options and prompts on the page below the title. */
   UI_FIRST_CONTENT_PAGE = 1u,
+  UI_VISIBLE_MENU_ROWS = FEEDER_UI_STATUS_PAGE - UI_FIRST_CONTENT_PAGE, /* Rows between title and footer. */
   /* Display the selected editor value below its label. */
   UI_VALUE_PAGE = 2u,
   /* Leave a blank row after an editor value before the button hint. */
@@ -74,6 +77,7 @@ enum {
 static const char back_label[] = "Back";
 static const char return_hint[] = "Press to go back";
 static const char save_hint[] = "Press to save";
+static const char seconds_suffix[] = " s";
 static const char setup_title[] = "Setup";
 static const char feeder_title_prefix[] = "Feeder ";
 static const char sd_reset_prompt[] = "Reset all settings?";
@@ -94,6 +98,7 @@ static const char *const setup_options[] = {
     [SETUP_INITIALIZE_SD] = "Initialise SD card",
     [SETUP_BACKLIGHT] = "Backlight color",
     [SETUP_BRIGHTNESS] = "Backlight brightness",
+    [SETUP_STATUS_DURATION] = "Status duration",
 };
 /* Electrical DIR labels stay meaningful before shaft direction is measured.
  * Current displays the exact fraction of the carrier's VREF limit.
@@ -198,7 +203,7 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
                        FEEDER_MATERIAL_COUNT - 1u, forward);
       break;
     case FEEDER_UI_SETUP:
-      ui->option = move(ui->option, SETUP_BACK, SETUP_BRIGHTNESS, forward);
+      ui->option = move(ui->option, SETUP_BACK, SETUP_STATUS_DURATION, forward);
       break;
     case FEEDER_UI_STEPPER:
       /* Rotate through rows, or adjust a pending value inside its range. */
@@ -228,6 +233,10 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
     case FEEDER_UI_BACKLIGHT:
       /* Wrap backward from White to the Back choice. */
       ui->value = move(ui->value, FEEDER_BACKLIGHT_WHITE, BACKLIGHT_BACK, forward);
+      break;
+    case FEEDER_UI_STATUS_DURATION:
+      /* Each detent changes one second. Back sits between the endpoints. */
+      ui->value = move(ui->value, STATUS_DURATION_BACK, STATUS_MESSAGE_MAX_SECONDS, forward);
       break;
     case FEEDER_UI_BRIGHTNESS:
       /* Back sits between the endpoints in the encoder cycle. Each other
@@ -272,7 +281,7 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       }
       return FEEDER_UI_NO_CHANGE;
     case FEEDER_UI_SETUP:
-      /* Setup can return home, open a backlight preview at the saved value
+      /* Setup can return home, open an editor at the saved value
        * or open the reset prompt with Back selected.
        */
       if (ui->option == SETUP_BACK) {
@@ -283,6 +292,9 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       } else if (ui->option == SETUP_BRIGHTNESS) {
         ui->value = ui->controller->brightness;
         ui->screen = FEEDER_UI_BRIGHTNESS;
+      } else if (ui->option == SETUP_STATUS_DURATION) {
+        ui->value = ui->controller->status_seconds;
+        ui->screen = FEEDER_UI_STATUS_DURATION;
       } else {
         ui->value = UI_SD_BACK;
         ui->screen = FEEDER_UI_SD_CONFIRM;
@@ -397,6 +409,16 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
         return FEEDER_UI_NO_CHANGE;
       }
       ui->controller->brightness = ui->value;
+      return FEEDER_UI_SAVE;
+    case FEEDER_UI_STATUS_DURATION:
+      /* Return to Setup and queue the shared SD save after a changed value.
+       * Back leaves the committed duration available to message producers.
+       */
+      ui->screen = FEEDER_UI_SETUP;
+      if (ui->value == STATUS_DURATION_BACK || ui->value == ui->controller->status_seconds) {
+        return FEEDER_UI_NO_CHANGE;
+      }
+      ui->controller->status_seconds = ui->value;
       return FEEDER_UI_SAVE;
     /* Show the reset result on Home. Back returns to Setup so the user
      * can continue browsing its options.
@@ -534,8 +556,23 @@ static void stall_threshold_line(char *line, uint16_t setting) {
   }
 }
 
+/* Scroll the menu only as far as necessary to fit the selected entry in the
+ * visible rows. Page numbering stays fixed for the title and footer.
+ */
+static uint8_t first_visible_entry(uint8_t selected) {
+  return selected >= UI_VISIBLE_MENU_ROWS
+             ? selected + UI_FIRST_CONTENT_PAGE - UI_VISIBLE_MENU_ROWS
+             : 0;
+}
+
 bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
                    char line[FEEDER_HOME_COLUMNS + 1u]) {
+  /* Reserve the footer on every screen. The panel supplies its global text. */
+  if (page >= FEEDER_UI_STATUS_PAGE) {
+    line[0] = '\0';
+    return false;
+  }
+
   /* Delegate home rows to the fixed-width formatter and highlight the page
    * that matches the encoder selection.
    */
@@ -564,10 +601,11 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
    */
   const char *label;
   bool selected = false;
-  if (ui->screen == FEEDER_UI_MENU &&
-      page <= CHANNEL_STEPPER + UI_FIRST_CONTENT_PAGE) {
-    /* Translate the display page below the title to a menu option index. */
-    uint8_t const entry = page - UI_FIRST_CONTENT_PAGE;
+  if (ui->screen == FEEDER_UI_MENU) {
+    /* Map the visible rows to options. Selecting Stepper scrolls the list
+     * by one row so the final entry stays above the footer.
+     */
+    uint8_t const entry = first_visible_entry(ui->option) + page - UI_FIRST_CONTENT_PAGE;
     label = options[entry];
     selected = entry == ui->option;
   } else if (ui->screen == FEEDER_UI_SENSOR) {
@@ -580,7 +618,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     /* The first option immediately below the title is always Back. */
     if (page == UI_TITLE_PAGE) {
       label = setup_title;
-    } else if (page <= SETUP_BRIGHTNESS + UI_FIRST_CONTENT_PAGE) {
+    } else if (page <= SETUP_STATUS_DURATION + UI_FIRST_CONTENT_PAGE) {
       label = setup_options[page - UI_FIRST_CONTENT_PAGE];
       selected = page == ui->option + UI_FIRST_CONTENT_PAGE;
     } else {
@@ -663,16 +701,11 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
   } else if (ui->screen == FEEDER_UI_STEPPER) {
     uint16_t numeric_value = 0u; /* Populated by a numeric setting row. */
     /* Scroll enough to keep the selected row visible below the fixed title. */
-    uint8_t const first = ui->value >= STEPPER_VISIBLE_ROWS
-                              ? ui->value + UI_FIRST_CONTENT_PAGE - STEPPER_VISIBLE_ROWS
-                              : STEPPER_BACK;
-    if (page != UI_TITLE_PAGE && page > STEPPER_VISIBLE_ROWS) {
-      return false;
-    }
+    uint8_t const first = first_visible_entry(ui->value);
     uint8_t const row_page = page == UI_TITLE_PAGE ? page : page + first;
     switch (row_page) {
       case UI_TITLE_PAGE:
-        /* Keep the operator informed while reserving the bottom page for SD. */
+        /* Keep the operator informed while reserving the bottom page for status messages. */
         if (ui->stepper_editing) {
           label = motor_edit;
         } else if (!ui->stepper_supported) {
@@ -763,15 +796,17 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     /* All value pickers reserve the first option for Back and keep the
      * current choice on the next line, even during a live preview.
      */
+    bool const duration = ui->screen == FEEDER_UI_STATUS_DURATION;
     bool const brightness = ui->screen == FEEDER_UI_BRIGHTNESS;
     bool const backlight = ui->screen == FEEDER_UI_BACKLIGHT;
     bool const material = ui->screen == FEEDER_UI_MATERIAL;
-    bool const back = brightness ? ui->value == BRIGHTNESS_BACK
+    bool const back = duration ? ui->value == STATUS_DURATION_BACK
+                      : brightness ? ui->value == BRIGHTNESS_BACK
                       : backlight ? ui->value == BACKLIGHT_BACK
                       : ui->value == (material ? FEEDER_MATERIAL_UNKNOWN : FEEDER_COLOR_UNKNOWN);
     switch (page) {
       case UI_TITLE_PAGE:
-        label = brightness || backlight ? setup_options[ui->option] : options[ui->option];
+        label = duration || brightness || backlight ? setup_options[ui->option] : options[ui->option];
         break;
       case UI_FIRST_CONTENT_PAGE:
         label = back_label;
@@ -780,6 +815,15 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
       case UI_VALUE_PAGE:
         /* While Back is selected, display the committed value again. */
         selected = !back;
+        if (duration) {
+          /* Format the preview in seconds, or show the saved value on Back. */
+          char *out = motor_decimal(line, back ? ui->controller->status_seconds : ui->value);
+          for (const char *unit = seconds_suffix; *unit != '\0'; ++unit) {
+            *out++ = *unit;
+          }
+          *out = '\0';
+          return selected;
+        }
         if (brightness) {
           char *out = motor_decimal(line, feeder_ui_brightness(ui));
           *out++ = '%';
