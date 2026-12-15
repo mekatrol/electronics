@@ -232,7 +232,7 @@ void feeder_panel_display(void) {
    * text for the sensor screen's reading row.
    */
   if (page == DISPLAY_PAGE_COUNT - 1u) {
-    text = feeder_settings_status();
+    text = feeder_settings_status(ui.screen == FEEDER_UI_HOME);
   } else if (page == 2u && ui.screen == FEEDER_UI_SENSOR) {
     text = adc_line(line);
   } else {

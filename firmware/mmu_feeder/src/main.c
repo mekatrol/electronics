@@ -102,7 +102,7 @@ static void service_communication(void) {
  */
 static void service_storage(void) {
   sd_card_service();
-  feeder_settings_service(&feeder);
+  feeder_settings_service(&feeder, hal_milliseconds());
 }
 
 /* Refresh the hardware reset timer only while the software fault latch is

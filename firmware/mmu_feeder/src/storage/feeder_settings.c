@@ -29,13 +29,16 @@ static const char message_sd_initialising[] = "SD initialising";
 static const char message_sd_root_full[] = "SD root full";
 static const char message_sd_card_full[] = "SD card full";
 static const char message_sd_create_failed[] = "SD create failed";
-static const char message_sd_settings_loaded[] = "SD settings loaded";
+static const char message_sd_hidden[] = "";
 static const char message_using_defaults[] = "Using defaults";
 static const char message_creating_feeder_cfg[] = "Creating FEEDER.CFG";
 static const char message_sd_saving[] = "SD saving";
 
 /* The settings file occupies one 512-byte logical sector. */
-enum { SETTINGS_SECTOR_BYTES = 512u };
+enum {
+  SETTINGS_SECTOR_BYTES = 512u,
+  SD_INITIALISED_DURATION_MS = 5000u, /* Display time after successful completion. */
+};
 
 /* Keep the intended sector and readback separate so a completed write can be
  * verified.
@@ -54,11 +57,17 @@ static bool loaded;
 static bool dirty;
 static bool saving;
 static const char *status = message_sd_starting;
+/* Millisecond tick captured when the current initialization result succeeded. */
+static uint32_t sd_initialised_at_ms;
 static const feeder_filament_t defaults = {
     FEEDER_FILAMENT_UNLOADED,
     FEEDER_MATERIAL_PLA,
     FEEDER_COLOR_BLACK,
 };
+/* Share the backlight default between runtime startup and SD reset encoding
+ * so a reboot restores the color shown after reset.
+ */
+static const feeder_backlight_t backlight_default = FEEDER_BACKLIGHT_BLUE;
 /* Use the same safe startup values for reset and pre-stepper records. */
 static const feeder_stepper_settings_t stepper_defaults = {
     FEEDER_CURRENT_DEFAULT,
@@ -116,7 +125,7 @@ void feeder_settings_defaults(feeder_controller_t *controller) {
     controller->filament[i] = defaults;
     controller->stepper[i] = stepper_defaults;
   }
-  controller->backlight = FEEDER_BACKLIGHT_BLUE;
+  controller->backlight = backlight_default;
 }
 
 /* An eight-bit cyclic redundancy check (CRC) uses polynomial 0x07 to detect
@@ -322,11 +331,25 @@ bool feeder_settings_loading(void) {
   return !loaded || initialize_requested || initializing;
 }
 
-/* Supply the short status message displayed at the bottom of the panel.
+/* Hide successful initialization outside Home while keeping pending
+ * operations, save results and errors visible as before.
  */
-const char *feeder_settings_status(void) { return status; }
+const char *feeder_settings_status(bool on_home_screen) {
+  if (!on_home_screen && status == message_sd_initialised) {
+    return message_sd_hidden;
+  }
+  return status;
+}
 
-void feeder_settings_service(feeder_controller_t *controller) {
+void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
+  /* Expire the message even while a submenu is open. Unsigned subtraction
+   * measures elapsed milliseconds across the tick counter's wraparound.
+   */
+  if (status == message_sd_initialised &&
+      now_ms - sd_initialised_at_ms >= SD_INITIALISED_DURATION_MS) {
+    status = message_sd_hidden;
+  }
+
   uint32_t block;
   /* Finish and verify the in-flight write before reusing its buffers.
    * Preserve a newer pending edit or reset in the displayed status.
@@ -345,6 +368,7 @@ void feeder_settings_service(feeder_controller_t *controller) {
       initializing = false;
       if (verified) {
         feeder_settings_defaults(controller);
+        sd_initialised_at_ms = now_ms;
       }
       status = verified ? message_sd_initialised : message_sd_reset_failed;
     } else if (initialize_requested) {
@@ -384,6 +408,7 @@ void feeder_settings_service(feeder_controller_t *controller) {
     case FAT_CREATE_DONE:
       dirty = false;
       feeder_settings_defaults(controller);
+      sd_initialised_at_ms = now_ms;
       status = message_sd_initialised;
       break;
     case FAT_CREATE_NO_SLOT:
@@ -420,9 +445,17 @@ void feeder_settings_service(feeder_controller_t *controller) {
    */
   if (!loaded) {
     loaded = true;
-    status = error ? error
-                   : (restore(controller) ? message_sd_settings_loaded
-                                          : message_using_defaults);
+    /* Start the success message only once the saved settings are restored.
+     * Keep lookup errors and invalid records visible for diagnosis.
+     */
+    if (error) {
+      status = error;
+    } else if (restore(controller)) {
+      sd_initialised_at_ms = now_ms;
+      status = message_sd_initialised;
+    } else {
+      status = message_using_defaults;
+    }
     return;
   }
   /* A missing file can proceed only during explicit initialization. Other
@@ -470,8 +503,9 @@ void feeder_settings_service(feeder_controller_t *controller) {
     motor_fields[STEPPER_CURRENT_FIELD] = motor->current;
     motor_fields[STEPPER_JOG_FIELD] = motor->jog;
   }
+  /* Store the enum as one byte so reset and the next boot agree on color. */
   record[BACKLIGHT_OFFSET] =
-      initializing ? FEEDER_BACKLIGHT_WHITE : (uint8_t)controller->backlight;
+      (uint8_t)(initializing ? backlight_default : controller->backlight);
   record[CHECKSUM_OFFSET] = checksum(CHECKSUM_OFFSET);
   /* Ask the FAT layer to allocate and publish the file only when the
    * explicit reset is creating a new record.

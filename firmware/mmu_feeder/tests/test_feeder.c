@@ -268,8 +268,13 @@ static void test_panel(void) {
    */
   feeder_controller_t controller = {0};
   feeder_ui_t ui = {.controller = &controller};
+  uint32_t now_ms = 0u; /* Simulated firmware clock in milliseconds. */
+  enum {
+    SD_STATUS_VISIBLE_MS = 4999u, /* Last millisecond of the success window. */
+    SD_STATUS_EXPIRED_MS = 5000u, /* First millisecond after the window. */
+  };
   feeder_settings_defaults(&controller);
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
   assert(feeder_settings_loading());
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
     assert(controller.filament[i].presence == FEEDER_FILAMENT_UNLOADED);
@@ -283,8 +288,20 @@ static void test_panel(void) {
    * while keeping the default backlight.
    */
   card_state = SD_CARD_READY;
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
   assert(!feeder_settings_loading());
+
+  /* Boot success is visible on Home but hidden in submenus. It expires
+   * at five seconds even if the user stays in a submenu the whole time.
+   */
+  assert(strcmp(feeder_settings_status(true), "SD initialised") == 0);
+  assert(strcmp(feeder_settings_status(false), "") == 0);
+  now_ms = SD_STATUS_VISIBLE_MS;
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "SD initialised") == 0);
+  now_ms = SD_STATUS_EXPIRED_MS;
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "") == 0);
   assert(controller.filament[4].presence == FEEDER_FILAMENT_LOADED);
   assert(controller.filament[4].material == FEEDER_MATERIAL_PETG);
   assert(controller.filament[4].color == FEEDER_COLOR_ORANGE);
@@ -357,9 +374,10 @@ static void test_panel(void) {
   controller.stepper[4].current = FEEDER_CURRENT_MAX;
   controller.stepper[4].jog = FEEDER_JOG_MAX;
   feeder_settings_changed();
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
   assert(writes == 1u);
   enum {
+    TEST_BACKLIGHT_OFFSET = 19u, /* Color byte after the last filament record. */
     TEST_VERSION_OFFSET = 3u, /* Version byte follows MMU signature. */
     TEST_MOTOR_ONE_OFFSET = 20u, /* First current byte after the backlight. */
     TEST_MOTOR_FIVE_OFFSET = 28u, /* Fifth current byte at two bytes per feeder. */
@@ -374,26 +392,26 @@ static void test_panel(void) {
   assert(settings_sector[16] == FEEDER_FILAMENT_LOADED);
   assert(settings_sector[17] == FEEDER_MATERIAL_PLA);
   assert(settings_sector[18] == FEEDER_COLOR_YELLOW);
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
   assert(writes == 1u);
   write_state = SD_WRITE_DONE;
-  feeder_settings_service(&controller);
-  assert(strcmp(feeder_settings_status(), "SD saved") == 0);
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "SD saved") == 0);
 
   /* Corrupt the simulated card contents after submitting a write. Even a
    * successful card status must fail verification if bytes differ.
    */
   controller.filament[4].color = FEEDER_COLOR_ORANGE;
   feeder_settings_changed();
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
   assert(writes == 2u);
   settings_sector[18] = FEEDER_COLOR_YELLOW;
   write_state = SD_WRITE_DONE;
-  feeder_settings_service(&controller);
-  assert(strcmp(feeder_settings_status(), "SD save failed") == 0);
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "SD save failed") == 0);
 
   feeder_settings_changed();
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
   assert(writes == 3u);
   /* Queue a newer change during a failed write and verify that the next save
    * carries the new value.
@@ -401,15 +419,15 @@ static void test_panel(void) {
   controller.filament[4].color = FEEDER_COLOR_BLACK;
   feeder_settings_changed();
   write_state = SD_WRITE_ERROR;
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
   assert(writes == 3u);
-  assert(strcmp(feeder_settings_status(), "SD save pending") == 0);
-  feeder_settings_service(&controller);
+  assert(strcmp(feeder_settings_status(true), "SD save pending") == 0);
+  feeder_settings_service(&controller, now_ms);
   assert(writes == 4u);
   assert(settings_sector[18] == FEEDER_COLOR_BLACK);
   write_state = SD_WRITE_DONE;
-  feeder_settings_service(&controller);
-  assert(strcmp(feeder_settings_status(), "SD saved") == 0);
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "SD saved") == 0);
 
   /* A missing file in a multi-sector directory takes more than one search
    * pass. An ordinary save must leave the card untouched.
@@ -417,10 +435,10 @@ static void test_panel(void) {
   later_root_sector = true;
   settings_missing = true;
   feeder_settings_changed();
-  feeder_settings_service(&controller);
-  assert(strcmp(feeder_settings_status(), "SD save pending") == 0);
-  feeder_settings_service(&controller);
-  assert(strcmp(feeder_settings_status(), "FEEDER.CFG missing") == 0);
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "SD save pending") == 0);
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "FEEDER.CFG missing") == 0);
   assert(writes == 4u);
 
   settings_missing = false;
@@ -428,9 +446,9 @@ static void test_panel(void) {
    */
   settings_attributes = 1u;
   feeder_settings_changed();
-  feeder_settings_service(&controller);
-  feeder_settings_service(&controller);
-  assert(strcmp(feeder_settings_status(), "Check FEEDER.CFG") == 0);
+  feeder_settings_service(&controller, now_ms);
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "Check FEEDER.CFG") == 0);
   assert(writes == 4u);
 
   /* Make the second-sector entry writable and check that the next save finds
@@ -438,32 +456,32 @@ static void test_panel(void) {
    */
   settings_attributes = 0u;
   feeder_settings_changed();
-  feeder_settings_service(&controller);
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
+  feeder_settings_service(&controller, now_ms);
   assert(writes == 5u);
   write_state = SD_WRITE_DONE;
-  feeder_settings_service(&controller);
-  assert(strcmp(feeder_settings_status(), "SD saved") == 0);
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "SD saved") == 0);
 
   /* Repeat the save using a FAT16 volume located through the MBR instead of
    * a direct FAT32 boot sector.
    */
   fat16_partition = true;
   feeder_settings_changed();
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
   assert(writes == 6u);
   write_state = SD_WRITE_DONE;
-  feeder_settings_service(&controller);
-  assert(strcmp(feeder_settings_status(), "SD saved") == 0);
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "SD saved") == 0);
 
   /* A failed initial sector read prevents the code from locating a safe
    * write destination.
    */
   boot_read_failed = true;
   feeder_settings_changed();
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
   assert(writes == 6u);
-  assert(strcmp(feeder_settings_status(), "SD boot read failed") == 0);
+  assert(strcmp(feeder_settings_status(true), "SD boot read failed") == 0);
 
   boot_read_failed = false;
   /* An explicit reset can overwrite an unfamiliar existing record. Runtime
@@ -471,20 +489,30 @@ static void test_panel(void) {
    */
   memset(settings_sector, 0x55, sizeof(settings_sector));
   feeder_settings_initialize_card();
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
   assert(feeder_settings_loading());
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
   assert(writes == 7u);
   assert(controller.filament[4].presence == FEEDER_FILAMENT_LOADED);
   write_state = SD_WRITE_DONE;
-  feeder_settings_service(&controller);
-  assert(strcmp(feeder_settings_status(), "SD initialised") == 0);
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "SD initialised") == 0);
+  /* A verified reset starts a fresh window after the boot message expires. */
+  assert(strcmp(feeder_settings_status(false), "") == 0);
+  now_ms += SD_STATUS_VISIBLE_MS;
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "SD initialised") == 0);
+  ++now_ms;
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "") == 0);
+
   assert(!feeder_settings_loading());
   assert(controller.filament[4].presence == FEEDER_FILAMENT_UNLOADED);
   assert(controller.filament[4].material == FEEDER_MATERIAL_PLA);
   assert(controller.filament[4].color == FEEDER_COLOR_BLACK);
-  assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
-  assert(settings_sector[19] == FEEDER_BACKLIGHT_WHITE);
+  /* Verify the live color and the saved byte the next boot will restore. */
+  assert(controller.backlight == FEEDER_BACKLIGHT_BLUE);
+  assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_BLUE);
   assert(controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
   assert(controller.stepper[4].jog == FEEDER_JOG_MIN);
   assert(settings_sector[TEST_MOTOR_FIVE_OFFSET] == FEEDER_CURRENT_DEFAULT);
@@ -510,9 +538,9 @@ static void test_panel(void) {
     if (write_state == SD_WRITE_BUSY) {
       write_state = SD_WRITE_DONE;
     }
-    feeder_settings_service(&controller);
+    feeder_settings_service(&controller, now_ms);
   }
-  assert(strcmp(feeder_settings_status(), "SD initialised") == 0);
+  assert(strcmp(feeder_settings_status(true), "SD initialised") == 0);
   /* Verify the order used to publish a new file, including the FSInfo hints,
    * data, two FAT copies and final directory entry.
    */
@@ -526,17 +554,20 @@ static void test_panel(void) {
   assert(memcmp(create_fat[0], create_fat[1], 512) == 0);
   assert(create_fat[0][12] == 0xFFu && create_fat[0][15] == 0x0Fu);
   assert(settings_sector[16] == FEEDER_FILAMENT_UNLOADED);
+  /* A newly created settings file also persists the blue reset default. */
+  assert(controller.backlight == FEEDER_BACKLIGHT_BLUE);
+  assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_BLUE);
 
   /* Save again through the new directory entry to verify it can be found as
    * an ordinary file.
    */
   controller.filament[4].color = FEEDER_COLOR_YELLOW;
   feeder_settings_changed();
-  feeder_settings_service(&controller);
+  feeder_settings_service(&controller, now_ms);
   assert(create_writes == 6u);
   write_state = SD_WRITE_DONE;
-  feeder_settings_service(&controller);
-  assert(strcmp(feeder_settings_status(), "SD saved") == 0);
+  feeder_settings_service(&controller, now_ms);
+  assert(strcmp(feeder_settings_status(true), "SD saved") == 0);
   assert(settings_sector[18] == FEEDER_COLOR_YELLOW);
 }
 
@@ -576,10 +607,11 @@ int main(void) {
    */
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_INITIALIZE_SD);
+  /* Confirmed resets return Home so the completion message can be seen. */
+  assert(panel_ui.screen == FEEDER_UI_HOME);
+  /* Reopen Setup, preview red and verify it stays uncommitted until saved. */
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(panel_ui.screen == FEEDER_UI_SETUP);
-  /* Open the backlight editor, preview red and verify it stays uncommitted
-   * until saved.
-   */
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_line(&panel_ui, 2u, setup_line));
   assert(strcmp(setup_line, "Backlight color") == 0);

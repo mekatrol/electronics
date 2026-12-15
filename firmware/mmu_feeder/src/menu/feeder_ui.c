@@ -329,13 +329,16 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       }
       ui->controller->backlight = (feeder_backlight_t)ui->value;
       return FEEDER_UI_SAVE;
-    /* Hand a confirmed reset to the panel adapter. Either answer closes the
-     * prompt.
+    /* Show the reset result on Home. Cancel returns to Setup so the user
+     * can continue browsing its options.
      */
     case FEEDER_UI_SD_CONFIRM:
+      if (ui->value == UI_SD_CONFIRM) {
+        ui->screen = FEEDER_UI_HOME;
+        return FEEDER_UI_INITIALIZE_SD;
+      }
       ui->screen = FEEDER_UI_SETUP;
-      return ui->value == UI_SD_CONFIRM ? FEEDER_UI_INITIALIZE_SD
-                                        : FEEDER_UI_NO_CHANGE;
+      return FEEDER_UI_NO_CHANGE;
     case FEEDER_UI_SENSOR:
       ui->screen = FEEDER_UI_MENU;
       return FEEDER_UI_NO_CHANGE;

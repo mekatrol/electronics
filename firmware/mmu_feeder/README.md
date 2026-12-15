@@ -61,9 +61,13 @@ Feeder 5 and select **Initialise SD card**. Turn the wheel from **Cancel** to
 **Reset and save**, then press to create a missing `FEEDER.CFG` or reset an
 existing settings record to **Unloaded**, **PLA**, and **Black** for all five
 feeders, a **Blue** backlight, and each stepper’s defaults of **28/32**
-current and **100** jog pulses. The card keeps its format and other files.
-Wait for `SD initialised` before removing power. Creation needs a free data
-cluster and a free slot in the existing root directory.
+current and **100** jog pulses. The reset saves Blue to the card so it is
+restored on the next boot. The card keeps its format and other files.
+Confirming the reset returns to Home. Wait for `SD initialised` before
+removing power. The message appears only on Home for five seconds after
+settings load successfully at boot or an SD settings reset completes.
+Creation needs a free data cluster and a free slot in the existing root
+directory.
 
 Power down before removing or inserting the card. The firmware starts the
 onboard card in SPI mode at 400 kHz and switches to 15 MHz after initialization.

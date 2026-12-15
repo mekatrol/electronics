@@ -10,10 +10,12 @@
 #include "feeder_state.h"
 
 void feeder_settings_defaults(feeder_controller_t *controller);
-void feeder_settings_service(feeder_controller_t *controller);
+/* Advance card work and age status messages using the current tick in ms. */
+void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms);
 void feeder_settings_changed(void);
 void feeder_settings_initialize_card(void);
 bool feeder_settings_loading(void);
-const char *feeder_settings_status(void);
+/* Read the panel footer. Initialization success is visible only on Home. */
+const char *feeder_settings_status(bool on_home_screen);
 
 #endif
