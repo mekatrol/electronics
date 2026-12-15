@@ -67,7 +67,7 @@ static const feeder_filament_t defaults = {
 /* Share the backlight default between runtime startup and SD reset encoding
  * so a reboot restores the color shown after reset.
  */
-static const feeder_backlight_t backlight_default = FEEDER_BACKLIGHT_BLUE;
+static const feeder_backlight_t backlight_default = FEEDER_BACKLIGHT_WHITE;
 /* Use the same safe startup values for reset and pre-stepper records. */
 static const feeder_stepper_settings_t stepper_defaults = {
     FEEDER_CURRENT_DEFAULT,
@@ -85,7 +85,7 @@ enum {
   /* Version two added the backlight byte. Version three adds motor settings. */
   SETTINGS_VERSION_BACKLIGHT = 2u,
   SETTINGS_VERSION_STEPPER = 3u, /* Current and jog settings per feeder. */
-  SETTINGS_VERSION = 4u, /* Adds one idle timeout byte per feeder. */
+  SETTINGS_VERSION = 4u,         /* Adds one idle timeout byte per feeder. */
   /* The version occupies one byte immediately after the file signature. */
   VERSION_OFFSET = sizeof(signature),
   /* The first channel record starts immediately after the version byte. */
@@ -99,16 +99,14 @@ enum {
   /* Byte stride between adjacent channel records. */
   FILAMENT_RECORD_BYTES = 3u,
   /* Version two stores the backlight enum after the final channel record. */
-  BACKLIGHT_OFFSET =
-      FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
+  BACKLIGHT_OFFSET = FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
   /* The old version-two checksum byte now starts the motor records. */
   STEPPER_OFFSET = BACKLIGHT_OFFSET + 1u,
   STEPPER_CURRENT_FIELD = 0u, /* Current in 1/32 units. */
   STEPPER_JOG_FIELD = 1u,     /* Jog length in groups of 100 STEP pulses. */
   STEPPER_RECORD_BYTES = 2u,  /* Byte stride between motor records. */
   /* The old checksum position starts the per-feeder timeout array in v4. */
-  IDLE_TIMEOUT_OFFSET =
-      STEPPER_OFFSET + STEPPER_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
+  IDLE_TIMEOUT_OFFSET = STEPPER_OFFSET + STEPPER_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
   /* Cover all preceding bytes, including the new timeout array. */
   CHECKSUM_OFFSET = IDLE_TIMEOUT_OFFSET + FEEDER_CHANNEL_COUNT,
   /* Process eight bits for each byte mixed into the checksum. */
@@ -141,9 +139,7 @@ static uint8_t checksum(uint8_t length) {
   for (uint8_t i = 0; i < length; ++i) {
     crc ^= record[i];
     for (uint8_t bit = 0; bit < SETTINGS_CRC_BITS; ++bit) {
-      crc = (uint8_t)((crc << 1u) ^
-                      ((crc & SETTINGS_CRC_HIGH_BIT) ? SETTINGS_CRC_POLYNOMIAL
-                                                     : 0u));
+      crc = (uint8_t)((crc << 1u) ^ ((crc & SETTINGS_CRC_HIGH_BIT) ? SETTINGS_CRC_POLYNOMIAL : 0u));
     }
   }
   return crc;
@@ -159,10 +155,8 @@ static bool has_signature(void) {
       return false;
     }
   }
-  return record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_BACKLIGHT ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION;
+  return record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY || record[VERSION_OFFSET] == SETTINGS_VERSION_BACKLIGHT ||
+         record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER || record[VERSION_OFFSET] == SETTINGS_VERSION;
 }
 
 /* Allow an all-zero placeholder to be written for the first time. A nonzero
@@ -183,15 +177,13 @@ static bool restore(feeder_controller_t *controller) {
    */
   bool const legacy = record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY;
   bool const has_idle_timeout = record[VERSION_OFFSET] == SETTINGS_VERSION;
-  bool const has_stepper = has_idle_timeout ||
-                           record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER;
+  bool const has_stepper = has_idle_timeout || record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER;
   uint8_t const checksum_offset = has_idle_timeout ? CHECKSUM_OFFSET
-      : has_stepper ? IDLE_TIMEOUT_OFFSET : legacy ? BACKLIGHT_OFFSET : STEPPER_OFFSET;
-  uint8_t const backlight =
-      legacy ? FEEDER_BACKLIGHT_WHITE : record[BACKLIGHT_OFFSET];
-  if (!has_signature() ||
-      record[checksum_offset] != checksum(checksum_offset) ||
-      backlight >= FEEDER_BACKLIGHT_COUNT) {
+                                  : has_stepper    ? IDLE_TIMEOUT_OFFSET
+                                  : legacy         ? BACKLIGHT_OFFSET
+                                                   : STEPPER_OFFSET;
+  uint8_t const backlight = legacy ? FEEDER_BACKLIGHT_WHITE : record[BACKLIGHT_OFFSET];
+  if (!has_signature() || record[checksum_offset] != checksum(checksum_offset) || backlight >= FEEDER_BACKLIGHT_COUNT) {
     return false;
   }
   /* Stage motor preferences alongside filament validation so a corrupt
@@ -201,16 +193,14 @@ static bool restore(feeder_controller_t *controller) {
   /* Validate all on-card values before changing any runtime settings.
    */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
-    const uint8_t *fields =
-        record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
+    const uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
     const uint8_t *motor = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
     motors[i] = stepper_defaults;
     if (has_stepper) {
       motors[i].current = motor[STEPPER_CURRENT_FIELD];
       motors[i].jog = motor[STEPPER_JOG_FIELD];
       /* Zero is a valid saved current and keeps the driver disabled. */
-      if (motors[i].current > FEEDER_CURRENT_MAX ||
-          motors[i].jog < FEEDER_JOG_MIN || motors[i].jog > FEEDER_JOG_MAX) {
+      if (motors[i].current > FEEDER_CURRENT_MAX || motors[i].jog < FEEDER_JOG_MIN || motors[i].jog > FEEDER_JOG_MAX) {
         return false;
       }
     }
@@ -219,8 +209,7 @@ static bool restore(feeder_controller_t *controller) {
      */
     if (has_idle_timeout) {
       motors[i].idle_seconds = record[IDLE_TIMEOUT_OFFSET + i];
-      if (motors[i].idle_seconds < FEEDER_IDLE_MIN_SECONDS ||
-          motors[i].idle_seconds > FEEDER_IDLE_MAX_SECONDS) {
+      if (motors[i].idle_seconds < FEEDER_IDLE_MIN_SECONDS || motors[i].idle_seconds > FEEDER_IDLE_MAX_SECONDS) {
         return false;
       }
     }
@@ -228,8 +217,7 @@ static bool restore(feeder_controller_t *controller) {
          fields[FILAMENT_PRESENCE_FIELD] != FEEDER_FILAMENT_UNLOADED) ||
         fields[FILAMENT_MATERIAL_FIELD] == FEEDER_MATERIAL_UNKNOWN ||
         fields[FILAMENT_MATERIAL_FIELD] >= FEEDER_MATERIAL_COUNT ||
-        fields[FILAMENT_COLOR_FIELD] == FEEDER_COLOR_UNKNOWN ||
-        fields[FILAMENT_COLOR_FIELD] >= FEEDER_COLOR_COUNT) {
+        fields[FILAMENT_COLOR_FIELD] == FEEDER_COLOR_UNKNOWN || fields[FILAMENT_COLOR_FIELD] >= FEEDER_COLOR_COUNT) {
       return false;
     }
   }
@@ -237,15 +225,11 @@ static bool restore(feeder_controller_t *controller) {
    * have passed validation.
    */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
-    const uint8_t *fields =
-        record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
+    const uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
     controller->stepper[i] = motors[i];
-    controller->filament[i].presence =
-        (feeder_filament_presence_t)fields[FILAMENT_PRESENCE_FIELD];
-    controller->filament[i].material =
-        (feeder_material_t)fields[FILAMENT_MATERIAL_FIELD];
-    controller->filament[i].color =
-        (feeder_color_t)fields[FILAMENT_COLOR_FIELD];
+    controller->filament[i].presence = (feeder_filament_presence_t)fields[FILAMENT_PRESENCE_FIELD];
+    controller->filament[i].material = (feeder_material_t)fields[FILAMENT_MATERIAL_FIELD];
+    controller->filament[i].color = (feeder_color_t)fields[FILAMENT_COLOR_FIELD];
   }
   controller->backlight = (feeder_backlight_t)backlight;
   return true;
@@ -301,8 +285,7 @@ static bool read_settings(uint32_t *block, const char **error) {
   /* Advance the root search and read the settings block if the operation
    * needs existing contents.
    */
-  fat_settings_result_t result =
-      fat_volume_find_settings_block(&volume, &directory_search, block);
+  fat_settings_result_t result = fat_volume_find_settings_block(&volume, &directory_search, block);
   searching = result == FAT_SETTINGS_SEARCHING;
   switch (result) {
   case FAT_SETTINGS_SEARCHING:
@@ -343,9 +326,7 @@ void feeder_settings_initialize_card(void) {
 /* Tell the panel to suspend clicks until initial loading or requested
  * initialization completes.
  */
-bool feeder_settings_loading(void) {
-  return !loaded || initialize_requested || initializing;
-}
+bool feeder_settings_loading(void) { return !loaded || initialize_requested || initializing; }
 
 /* Hide successful initialization outside Home while keeping pending
  * operations, save results and errors visible as before.
@@ -361,8 +342,7 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
   /* Expire the message even while a submenu is open. Unsigned subtraction
    * measures elapsed milliseconds across the tick counter's wraparound.
    */
-  if (status == message_sd_initialised &&
-      now_ms - sd_initialised_at_ms >= SD_INITIALISED_DURATION_MS) {
+  if (status == message_sd_initialised && now_ms - sd_initialised_at_ms >= SD_INITIALISED_DURATION_MS) {
     status = message_sd_hidden;
   }
 
@@ -413,8 +393,7 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
    * when it completes.
    */
   if (creating) {
-    fat_create_result_t result =
-        fat_volume_service_create(&volume, &directory_search, record);
+    fat_create_result_t result = fat_volume_service_create(&volume, &directory_search, record);
     if (result == FAT_CREATE_WORKING) {
       return;
     }
@@ -503,8 +482,7 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
   }
   record[VERSION_OFFSET] = SETTINGS_VERSION;
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
-    const feeder_filament_t *filament =
-        initializing ? &defaults : &controller->filament[i];
+    const feeder_filament_t *filament = initializing ? &defaults : &controller->filament[i];
     uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
     fields[FILAMENT_PRESENCE_FIELD] = (uint8_t)filament->presence;
     fields[FILAMENT_MATERIAL_FIELD] = (uint8_t)filament->material;
@@ -513,16 +491,14 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
     /* Encode each motor separately so editing one feeder preserves the
      * preferences of its neighbors.
      */
-    const feeder_stepper_settings_t *motor =
-        initializing ? &stepper_defaults : &controller->stepper[i];
+    const feeder_stepper_settings_t *motor = initializing ? &stepper_defaults : &controller->stepper[i];
     uint8_t *motor_fields = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
     motor_fields[STEPPER_CURRENT_FIELD] = motor->current;
     motor_fields[STEPPER_JOG_FIELD] = motor->jog;
     record[IDLE_TIMEOUT_OFFSET + i] = motor->idle_seconds;
   }
   /* Store the enum as one byte so reset and the next boot agree on color. */
-  record[BACKLIGHT_OFFSET] =
-      (uint8_t)(initializing ? backlight_default : controller->backlight);
+  record[BACKLIGHT_OFFSET] = (uint8_t)(initializing ? backlight_default : controller->backlight);
   record[CHECKSUM_OFFSET] = checksum(CHECKSUM_OFFSET);
   /* Ask the FAT layer to allocate and publish the file only when the
    * explicit reset is creating a new record.

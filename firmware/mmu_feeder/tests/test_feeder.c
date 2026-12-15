@@ -10,19 +10,17 @@
 #include <string.h>
 
 #include "encoder.h"
-#include "feeder_ui.h"
-#include "stepper.h"
-#include "feeder_settings.h"
-#include "sd_card.h"
-#include "feeder_menu.h"
 #include "feeder_home.h"
+#include "feeder_menu.h"
+#include "feeder_settings.h"
+#include "feeder_ui.h"
+#include "sd_card.h"
+#include "stepper.h"
 
 /* Use a counter as the action context to prove the menu dispatches exactly
  * the expected number of callbacks.
  */
-static void count_action(void *context) {
-  ++*(unsigned *)context;
-}
+static void count_action(void *context) { ++*(unsigned *)context; }
 
 static void test_home(void) {
   feeder_controller_t controller = {0};
@@ -42,7 +40,9 @@ static void test_home(void) {
    * through unload and completion. Also check the one-past-end index.
    */
   feeder_filament_t filament = {
-      FEEDER_FILAMENT_LOADED, FEEDER_MATERIAL_PETG, FEEDER_COLOR_ORANGE,
+      FEEDER_FILAMENT_LOADED,
+      FEEDER_MATERIAL_PETG,
+      FEEDER_COLOR_ORANGE,
   };
   assert(!feeder_report_filament(&controller, FEEDER_CHANNEL_COUNT, filament));
   assert(feeder_report_filament(&controller, 4, filament));
@@ -89,18 +89,24 @@ static unsigned create_writes;
  */
 static uint8_t *create_fixture_sector(uint32_t block) {
   switch (block) {
-    case 1: return create_fsinfo;
-    /* Mark FAT32 cluster three terminal. The synthetic directory points the
-     * file at that cluster.
-     */
-    case 32: return create_fat[0];
-    /* For a multi-sector root, simulate deleted entries through the first
-     * sector so the search must continue.
-     */
-    case 800: return create_fat[1];
-    case 1568: return create_root;
-    case 1569: return settings_sector;
-    default: return NULL;
+  case 1:
+    return create_fsinfo;
+  /* Mark FAT32 cluster three terminal. The synthetic directory points the
+   * file at that cluster.
+   */
+  case 32:
+    return create_fat[0];
+  /* For a multi-sector root, simulate deleted entries through the first
+   * sector so the search must continue.
+   */
+  case 800:
+    return create_fat[1];
+  case 1568:
+    return create_root;
+  case 1569:
+    return settings_sector;
+  default:
+    return NULL;
   }
 }
 
@@ -127,86 +133,84 @@ bool sd_card_read_block(uint32_t block, uint8_t *destination) {
     return true;
   }
   switch (block) {
-    case 0: {
-      if (boot_read_failed) {
-        return false;
-      }
-      /* Use an MBR with its second slot pointing at a FAT16 boot sector at
-       * block one.
-       */
-      if (fat16_partition) {
-        destination[466] = 0x0Eu; /* Second MBR entry. */
-        destination[470] = 1u;
-        destination[474] = 0x88u;
-        destination[475] = 0x13u; /* 5000 sectors. */
-        destination[510] = 0x55u;
-        destination[511] = 0xAAu;
-        return true;
-      }
-      /* Use a FAT32 boot sector at block zero for the unpartitioned case.
-       * Adjust its layout for mirrored allocation tables or a multi-sector
-       * root cluster.
-       */
-      const uint8_t boot[] = {
-          [0] = 0xEB, [12] = 2, [13] = 1, [14] = 32, [16] = 1,
-          [32] = 0x40, [33] = 0x0D, [34] = 1,
-          [37] = 3, [44] = 2, [510] = 0x55, [511] = 0xAA,
-      };
-      memcpy(destination, boot, sizeof(boot));
-      if (create_fixture) {
-        destination[16] = 2u;
-        destination[48] = 1u;
-      } else if (later_root_sector) {
-        destination[13] = 2u;
-        destination[34] = 2u;
-      }
-      return true;
-    }
-    case 1: {
-      /* The FAT16 fixture uses a one-sector root directory immediately
-       * before its data area.
-       */
-      const uint8_t boot[] = {
-          [0] = 0xEB, [12] = 2, [13] = 1, [14] = 1, [16] = 1,
-          [17] = 16, [19] = 0x88, [20] = 0x13, [22] = 20,
-          [510] = 0x55, [511] = 0xAA,
-      };
-      memcpy(destination, boot, sizeof(boot));
-      return fat16_partition;
-    }
-    /* Mark FAT16 cluster two as the end of the settings allocation.
-     */
-    case 2:
-      memset(destination + 4, 0xFF, 2);
-      return fat16_partition;
-    case 22:
-      memcpy(destination, "FEEDER  CFG", 11);
-      destination[26] = 2u;
-      destination[29] = 2u;
-      return fat16_partition;
-    case 23:
-      memcpy(destination, settings_sector, 512);
-      return fat16_partition;
-    case 32:
-      memset(destination + 12, 0xFF, 4);
-      return true;
-    case 800:
-      if (later_root_sector) {
-        memset(destination, 0xE5, 512);
-        return true;
-      }
-      break;
-    case 801:
-      if (later_root_sector) {
-        break;
-      }
-      memcpy(destination, settings_sector, 512);
-      return true;
-    case 802:
-      memcpy(destination, settings_sector, 512);
-      return true;
-    default:
+  case 0: {
+    if (boot_read_failed) {
       return false;
+    }
+    /* Use an MBR with its second slot pointing at a FAT16 boot sector at
+     * block one.
+     */
+    if (fat16_partition) {
+      destination[466] = 0x0Eu; /* Second MBR entry. */
+      destination[470] = 1u;
+      destination[474] = 0x88u;
+      destination[475] = 0x13u; /* 5000 sectors. */
+      destination[510] = 0x55u;
+      destination[511] = 0xAAu;
+      return true;
+    }
+    /* Use a FAT32 boot sector at block zero for the unpartitioned case.
+     * Adjust its layout for mirrored allocation tables or a multi-sector
+     * root cluster.
+     */
+    const uint8_t boot[] = {
+        [0] = 0xEB,  [12] = 2, [13] = 1, [14] = 32, [16] = 1,     [32] = 0x40,
+        [33] = 0x0D, [34] = 1, [37] = 3, [44] = 2,  [510] = 0x55, [511] = 0xAA,
+    };
+    memcpy(destination, boot, sizeof(boot));
+    if (create_fixture) {
+      destination[16] = 2u;
+      destination[48] = 1u;
+    } else if (later_root_sector) {
+      destination[13] = 2u;
+      destination[34] = 2u;
+    }
+    return true;
+  }
+  case 1: {
+    /* The FAT16 fixture uses a one-sector root directory immediately
+     * before its data area.
+     */
+    const uint8_t boot[] = {
+        [0] = 0xEB,  [12] = 2,    [13] = 1,  [14] = 1,     [16] = 1,     [17] = 16,
+        [19] = 0x88, [20] = 0x13, [22] = 20, [510] = 0x55, [511] = 0xAA,
+    };
+    memcpy(destination, boot, sizeof(boot));
+    return fat16_partition;
+  }
+  /* Mark FAT16 cluster two as the end of the settings allocation.
+   */
+  case 2:
+    memset(destination + 4, 0xFF, 2);
+    return fat16_partition;
+  case 22:
+    memcpy(destination, "FEEDER  CFG", 11);
+    destination[26] = 2u;
+    destination[29] = 2u;
+    return fat16_partition;
+  case 23:
+    memcpy(destination, settings_sector, 512);
+    return fat16_partition;
+  case 32:
+    memset(destination + 12, 0xFF, 4);
+    return true;
+  case 800:
+    if (later_root_sector) {
+      memset(destination, 0xE5, 512);
+      return true;
+    }
+    break;
+  case 801:
+    if (later_root_sector) {
+      break;
+    }
+    memcpy(destination, settings_sector, 512);
+    return true;
+  case 802:
+    memcpy(destination, settings_sector, 512);
+    return true;
+  default:
+    return false;
   }
   /* Supply the short-name entry with configurable attributes and a one-
    * sector file at cluster three.
@@ -251,13 +255,11 @@ static void test_panel(void) {
   const uint8_t clockwise[] = {1, 0, 2, 3};
   const uint8_t counterclockwise[] = {2, 0, 1, 3};
   for (uint8_t i = 0; i < 4; ++i) {
-    assert(encoder_sample(&encoder, clockwise[i], false, &click) ==
-           (i == 3 ? -1 : 0));
+    assert(encoder_sample(&encoder, clockwise[i], false, &click) == (i == 3 ? -1 : 0));
     assert(!click);
   }
   for (uint8_t i = 0; i < 4; ++i) {
-    assert(encoder_sample(&encoder, counterclockwise[i], false, &click) ==
-           (i == 3 ? 1 : 0));
+    assert(encoder_sample(&encoder, counterclockwise[i], false, &click) == (i == 3 ? 1 : 0));
   }
   /* A held button should yield one click after twenty consecutive samples.
    */
@@ -389,13 +391,13 @@ static void test_panel(void) {
   feeder_settings_service(&controller, now_ms);
   assert(writes == 1u);
   enum {
-    TEST_BACKLIGHT_OFFSET = 19u, /* Color byte after the last filament record. */
-    TEST_VERSION_OFFSET = 3u, /* Version byte follows MMU signature. */
-    TEST_MOTOR_ONE_OFFSET = 20u, /* First current byte after the backlight. */
-    TEST_MOTOR_FIVE_OFFSET = 28u, /* Fifth current byte at two bytes per feeder. */
-    TEST_MOTOR_JOG_FIELD = 1u, /* Jog byte follows the current byte. */
+    TEST_BACKLIGHT_OFFSET = 19u,    /* Color byte after the last filament record. */
+    TEST_VERSION_OFFSET = 3u,       /* Version byte follows MMU signature. */
+    TEST_MOTOR_ONE_OFFSET = 20u,    /* First current byte after the backlight. */
+    TEST_MOTOR_FIVE_OFFSET = 28u,   /* Fifth current byte at two bytes per feeder. */
+    TEST_MOTOR_JOG_FIELD = 1u,      /* Jog byte follows the current byte. */
     TEST_IDLE_TIMEOUT_OFFSET = 30u, /* Timeout array follows motor records. */
-    TEST_SETTINGS_VERSION = 4u, /* First version with per-feeder timeouts. */
+    TEST_SETTINGS_VERSION = 4u,     /* First version with per-feeder timeouts. */
   };
   assert(settings_sector[TEST_VERSION_OFFSET] == TEST_SETTINGS_VERSION);
   assert(settings_sector[TEST_IDLE_TIMEOUT_OFFSET] == FEEDER_IDLE_MIN_SECONDS);
@@ -527,8 +529,8 @@ static void test_panel(void) {
   assert(controller.filament[4].material == FEEDER_MATERIAL_PLA);
   assert(controller.filament[4].color == FEEDER_COLOR_BLACK);
   /* Verify the live color and the saved byte the next boot will restore. */
-  assert(controller.backlight == FEEDER_BACKLIGHT_BLUE);
-  assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_BLUE);
+  assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
+  assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_WHITE);
   assert(controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
   assert(controller.stepper[4].jog == FEEDER_JOG_MIN);
   assert(controller.stepper[4].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS);
@@ -572,9 +574,9 @@ static void test_panel(void) {
   assert(memcmp(create_fat[0], create_fat[1], 512) == 0);
   assert(create_fat[0][12] == 0xFFu && create_fat[0][15] == 0x0Fu);
   assert(settings_sector[16] == FEEDER_FILAMENT_UNLOADED);
-  /* A newly created settings file also persists the blue reset default. */
-  assert(controller.backlight == FEEDER_BACKLIGHT_BLUE);
-  assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_BLUE);
+  /* A newly created settings file also persists the white reset default. */
+  assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
+  assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_WHITE);
 
   /* Save again through the new directory entry to verify it can be found as
    * an ordinary file.
@@ -730,8 +732,7 @@ int main(void) {
    */
   static const char current_label_format[] = "Max current %u/%u";
   char expected_current_line[sizeof setup_line];
-  snprintf(expected_current_line, sizeof expected_current_line,
-           current_label_format, FEEDER_CURRENT_DEFAULT + 1u,
+  snprintf(expected_current_line, sizeof expected_current_line, current_label_format, FEEDER_CURRENT_DEFAULT + 1u,
            (unsigned)FEEDER_CURRENT_DIVISOR);
   assert(strcmp(setup_line, expected_current_line) == 0);
   assert(menu_controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
@@ -826,7 +827,9 @@ int main(void) {
    * Verify the waiting state, raw zero, and stop request from the live screen.
    */
   feeder_ui_t stall_ui = {
-      .controller = &menu_controller, .screen = FEEDER_UI_STEPPER, .stepper_supported = true,
+      .controller = &menu_controller,
+      .screen = FEEDER_UI_STEPPER,
+      .stepper_supported = true,
       .stall_threshold = FEEDER_UI_STALL_THRESHOLD_DEFAULT,
   };
   /* Off and raw zero must be distinct. Edit a finite threshold and check
@@ -883,14 +886,12 @@ int main(void) {
   assert(!stall_ui.stall_sample_valid);
   assert(!feeder_ui_line(&stall_ui, 3u, setup_line));
   assert(strcmp(setup_line, "Speed 300 steps/s") == 0);
-  for (uint16_t speed = stall_ui.stall_speed; speed < STEPPER_STALL_MAX_PPS;
-       speed += STEPPER_STALL_INCREMENT_PPS) {
+  for (uint16_t speed = stall_ui.stall_speed; speed < STEPPER_STALL_MAX_PPS; speed += STEPPER_STALL_INCREMENT_PPS) {
     feeder_ui_move(&stall_ui, true);
   }
   feeder_ui_move(&stall_ui, true);
   assert(stall_ui.stall_speed == STEPPER_STALL_MAX_PPS);
-  for (uint16_t speed = STEPPER_STALL_MAX_PPS; speed > STEPPER_STALL_MIN_PPS;
-       speed -= STEPPER_STALL_INCREMENT_PPS) {
+  for (uint16_t speed = STEPPER_STALL_MAX_PPS; speed > STEPPER_STALL_MIN_PPS; speed -= STEPPER_STALL_INCREMENT_PPS) {
     feeder_ui_move(&stall_ui, false);
   }
   feeder_ui_move(&stall_ui, false);
@@ -972,8 +973,7 @@ int main(void) {
       menu.selection = entry;
       assert(feeder_menu_enabled(&menu, entry));
       assert(feeder_menu_activate(&menu));
-      assert(controller.channels[channel] ==
-             (entry == 0 ? FEEDER_LOAD_FILAMENT : FEEDER_UNLOAD_FILAMENT));
+      assert(controller.channels[channel] == (entry == 0 ? FEEDER_LOAD_FILAMENT : FEEDER_UNLOAD_FILAMENT));
       assert(feeder_locked(&controller));
       assert(!feeder_menu_move(&menu, true));
       assert(!feeder_menu_select_channel(&menu, 0));

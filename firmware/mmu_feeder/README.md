@@ -60,9 +60,9 @@ an unpartitioned volume or a primary MBR partition. Open **Setup** below
 Feeder 5 and select **Initialise SD card**. Turn the wheel from **Cancel** to
 **Reset and save**, then press to create a missing `FEEDER.CFG` or reset an
 existing settings record to **Unloaded**, **PLA**, and **Black** for all five
-feeders, a **Blue** backlight, and each stepper’s defaults of **16/32**
+feeders, a **White** backlight, and each stepper’s defaults of **16/32**
 current, **100** jog pulses and a **20-second** idle timeout. The reset saves
-Blue to the card so it is restored on the next boot. The card keeps its
+White to the card so it is restored on the next boot. The card keeps its
 format and other files.
 Confirming the reset returns to Home. Wait for `SD initialised` before
 removing power. The message appears only on Home for five seconds after
