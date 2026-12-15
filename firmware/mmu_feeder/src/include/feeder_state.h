@@ -1,14 +1,15 @@
 /* In-memory state for the five zero-indexed feeder channels and the
- * stepper and backlight preferences. Start and finish update operation bookkeeping. The
- * caller is responsible for actual mechanics and safe output transitions.
+ * stepper and backlight preferences. Start and finish update operation
+ * bookkeeping. The caller is responsible for actual mechanics and safe output
+ * transitions.
  */
 
 #ifndef FEEDER_STATE_H
 #define FEEDER_STATE_H
 
+#include "feeder_filament.h"
 #include <stdbool.h>
 #include <stdint.h>
-#include "feeder_filament.h"
 
 #define FEEDER_CHANNEL_COUNT 5u
 
@@ -40,19 +41,19 @@ typedef enum {
  * carrier's hardware reference voltage and sense resistors.
  */
 enum {
-  FEEDER_CURRENT_MIN = 0u, /* Zero keeps the driver disabled. */
-  FEEDER_CURRENT_HARDWARE_MIN = 1u, /* Smallest nonzero TMC2209 scale. */
-  FEEDER_CURRENT_DIVISOR = 32u, /* Number of TMC2209 current scale levels. */
+  FEEDER_CURRENT_MIN = 0u,                     /* Zero keeps the driver disabled. */
+  FEEDER_CURRENT_HARDWARE_MIN = 1u,            /* Smallest nonzero TMC2209 scale. */
+  FEEDER_CURRENT_DIVISOR = 32u,                /* Number of TMC2209 current scale levels. */
   FEEDER_CURRENT_MAX = FEEDER_CURRENT_DIVISOR, /* Full hardware reference. */
-  FEEDER_CURRENT_DEFAULT = 28u, /* Startup and SD reset scale from the shaft stall check. */
-  FEEDER_JOG_PULSES_PER_UNIT = 100u, /* Encoder adjustment increment. */
-  FEEDER_JOG_MIN = 1u, /* Start at the shortest bench jog. */
-  FEEDER_JOG_MAX = 20u, /* 2000 pulses keeps the move bounded. */
+  FEEDER_CURRENT_DEFAULT = 16u,                /* Startup and SD reset scale from the shaft stall check. */
+  FEEDER_JOG_PULSES_PER_UNIT = 100u,           /* Encoder adjustment increment. */
+  FEEDER_JOG_MIN = 1u,                         /* Start at the shortest bench jog. */
+  FEEDER_JOG_MAX = 20u,                        /* 2000 pulses keeps the move bounded. */
 };
 
 typedef struct {
   uint8_t current; /* Committed run and hold scale, in 1/32 units. */
-  uint8_t jog; /* Committed jog length, in groups of 100 STEP pulses. */
+  uint8_t jog;     /* Committed jog length, in groups of 100 STEP pulses. */
 } feeder_stepper_settings_t;
 
 /* Keep each channel's operation and filament metadata alongside the shared
@@ -75,16 +76,13 @@ typedef struct {
 
 /* Initialize with {0}. Call from one service context, outside interrupts. */
 bool feeder_locked(const feeder_controller_t *controller);
-bool feeder_can_start(const feeder_controller_t *controller, uint8_t channel,
-                      feeder_state_t operation);
-bool feeder_start(feeder_controller_t *controller, uint8_t channel,
-                  feeder_state_t operation);
+bool feeder_can_start(const feeder_controller_t *controller, uint8_t channel, feeder_state_t operation);
+bool feeder_start(feeder_controller_t *controller, uint8_t channel, feeder_state_t operation);
 
 /* Call once the active operation has ended and its outputs are safe. */
 bool feeder_finish(feeder_controller_t *controller, uint8_t channel);
 
 /* Report confirmed presence and any known spool metadata. */
-bool feeder_report_filament(feeder_controller_t *controller, uint8_t channel,
-                            feeder_filament_t filament);
+bool feeder_report_filament(feeder_controller_t *controller, uint8_t channel, feeder_filament_t filament);
 
 #endif

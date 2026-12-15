@@ -1,0 +1,4 @@
+# Keep the existing LLVM formatting defaults for C source and headers.
+BasedOnStyle: LLVM
+# Allow 120 columns so the feeder current default and its inline explanation fit.
+ColumnLimit: 120

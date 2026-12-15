@@ -60,7 +60,7 @@ an unpartitioned volume or a primary MBR partition. Open **Setup** below
 Feeder 5 and select **Initialise SD card**. Turn the wheel from **Cancel** to
 **Reset and save**, then press to create a missing `FEEDER.CFG` or reset an
 existing settings record to **Unloaded**, **PLA**, and **Black** for all five
-feeders, a **Blue** backlight, and each stepper’s defaults of **28/32**
+feeders, a **Blue** backlight, and each stepper’s defaults of **16/32**
 current and **100** jog pulses. The reset saves Blue to the card so it is
 restored on the next boot. The card keeps its format and other files.
 Confirming the reset returns to Home. Wait for `SD initialised` before
@@ -190,6 +190,10 @@ Folder in WSL**. Install the recommended clangd and Makefile Tools extensions
 in the environment where you build. The workspace disables Microsoft C/C++
 IntelliSense to avoid duplicate diagnostics.
 
+clangd uses the repository's `.clang-format` settings when formatting C code
+in VS Code. The 120-column limit leaves room for inline comments on declarations
+such as `FEEDER_CURRENT_DEFAULT`.
+
 From the project directory, run `make` to generate the compilation database
 and build the firmware. To refresh the database by itself, run:
 
@@ -292,7 +296,7 @@ qualifying them for powered operation. [SKR driver configuration](https://global
 
 - **Max current** sets the run and hold limit as a fraction of the carrier’s
   VREF-defined full-scale current. The range is **0/32–32/32**, with
-  **28/32** as the default. **0/32** keeps the driver disabled. The actual
+  **16/32** as the default. **0/32** keeps the driver disabled. The actual
   motor current depends on the carrier’s reference voltage and sense
   resistors. Press the row, turn to adjust and press again to save. Opening
   the editor stops an active jog, cancels any pending enable and releases the

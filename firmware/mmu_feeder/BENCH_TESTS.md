@@ -76,7 +76,7 @@ On Enable, verify that X stays inactive during the UART exchange, enables
 only after write confirmation, and stays inactive if the UART link is
 unavailable. Record the observed VREF, current and UART result. The
 firmware requests the saved value for both run and hold, with a default
-of 28/32 of the carrier’s reference limit.
+of 16/32 of the carrier’s reference limit.
 Record observed travel and whether the motor holds after Enable and jog
 completion. Check that Disable, Stop + disable and Back release the motor.
 For the settings check, save different current and jog values for two
@@ -85,7 +85,7 @@ values. Check that both drivers start disabled. TODO: verify on hardware.
 
 ### Reported X shaft stall check
 
-On 15 December 2026, the project owner reported that 28/32 was the lowest
+On 15 December 2026, the project owner reported that 16/32 was the lowest
 current setting at which they could no longer stall the shaft. The applied
 load and measured phase current were unspecified. The firmware uses this
 reported setting as the default current scale.

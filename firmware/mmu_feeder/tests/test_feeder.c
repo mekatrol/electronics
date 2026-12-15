@@ -6,6 +6,7 @@
 
 #include <assert.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "encoder.h"
@@ -714,7 +715,15 @@ int main(void) {
   panel_ui.stepper_running = false;
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_line(&panel_ui, 3u, setup_line));
-  assert(strcmp(setup_line, "Max current 29/32") == 0);
+  /* The preview should show one encoder increment above the configured
+   * default. Derive the expected label so default changes preserve this check.
+   */
+  static const char current_label_format[] = "Max current %u/%u";
+  char expected_current_line[sizeof setup_line];
+  snprintf(expected_current_line, sizeof expected_current_line,
+           current_label_format, FEEDER_CURRENT_DEFAULT + 1u,
+           (unsigned)FEEDER_CURRENT_DIVISOR);
+  assert(strcmp(setup_line, expected_current_line) == 0);
   assert(menu_controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
   assert(menu_controller.stepper[4].current == FEEDER_CURRENT_DEFAULT + 1u);
