@@ -14,9 +14,9 @@
 #include "feeder_icons.h"
 #include "feeder_menu.h"
 #include "feeder_settings.h"
-#include "status_message.h"
 #include "feeder_ui.h"
 #include "sd_card.h"
+#include "status_message.h"
 #include "stepper.h"
 
 /* Use a counter as the action context to prove the menu dispatches exactly
@@ -29,9 +29,9 @@ static void count_action(void *context) { ++*(unsigned *)context; }
  */
 static void test_status_message(void) {
   enum {
-    REPLACEMENT_MS = 1000u, /* Post a second message after one second. */
+    REPLACEMENT_MS = 1000u,   /* Post a second message after one second. */
     REPLACEMENT_SECONDS = 2u, /* Exercise a duration other than the default. */
-    LAST_VISIBLE_MS = 1999u, /* Final millisecond of the replacement window. */
+    LAST_VISIBLE_MS = 1999u,  /* Final millisecond of the replacement window. */
     FIRST_EXPIRED_MS = 2000u, /* First millisecond at which the row clears. */
   };
   static const char first_message[] = "First";
@@ -46,8 +46,7 @@ static void test_status_message(void) {
   assert(strcmp(status_message_text(replaced_at_ms), second_message) == 0);
 
   /* The new text lasts through the last tick and then the dialog closes. */
-  assert(strcmp(status_message_text(replaced_at_ms + LAST_VISIBLE_MS),
-                second_message) == 0);
+  assert(strcmp(status_message_text(replaced_at_ms + LAST_VISIBLE_MS), second_message) == 0);
   assert(status_message_text(replaced_at_ms + FIRST_EXPIRED_MS)[0] == '\0');
 
   /* The status module still owns its current message when the UI opens
@@ -74,8 +73,7 @@ static void test_status_message(void) {
 }
 
 /* Read a screen pixel using the LCD's low-bit-first vertical page encoding. */
-static bool home_pixel(const feeder_controller_t *controller, uint8_t selected,
-                       uint8_t frame, uint8_t x, uint8_t y) {
+static bool home_pixel(const feeder_controller_t *controller, uint8_t selected, uint8_t frame, uint8_t x, uint8_t y) {
   uint8_t pixels[DISPLAY_WIDTH_PIXELS];
   feeder_home_page(controller, selected, false, frame, y / DISPLAY_PAGE_HEIGHT, pixels);
   return (pixels[x] & (1u << (y % DISPLAY_PAGE_HEIGHT))) != 0u;
@@ -83,26 +81,26 @@ static bool home_pixel(const feeder_controller_t *controller, uint8_t selected,
 
 static void test_home(void) {
   enum {
-    FIRST_STATE_X = 21u, /* State artwork starts at this screen column. */
-    FIRST_STATE_Y = 9u, /* State artwork starts at this screen row. */
+    FIRST_STATE_X = 21u,  /* State artwork starts at this screen column. */
+    FIRST_STATE_Y = 9u,   /* State artwork starts at this screen row. */
     FIRST_NUMBER_X = 10u, /* Number artwork starts at this screen column. */
     FIRST_NUMBER_Y = 12u, /* Number artwork starts at this screen row. */
-    SETUP_X = 99u, /* Gear starts at this column in the last tile. */
-    SETUP_Y = 41u, /* Gear starts at this row in the last tile. */
-    FIRST_FRAME_X = 3u, /* Top-left focus corner of feeder 1. */
-    FIRST_FRAME_Y = 2u, /* Top-left focus row of feeder 1. */
-    FRAME_WIDTH = 38u, /* Expected tile width including the focus outline. */
-    FRAME_HEIGHT = 28u, /* Expected tile height including the focus outline. */
-    FRAME_X_STEP = 42u, /* Expected distance between adjacent tile columns. */
-    FRAME_Y_STEP = 32u, /* Expected distance between tile rows. */
-    FRAME_COLUMNS = 3u, /* Expected tiles in each row. */
-    FRAME_INSET = 3u, /* Expected offset of the straight edge from a corner. */
+    SETUP_X = 99u,        /* Gear starts at this column in the last tile. */
+    SETUP_Y = 41u,        /* Gear starts at this row in the last tile. */
+    FIRST_FRAME_X = 3u,   /* Top-left focus corner of feeder 1. */
+    FIRST_FRAME_Y = 2u,   /* Top-left focus row of feeder 1. */
+    FRAME_WIDTH = 38u,    /* Expected tile width including the focus outline. */
+    FRAME_HEIGHT = 28u,   /* Expected tile height including the focus outline. */
+    FRAME_X_STEP = 42u,   /* Expected distance between adjacent tile columns. */
+    FRAME_Y_STEP = 32u,   /* Expected distance between tile rows. */
+    FRAME_COLUMNS = 3u,   /* Expected tiles in each row. */
+    FRAME_INSET = 3u,     /* Expected offset of the straight edge from a corner. */
   };
   feeder_controller_t controller = {0};
   static const struct {
-    feeder_state_t operation; /* Controller operation supplied to the renderer. */
+    feeder_state_t operation;            /* Controller operation supplied to the renderer. */
     feeder_filament_presence_t presence; /* Filament report supplied independently of motion. */
-    const feeder_icon_symbol_t *symbol; /* Expected bitmap at frame zero. */
+    const feeder_icon_symbol_t *symbol;  /* Expected bitmap at frame zero. */
   } cases[] = {
       {FEEDER_IDLE, FEEDER_FILAMENT_UNKNOWN, &feeder_icon_idle},
       {FEEDER_IDLE, FEEDER_FILAMENT_LOADED, &feeder_icon_loaded},
@@ -121,10 +119,8 @@ static void test_home(void) {
     controller.filament[0].presence = cases[state].presence;
     for (uint8_t y = 0u; y < FEEDER_ICON_SYMBOL_SIZE; ++y) {
       for (uint8_t x = 0u; x < FEEDER_ICON_SYMBOL_SIZE; ++x) {
-        assert(home_pixel(&controller, 0u, 0u, FIRST_STATE_X + x, FIRST_STATE_Y + y) ==
-               (*cases[state].symbol)[y][x]);
-        assert(home_pixel(&controller, 0u, 0u, SETUP_X + x, SETUP_Y + y) ==
-               feeder_icon_setup[y][x]);
+        assert(home_pixel(&controller, 0u, 0u, FIRST_STATE_X + x, FIRST_STATE_Y + y) == (*cases[state].symbol)[y][x]);
+        assert(home_pixel(&controller, 0u, 0u, SETUP_X + x, SETUP_Y + y) == feeder_icon_setup[y][x]);
       }
     }
   }
@@ -133,17 +129,17 @@ static void test_home(void) {
    * two active states. Check every pixel so a reversed or skipped turn fails.
    */
   enum {
-    NEXT_ARROW_FRAME = 1u, /* First quarter-turn after the source artwork. */
+    NEXT_ARROW_FRAME = 1u,                      /* First quarter-turn after the source artwork. */
     SYMBOL_EDGE = FEEDER_ICON_SYMBOL_SIZE - 1u, /* Last pixel on each symbol axis. */
   };
   for (uint8_t y = 0u; y < FEEDER_ICON_SYMBOL_SIZE; ++y) {
     for (uint8_t x = 0u; x < FEEDER_ICON_SYMBOL_SIZE; ++x) {
       controller.channels[0] = FEEDER_FEED;
-      assert(home_pixel(&controller, 0u, NEXT_ARROW_FRAME, FIRST_STATE_X + x,
-                        FIRST_STATE_Y + y) == feeder_icon_feed[SYMBOL_EDGE - x][y]);
+      assert(home_pixel(&controller, 0u, NEXT_ARROW_FRAME, FIRST_STATE_X + x, FIRST_STATE_Y + y) ==
+             feeder_icon_feed[SYMBOL_EDGE - x][y]);
       controller.channels[0] = FEEDER_RETRACT;
-      assert(home_pixel(&controller, 0u, NEXT_ARROW_FRAME, FIRST_STATE_X + x,
-                        FIRST_STATE_Y + y) == feeder_icon_retract[x][SYMBOL_EDGE - y]);
+      assert(home_pixel(&controller, 0u, NEXT_ARROW_FRAME, FIRST_STATE_X + x, FIRST_STATE_Y + y) ==
+             feeder_icon_retract[x][SYMBOL_EDGE - y]);
     }
   }
   controller.channels[0] = FEEDER_IDLE;
@@ -154,8 +150,8 @@ static void test_home(void) {
    */
   for (uint8_t y = 0u; y < FEEDER_ICON_NUMBER_HEIGHT; ++y) {
     for (uint8_t x = 0u; x < FEEDER_ICON_NUMBER_WIDTH; ++x) {
-      assert(home_pixel(&controller, FEEDER_CHANNEL_COUNT, 0u, FIRST_NUMBER_X + x,
-                        FIRST_NUMBER_Y + y) == feeder_icon_numbers[0][y][x]);
+      assert(home_pixel(&controller, FEEDER_CHANNEL_COUNT, 0u, FIRST_NUMBER_X + x, FIRST_NUMBER_Y + y) ==
+             feeder_icon_numbers[0][y][x]);
     }
   }
   /* Each entry uses the same rounded bounds. The diagonal joins the inset
@@ -170,8 +166,7 @@ static void test_home(void) {
     assert(home_pixel(&controller, entry, 0u, x + FRAME_WIDTH - 1u, y + FRAME_INSET));
     assert(home_pixel(&controller, entry, 0u, x + FRAME_INSET, y + FRAME_HEIGHT - 1u));
   }
-  assert(!home_pixel(&controller, FEEDER_CHANNEL_COUNT, 0u,
-                     FIRST_FRAME_X + FRAME_INSET, FIRST_FRAME_Y));
+  assert(!home_pixel(&controller, FEEDER_CHANNEL_COUNT, 0u, FIRST_FRAME_X + FRAME_INSET, FIRST_FRAME_Y));
 
   /* Boot defaults mark all five feeders unloaded. Compare the complete
    * symbol in each tile and require visible artwork even without focus.
@@ -195,8 +190,7 @@ static void test_home(void) {
    * bitmaps at frame zero and the direction of each arrow at frame one.
    */
   static const feeder_icon_symbol_t *const preview[] = {
-      &feeder_icon_idle, &feeder_icon_unloaded, &feeder_icon_loaded,
-      &feeder_icon_feed, &feeder_icon_retract,
+      &feeder_icon_idle, &feeder_icon_unloaded, &feeder_icon_loaded, &feeder_icon_feed, &feeder_icon_retract,
   };
   for (uint8_t entry = 0u; entry < FEEDER_CHANNEL_COUNT; ++entry) {
     uint8_t const left = FIRST_STATE_X + (entry % FRAME_COLUMNS) * FRAME_X_STEP;
@@ -205,8 +199,7 @@ static void test_home(void) {
       for (uint8_t y = 0u; y < FEEDER_ICON_SYMBOL_SIZE; ++y) {
         uint8_t pixels[DISPLAY_WIDTH_PIXELS];
         uint8_t const screen_y = top + y;
-        feeder_home_page(&controller, FEEDER_CHANNEL_COUNT, true, frame,
-                         screen_y / DISPLAY_PAGE_HEIGHT, pixels);
+        feeder_home_page(&controller, FEEDER_CHANNEL_COUNT, true, frame, screen_y / DISPLAY_PAGE_HEIGHT, pixels);
         for (uint8_t x = 0u; x < FEEDER_ICON_SYMBOL_SIZE; ++x) {
           /* Static icons retain their source pixels on the second frame. */
           bool expected = (*preview[entry])[y][x];
@@ -442,8 +435,8 @@ static void test_panel(void) {
   feeder_ui_t ui = {.controller = &controller};
   uint32_t now_ms = 0u; /* Simulated firmware clock in milliseconds. */
   enum {
-    SD_STATUS_VISIBLE_MS = 4999u, /* Last millisecond of the success window. */
-    SD_STATUS_EXPIRED_MS = 5000u, /* First millisecond after the window. */
+    SD_STATUS_VISIBLE_MS = 999u,  /* Last millisecond of the success window. */
+    SD_STATUS_EXPIRED_MS = 1000u, /* First millisecond after the window. */
   };
   feeder_settings_defaults(&controller);
   feeder_settings_service(&controller, now_ms);
@@ -465,11 +458,14 @@ static void test_panel(void) {
   assert(!feeder_settings_loading());
   assert(controller.status_seconds == STATUS_MESSAGE_DEFAULT_SECONDS);
 
-  /* Verify the startup message expires at exactly five seconds. */
-  assert(strcmp(status_message_text(now_ms), "SD initialised") == 0);
+  /* A successful boot restore reports the configuration load for exactly
+   * one second. Setup initialization has its own confirmation below.
+   */
+  static const char config_loaded_message[] = "Config loaded";
+  assert(strcmp(status_message_text(now_ms), config_loaded_message) == 0);
   now_ms = SD_STATUS_VISIBLE_MS;
   feeder_settings_service(&controller, now_ms);
-  assert(strcmp(status_message_text(now_ms), "SD initialised") == 0);
+  assert(strcmp(status_message_text(now_ms), config_loaded_message) == 0);
   now_ms = SD_STATUS_EXPIRED_MS;
   feeder_settings_service(&controller, now_ms);
   assert(strcmp(status_message_text(now_ms), "") == 0);
@@ -569,15 +565,15 @@ static void test_panel(void) {
   feeder_settings_service(&controller, now_ms);
   assert(writes == 1u);
   enum {
-    TEST_BACKLIGHT_OFFSET = 19u,    /* Color byte after the last filament record. */
-    TEST_VERSION_OFFSET = 3u,       /* Version byte follows MMU signature. */
-    TEST_MOTOR_ONE_OFFSET = 20u,    /* First current byte after the backlight. */
-    TEST_MOTOR_FIVE_OFFSET = 28u,   /* Fifth current byte at two bytes per feeder. */
-    TEST_MOTOR_JOG_FIELD = 1u,      /* Jog byte follows the current byte. */
-    TEST_IDLE_TIMEOUT_OFFSET = 30u, /* Timeout array follows motor records. */
-    TEST_BRIGHTNESS_OFFSET = 35u,   /* Percentage byte follows the timeout array. */
+    TEST_BACKLIGHT_OFFSET = 19u,       /* Color byte after the last filament record. */
+    TEST_VERSION_OFFSET = 3u,          /* Version byte follows MMU signature. */
+    TEST_MOTOR_ONE_OFFSET = 20u,       /* First current byte after the backlight. */
+    TEST_MOTOR_FIVE_OFFSET = 28u,      /* Fifth current byte at two bytes per feeder. */
+    TEST_MOTOR_JOG_FIELD = 1u,         /* Jog byte follows the current byte. */
+    TEST_IDLE_TIMEOUT_OFFSET = 30u,    /* Timeout array follows motor records. */
+    TEST_BRIGHTNESS_OFFSET = 35u,      /* Percentage byte follows the timeout array. */
     TEST_STATUS_DURATION_OFFSET = 36u, /* Whole seconds after brightness. */
-    TEST_SETTINGS_VERSION = 6u,     /* First version with dialog duration. */
+    TEST_SETTINGS_VERSION = 6u,        /* First version with dialog duration. */
   };
   assert(settings_sector[TEST_VERSION_OFFSET] == TEST_SETTINGS_VERSION);
   assert(settings_sector[TEST_IDLE_TIMEOUT_OFFSET] == FEEDER_IDLE_MIN_SECONDS);
@@ -877,13 +873,11 @@ int main(void) {
   /* Preview the maximum, then check that another turn holds it. Walk
    * back down to verify cancellation restores the saved brightness.
    */
-  for (uint8_t level = menu_controller.brightness; level <= FEEDER_BRIGHTNESS_MAX;
-       level += FEEDER_BRIGHTNESS_STEP) {
+  for (uint8_t level = menu_controller.brightness; level <= FEEDER_BRIGHTNESS_MAX; level += FEEDER_BRIGHTNESS_STEP) {
     feeder_ui_move(&panel_ui, true);
   }
   assert(feeder_ui_brightness(&panel_ui) == FEEDER_BRIGHTNESS_MAX);
-  for (uint8_t level = FEEDER_BRIGHTNESS_MAX; level >= FEEDER_BRIGHTNESS_MIN;
-       level -= FEEDER_BRIGHTNESS_STEP) {
+  for (uint8_t level = FEEDER_BRIGHTNESS_MAX; level >= FEEDER_BRIGHTNESS_MIN; level -= FEEDER_BRIGHTNESS_STEP) {
     feeder_ui_move(&panel_ui, false);
   }
   assert(feeder_ui_line(&panel_ui, 1u, setup_line));
@@ -891,18 +885,20 @@ int main(void) {
   assert(feeder_ui_brightness(&panel_ui) == menu_controller.brightness);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
 
-  /* The duration editor opens on the saved value. A turn previews one
-   * second and a click commits it through the normal settings save action.
+  /* With default settings, the editor opens at one second. One turn
+   * previews two seconds, and a click commits it through the settings save action.
    */
+  static const char default_duration_label[] = "1 s";
+  static const char next_duration_label[] = "2 s";
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_line(&panel_ui, 5u, setup_line));
   assert(strcmp(setup_line, "Status duration") == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
   assert(feeder_ui_line(&panel_ui, 2u, setup_line));
-  assert(strcmp(setup_line, "5 s") == 0);
+  assert(strcmp(setup_line, default_duration_label) == 0);
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_line(&panel_ui, 2u, setup_line));
-  assert(strcmp(setup_line, "6 s") == 0);
+  assert(strcmp(setup_line, next_duration_label) == 0);
   assert(menu_controller.status_seconds == STATUS_MESSAGE_DEFAULT_SECONDS);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
   assert(menu_controller.status_seconds == STATUS_MESSAGE_DEFAULT_SECONDS + 1u);

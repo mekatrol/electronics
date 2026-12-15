@@ -22,6 +22,8 @@ static const char message_check_feeder_cfg[] = "Check FEEDER.CFG";
 static const char message_sd_read_failed[] = "SD read failed";
 static const char message_sd_save_pending[] = "SD save pending";
 static const char message_sd_init_pending[] = "SD init pending";
+/* Distinguish a successful boot restore from a Setup reset. */
+static const char message_config_loaded[] = "Config loaded";
 static const char message_sd_initialised[] = "SD initialised";
 static const char message_sd_reset_failed[] = "SD reset failed";
 static const char message_sd_saved[] = "SD saved";
@@ -466,7 +468,7 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
       status_message_show(error, now_ms,
                           controller->status_seconds);
     } else if (restore(controller)) {
-      status_message_show(message_sd_initialised, now_ms,
+      status_message_show(message_config_loaded, now_ms,
                           controller->status_seconds);
     } else {
       status_message_show(message_using_defaults, now_ms,

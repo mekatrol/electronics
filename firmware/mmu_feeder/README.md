@@ -59,7 +59,7 @@ every color.
 In **Setup → Status duration**, turn the encoder to choose **1 to 60 seconds**
 in one-second steps. Press to save the displayed duration, or turn backward
 past 1 second to select **Back** and discard the preview. The default is
-**5 seconds**.
+**1 second**.
 Status messages open a bordered dialog over the current screen. Each new
 message replaces the previous one and starts a fresh timer. Press the
 encoder to dismiss the dialog immediately. Turns are ignored while it is
@@ -106,10 +106,11 @@ and version-two files load with default stepper settings. Version-three
 files retain current and jog settings and default each timeout to 20 seconds.
 Versions one through four default brightness to **25%**, matching the previous
 level. Version one defaults the color to white. Versions one through five
-default the status duration to **5 seconds**. Older files upgrade to version
+default the status duration to **1 second**. Older files upgrade to version
 six on the next save. Motor enable and motion state are never saved. The LCD shows `SD saved`
 after the card reports completion and the firmware reads back and verifies the
 written sector.
+At boot, the LCD shows `Config loaded` after restoring settings from the SD card.
 `SD init failed` indicates that the card did not initialize at boot. Edits
 still work in RAM if the card or settings file is unavailable. The firmware
 uses defaults if the record fails validation.

@@ -11,7 +11,7 @@
 enum {
   STATUS_MESSAGE_MIN_SECONDS = 1u,
   STATUS_MESSAGE_MAX_SECONDS = 60u,
-  STATUS_MESSAGE_DEFAULT_SECONDS = 5u,
+  STATUS_MESSAGE_DEFAULT_SECONDS = 1u, /* Initial dialog duration in seconds. */
 };
 
 /* Copy text for the dialog and start a fresh interval, even for repeated
