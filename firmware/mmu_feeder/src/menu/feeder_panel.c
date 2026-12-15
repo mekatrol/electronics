@@ -228,10 +228,11 @@ void feeder_panel_display(void) {
   char line[FEEDER_HOME_COLUMNS + 1u];
   const char *text = line;
   bool inverted = false;
-  /* Reserve the bottom display page for SD status. Substitute the live ADC
-   * text for the sensor screen's reading row.
+  /* Use the full display for feeder menu entries. On other screens use
+   * that page for SD status, and substitute live ADC text on the sensor
+   * screen's reading row.
    */
-  if (page == DISPLAY_PAGE_COUNT - 1u) {
+  if (page == DISPLAY_PAGE_COUNT - 1u && ui.screen != FEEDER_UI_MENU) {
     text = feeder_settings_status(ui.screen == FEEDER_UI_HOME);
   } else if (page == 2u && ui.screen == FEEDER_UI_SENSOR) {
     text = adc_line(line);

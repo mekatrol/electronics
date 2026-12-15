@@ -51,7 +51,7 @@ to return to Setup. The firmware restores the saved color at startup.
 
 Each feeder defaults to **Unloaded**, **PLA**, and **Black**. Unloading from
 the menu preserves the chosen material and color. The LCD bottom row reports
-SD loading and save status.
+SD loading and save status on screens outside the feeder menu.
 
 ### SD settings setup
 

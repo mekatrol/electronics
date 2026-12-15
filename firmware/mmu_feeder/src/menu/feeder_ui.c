@@ -15,7 +15,6 @@ enum {
   CHANNEL_SENSOR,   /* Open the sensor diagnostic view. */
   CHANNEL_STEPPER,  /* Open bench controls for the selected channel. */
   CHANNEL_BACK,     /* Return home. */
-  CHANNEL_VISIBLE_ROWS = 6u, /* Leave the bottom page for SD status. */
 };
 
 /* Setup options are ordered for navigation and index the setup labels. */
@@ -456,12 +455,10 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
    */
   const char *label;
   bool selected = false;
-  if (ui->screen == FEEDER_UI_MENU && page <= CHANNEL_VISIBLE_ROWS) {
-    /* Scroll by one row when Back is highlighted so all seven entries
-     * remain reachable on the six content pages above SD status.
-     */
-    uint8_t const first = ui->option == CHANNEL_BACK ? CHANNEL_UNLOAD : CHANNEL_LOAD;
-    uint8_t const entry = first + page - UI_FIRST_CONTENT_PAGE;
+  if (ui->screen == FEEDER_UI_MENU &&
+      page <= CHANNEL_BACK + UI_FIRST_CONTENT_PAGE) {
+    /* Translate the display page below the title to a menu option index. */
+    uint8_t const entry = page - UI_FIRST_CONTENT_PAGE;
     label = options[entry];
     selected = entry == ui->option;
   } else if (ui->screen == FEEDER_UI_SENSOR) {

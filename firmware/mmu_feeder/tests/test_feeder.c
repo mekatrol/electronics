@@ -324,9 +324,16 @@ static void test_panel(void) {
   char line[FEEDER_HOME_COLUMNS + 1u];
   feeder_ui_line(&ui, 0, line);
   assert(strcmp(line, "Feeder 5") == 0);
-  feeder_ui_move(&ui, false);
-  assert(feeder_ui_line(&ui, 6, line));
+  /* Check that the final entry is rendered before it is highlighted
+   * and that moving the highlight leaves the first entry in place.
+   */
+  assert(!feeder_ui_line(&ui, 7u, line));
   assert(strcmp(line, "Back") == 0);
+  feeder_ui_move(&ui, false);
+  assert(feeder_ui_line(&ui, 7u, line));
+  assert(strcmp(line, "Back") == 0);
+  assert(!feeder_ui_line(&ui, 1u, line));
+  assert(strcmp(line, "Load") == 0);
   feeder_ui_move(&ui, false);
   assert(feeder_ui_line(&ui, 6, line));
   assert(strcmp(line, "Stepper") == 0);
