@@ -1,8 +1,7 @@
-/* LPC1769 STEP/DIR backend for finite motor jogs and disabled-driver
- * Y signal tests. Timer 0 uses one-shot matches for finite waveforms so a
- * delayed interrupt cannot shorten a STEP pulse. Continuous scope output
- * uses periodic matches so interrupt latency does not accumulate.
- * A single socket can hold ENABLE at a time.
+/* LPC1769 STEP/DIR backend for finite motor jogs and continuous stall
+ * tests. Timer 0 uses one-shot matches to schedule each STEP edge without
+ * shortening a pulse when an interrupt is delayed. A single socket can
+ * hold ENABLE at a time and its idle timeout uses the same timer.
  */
 #include "stepper.h"
 
@@ -39,17 +38,14 @@ enum {
   TIMER_INTERRUPT_FLAGS = 0x3Fu, /* Clear all implemented match/capture flags. */
   TIMER_MATCH0_FLAG = 1u, /* IR bit for match register zero. */
   TIMER_MATCH0_ONE_SHOT = (1u << 0u) | (1u << 2u), /* Interrupt and stop. */
-  TIMER_MATCH0_PERIODIC = (1u << 0u) | (1u << 1u), /* Interrupt and reset. */
   MICROSECONDS_PER_SECOND = 1000000u, /* Convert clock hertz to ticks/us. */
-  STEP_HIGH_US = 20u, /* Visible scope pulse with time for driver sampling. */
+  STEP_HIGH_US = 20u, /* STEP high interval in microseconds, ample for driver sampling. */
   STEP_SETUP_US = 1000u, /* Allow DIR and ENABLE to settle before stepping. */
   MIN_STEP_PERIOD_US = 500u, /* Limit CPU interrupt rate to 4000 edges/sec. */
   MAX_STEP_PERIOD_US = 20000u, /* Bound the time between steps to 20 ms. */
-  MAX_BURST_US = 3000000u, /* Bound programmed move duration to three seconds. */
-  SCOPE_STEP_COUNT = 2000u, /* Rising edges in the two-second Y capture. */
-  SCOPE_PERIOD_US = 1000u, /* Nominal 1 kHz STEP repetition rate. */
-  SCOPE_HALF_PERIOD_US = SCOPE_PERIOD_US / 2u, /* Equal high and low scope times. */
   JOG_PERIOD_US = 5000u, /* 200 pulses per second for initial motion. */
+  STALL_SETTLE_US = 20000u, /* Give StealthChop time to regulate at standstill. */
+  STALL_RAMP_DIVISOR = 32u, /* Change the period by at most about 3% per pulse. */
   JOG_LIMIT_US = FEEDER_JOG_MAX * FEEDER_JOG_PULSES_PER_UNIT * JOG_PERIOD_US,
 };
 
@@ -72,10 +68,18 @@ static const stepper_pins_t pins[STEPPER_CHANNEL_COUNT] = {
  * between submission and completion. Channel count is the idle sentinel.
  */
 static volatile stepper_channel_t active = STEPPER_CHANNEL_COUNT;
-/* Socket with a panel-commanded hold, or the channel-count sentinel. */
+/* Socket with a commanded hold, or the channel-count sentinel. */
 static volatile stepper_channel_t held = STEPPER_CHANNEL_COUNT;
-/* True for the disabled-driver periodic test. Read only while active. */
-static volatile bool continuous_scope;
+/* Current STEP period in microseconds during a powered stall test, or zero
+ * for finite jogs. Timer 0 adjusts it during changes in target speed.
+ */
+static volatile uint32_t stall_period_us;
+/* Requested STEP period in microseconds. Foreground writes it and Timer 0
+ * reads it after a falling STEP edge so the current pulse keeps its width.
+ */
+static volatile uint32_t stall_target_us;
+/* Idle match delay in microseconds, captured on enable for the held socket. */
+static volatile uint32_t hold_idle_us;
 static volatile uint32_t remaining; /* Rising edges left in a finite burst. */
 static volatile uint32_t low_us; /* Delay from falling edge to next rising edge. */
 static volatile bool step_high; /* Whether the next edge must end a pulse. */
@@ -89,6 +93,15 @@ static void arm_edge(uint32_t delay_us) {
   TIMER0_TCR = TIMER_RUN;
 }
 
+/* Stop Timer 0 and discard a queued match before switching its role between
+ * step generation and idle release. Call with interrupts masked or in the ISR.
+ */
+static void cancel_match(void) {
+  TIMER0_TCR = TIMER_STOP;
+  TIMER0_IR = TIMER_MATCH0_FLAG;
+  NVIC_ICPR0 = TIMER0_IRQ;
+}
+
 /* Finish with interrupts already masked or from the Timer 0 handler.
  * The idle check also permits a fault before timer initialization.
  */
@@ -100,9 +113,7 @@ static void finish_burst(void) {
   /* Cancel any pending edge and release the driver before lowering STEP.
    * On normal completion the final falling edge has already occurred.
    */
-  TIMER0_TCR = TIMER_STOP;
-  TIMER0_IR = TIMER_MATCH0_FLAG;
-  NVIC_ICPR0 = TIMER0_IRQ;
+  cancel_match();
   /* Completed jogs retain the commanded hold. Global cancellation
    * clears that hold before finishing the waveform.
    */
@@ -111,6 +122,13 @@ static void finish_burst(void) {
   }
   gpio_write(pins[active].step, false);
   active = STEPPER_CHANNEL_COUNT;
+
+  /* Start the idle interval after the last falling edge. Cancellation
+   * clears held first, so it leaves the timer stopped.
+   */
+  if (held != STEPPER_CHANNEL_COUNT) {
+    arm_edge(hold_idle_us);
+  }
 }
 
 void stepper_initialize(void) {
@@ -139,19 +157,17 @@ void stepper_initialize(void) {
   NVIC_ISER0 = TIMER0_IRQ;
 }
 
-/* Signal tests use an inactive ENABLE. Powered jogs must match the
- * socket whose ENABLE the panel already owns.
+/* Both bench move types require an existing hold on the selected socket.
+ * Finite jogs count pulses; continuous stall tests run until cancelled.
  */
 static bool start_waveform(stepper_channel_t channel, bool dir_high,
-                           uint32_t count, uint32_t period_us, bool powered,
-                           bool continuous) {
-  uint32_t const limit_us = powered ? JOG_LIMIT_US : MAX_BURST_US;
+                           uint32_t count, uint32_t period_us, bool continuous) {
   /* Check the channel before indexing pins. Divide the time
    * budget by the validated period so a large count cannot overflow it.
    */
   if ((uint32_t)channel >= STEPPER_CHANNEL_COUNT ||
       period_us < MIN_STEP_PERIOD_US || period_us > MAX_STEP_PERIOD_US ||
-      (!continuous && (count == 0u || count > limit_us / period_us))) {
+      (!continuous && (count == 0u || count > JOG_LIMIT_US / period_us))) {
     return false;
   }
 
@@ -161,53 +177,26 @@ static bool start_waveform(stepper_channel_t channel, bool dir_high,
   uint32_t interrupt_mask;
   __asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(interrupt_mask) :: "memory");
   bool const accepted = active == STEPPER_CHANNEL_COUNT &&
-                        held == (powered ? channel : STEPPER_CHANNEL_COUNT) && !hal_fault_latched();
+                        held == channel && !hal_fault_latched();
   if (accepted) {
-    /* Prepare electrical direction and driver state before the setup delay.
-     * A signal-only burst holds this socket's enable inactive throughout.
+    /* Replace the idle deadline with the first edge. Clear a queued idle
+     * match so it cannot be mistaken for the first step interrupt.
      */
+    cancel_match();
     gpio_write(pins[channel].dir, dir_high);
-    gpio_write(pins[channel].enable, !powered);
-    continuous_scope = continuous;
+    stall_period_us = continuous ? period_us : 0u;
+    stall_target_us = stall_period_us;
     remaining = count;
     low_us = period_us - STEP_HIGH_US;
     step_high = false;
     active = channel;
-    /* For pulses, allow DIR and ENABLE to settle before the first edge.
-     * Scope output holds ENABLE inactive and uses equal half-periods.
+    /* Allow DIR to settle before the first edge. The stall test also needs
+     * energized standstill time for StealthChop to establish current.
      */
-    TIMER0_MCR = continuous ? TIMER_MATCH0_PERIODIC : TIMER_MATCH0_ONE_SHOT;
-    arm_edge(continuous ? SCOPE_HALF_PERIOD_US : STEP_SETUP_US);
+    arm_edge(continuous ? STALL_SETTLE_US : STEP_SETUP_US);
   }
   __asm volatile("msr primask, %0" :: "r"(interrupt_mask) : "memory");
   return accepted;
-}
-
-bool stepper_start_scope_y(bool dir_high) {
-  /* Retain a finite train for the UART bench command. */
-  return start_waveform(STEPPER_Y, dir_high, SCOPE_STEP_COUNT, SCOPE_PERIOD_US,
-                        false, false);
-}
-
-bool stepper_start_continuous_scope_y(bool dir_high) {
-  /* Only the LCD scope mode can request an unlimited, disabled-driver test.
-   * The edge count is unused when continuous is true.
-   */
-  return start_waveform(STEPPER_Y, dir_high, 0u, SCOPE_PERIOD_US, false, true);
-}
-
-bool stepper_continuous_scope_y_running(void) {
-  /* An idle timer may retain the last request's mode. Check both fields.
-   * This is a foreground query and only the continuous request sets the mode.
-   */
-  return active == STEPPER_Y && continuous_scope;
-}
-
-void stepper_stop_continuous_scope_y(void) {
-  /* Leaving the LCD scope screen must only cancel its continuous train. */
-  if (stepper_continuous_scope_y_running()) {
-    stepper_stop();
-  }
 }
 
 bool stepper_bench_enabled(stepper_channel_t channel) {
@@ -220,22 +209,30 @@ bool stepper_bench_running(stepper_channel_t channel) {
   return stepper_bench_enabled(channel) && active == channel;
 }
 
-bool stepper_bench_enable(stepper_channel_t channel) {
+bool stepper_bench_enable(stepper_channel_t channel, uint8_t idle_seconds) {
   /* The caller verifies current first. Reject an unqualified socket and
    * keep an existing waveform or hold under its original owner.
    */
-  if (!tmc2209_supported(channel) || hal_fault_latched() ||
+  if (idle_seconds < FEEDER_IDLE_MIN_SECONDS || idle_seconds > FEEDER_IDLE_MAX_SECONDS ||
+      !tmc2209_supported(channel) || hal_fault_latched() ||
       active != STEPPER_CHANNEL_COUNT || held != STEPPER_CHANNEL_COUNT) {
     return false;
   }
-  /* The populated socket uses active-low ENABLE. */
+  /* The TMC2209 modules use active-low ENABLE. Publish the hold and
+   * arm its first idle interval together before the timer can interrupt.
+   */
+  uint32_t interrupt_mask;
+  __asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(interrupt_mask) :: "memory");
+  hold_idle_us = (uint32_t)idle_seconds * MICROSECONDS_PER_SECOND;
   gpio_write(pins[channel].enable, false);
   held = channel;
+  arm_edge(hold_idle_us);
+  __asm volatile("msr primask, %0" :: "r"(interrupt_mask) : "memory");
   return true;
 }
 
 void stepper_bench_disable(stepper_channel_t channel) {
-  /* Leave independent signal tests alone if this feeder holds no driver. */
+  /* Release only the hold or move owned by the requested socket. */
   if (stepper_bench_enabled(channel)) {
     stepper_stop();
   }
@@ -245,7 +242,32 @@ bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulse
   /* Bound the jog before arming the timer. Every count is a STEP rising
    * edge regardless of the driver's input microstepping.
    */
-  return start_waveform(channel, dir_high, pulses, JOG_PERIOD_US, true, false);
+  return start_waveform(channel, dir_high, pulses, JOG_PERIOD_US, false);
+}
+
+bool stepper_start_stall_test(stepper_channel_t channel) {
+  /* Start directly at the low default rate. DIR low fixes the direction
+   * and the existing hold gates all pulses.
+   */
+  return start_waveform(channel, false, 0u,
+                        MICROSECONDS_PER_SECOND / STEPPER_STALL_DEFAULT_PPS, true);
+}
+
+void stepper_stall_set_speed(stepper_channel_t channel, uint16_t pulses_per_second) {
+  /* Command only an active powered stall waveform. A stale request after
+   * Stop cannot start the timer or change a finite jog.
+   */
+  if (stepper_bench_running(channel) && stall_period_us != 0u &&
+      pulses_per_second >= STEPPER_STALL_MIN_PPS &&
+      pulses_per_second <= STEPPER_STALL_MAX_PPS) {
+    stall_target_us = MICROSECONDS_PER_SECOND / pulses_per_second;
+  }
+}
+
+bool stepper_stall_at_speed(stepper_channel_t channel) {
+  /* Compare the commanded period with the one applied by the timer. */
+  return stepper_bench_running(channel) && stall_period_us != 0u &&
+         stall_period_us == stall_target_us;
 }
 
 void stepper_stop(void) {
@@ -260,6 +282,7 @@ void stepper_stop(void) {
    * holding at rest, explicitly release that socket before clearing held.
    */
   if (held != STEPPER_CHANNEL_COUNT && held != active) {
+    cancel_match();
     gpio_write(pins[held].enable, true);
   }
   held = STEPPER_CHANNEL_COUNT;
@@ -268,7 +291,7 @@ void stepper_stop(void) {
 }
 
 void TIMER0_IRQHandler(void) {
-  /* Only a match for an active burst can change a pin. Acknowledge it
+  /* A match advances a waveform or expires an idle hold. Acknowledge it
    * before rearming and drain the peripheral write before exception return.
    */
   if ((TIMER0_IR & TIMER_MATCH0_FLAG) == 0u) {
@@ -277,6 +300,13 @@ void TIMER0_IRQHandler(void) {
   TIMER0_IR = TIMER_MATCH0_FLAG;
   __asm volatile("dsb" ::: "memory");
   if (active == STEPPER_CHANNEL_COUNT) {
+    /* An idle match has already stopped the counter in hardware. Set
+     * active-low ENABLE high and clear the hold the menu reports.
+     */
+    if (held != STEPPER_CHANNEL_COUNT) {
+      gpio_write(pins[held].enable, true);
+      held = STEPPER_CHANNEL_COUNT;
+    }
     return;
   }
 
@@ -284,10 +314,26 @@ void TIMER0_IRQHandler(void) {
   step_high = !step_high;
   gpio_write(pins[active].step, step_high);
 
-  /* Periodic scope matches are already armed by hardware. Only finite
-   * waveforms need to schedule the next high or low interval in software.
+  /* Keep STEP high time fixed. On each falling edge ease the period toward
+   * the encoder-selected target in either direction, snapping to it once
+   * within one increment so all later pulses have a stable period.
    */
-  if (continuous_scope) {
+  if (stall_period_us != 0u) {
+    if (step_high) {
+      arm_edge(STEP_HIGH_US);
+    } else {
+      uint32_t const period = stall_period_us;
+      uint32_t const target = stall_target_us;
+      uint32_t const increment = period / STALL_RAMP_DIVISOR;
+      if (target + increment < period) {
+        stall_period_us = period - increment;
+      } else if (target > period + increment) {
+        stall_period_us = period + increment;
+      } else {
+        stall_period_us = target;
+      }
+      arm_edge(stall_period_us - STEP_HIGH_US);
+    }
     return;
   }
 

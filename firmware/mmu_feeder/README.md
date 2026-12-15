@@ -46,7 +46,7 @@ to return to Setup. The firmware restores the saved color at startup.
   screen. They do not move motors or verify filament presence.
 - **Material type** and **Material color** open a value picker. Turn the wheel
   to cycle through values and press to save the selected value.
-- **Stepper** opens the selected feeder’s enable, current and jog controls.
+- **Stepper** opens the selected feeder’s enable, current, jog and idle timeout controls.
 - **Back** returns home.
 
 Each feeder defaults to **Unloaded**, **PLA**, and **Black**. Unloading from
@@ -61,8 +61,9 @@ Feeder 5 and select **Initialise SD card**. Turn the wheel from **Cancel** to
 **Reset and save**, then press to create a missing `FEEDER.CFG` or reset an
 existing settings record to **Unloaded**, **PLA**, and **Black** for all five
 feeders, a **Blue** backlight, and each stepper’s defaults of **16/32**
-current and **100** jog pulses. The reset saves Blue to the card so it is
-restored on the next boot. The card keeps its format and other files.
+current, **100** jog pulses and a **20-second** idle timeout. The reset saves
+Blue to the card so it is restored on the next boot. The card keeps its
+format and other files.
 Confirming the reset returns to Home. Wait for `SD initialised` before
 removing power. The message appears only on Home for five seconds after
 settings load successfully at boot or an SD settings reset completes.
@@ -73,9 +74,10 @@ Power down before removing or inserting the card. The firmware starts the
 onboard card in SPI mode at 400 kHz and switches to 15 MHz after initialization.
 Load, Unload, and committed editor changes queue a save of all five feeders’
 filament and stepper settings and the backlight color. Existing version-one
-and version-two files load with default stepper settings and are upgraded on
-the next save. Version one also defaults the backlight to white. Motor
-enable and motion state are never saved. The LCD shows `SD saved`
+and version-two files load with default stepper settings. Version-three
+files retain current and jog settings and default each timeout to 20 seconds.
+Older files upgrade on the next save. Version one defaults the backlight
+to white. Motor enable and motion state are never saved. The LCD shows `SD saved`
 after the card reports completion and the firmware reads back and verifies the
 written sector.
 `SD init failed` indicates that the card did not initialize at boot. Edits
@@ -249,50 +251,29 @@ FAT32 SD card, then follow the SKR update procedure. Verify the pin map and rese
 
 Timer 0 generates STEP edges in interrupts while the foreground continues
 servicing the LCD, encoder and other devices. The backend maps all five driver
-sockets and accepts one waveform at a time. A completed jog leaves STEP low
-and keeps the driver engaged. Disabling a jog returns STEP low and releases
-the driver. Driver ENABLE is assumed active low.
+sockets and accepts one waveform at a time. An enabled driver releases
+automatically after its configured idle timeout (20 seconds by default),
+measured from enable or the final falling STEP edge of the last powered move. The timeout runs in the stepper
+backend and applies to every powered move through it. Disabling a jog
+returns STEP low and releases the driver immediately. Driver ENABLE is
+assumed active low.
 TODO: verify on hardware, including the levels while the bootloader or reset
 controls the pins. [SKR 1.4 pin reference](https://github.com/MarlinFirmware/Marlin/blob/bugfix-2.1.x/Marlin/src/pins/lpc1768/pins_BTT_SKR_V1_4.h)
 [NXP LPC1769 timer reference](https://media.digikey.com/pdf/Data%20Sheets/NXP%20PDFs/LPC176x%2C5x_UM.pdf#page=501)
 
-For the initial scope run, keep motor power isolated and leave the X motor
-plugged in. Use the Y driver socket logic pins with a common ground.
-Probe STEP at P0.19, DIR at P0.20, and ENABLE at P2.8. On the Mini 12864,
-open **Feeder 2 → Stepper → Y scope test**. Click **DIR low** or **DIR high**
-to choose the direction level while stopped. Select **Start** to run Y STEP continuously.
-The same row shows **Stop (running)** while the signal is active. Click it
-again to stop, or select **Back** to stop and return to the Stepper menu.
-
-A finite version of the signal test is available on UART0 at 115200 8N1 with a 3.3 V logic
-adapter. Send a single character.
-
-| Command | Action |
-| --- | --- |
-| `y` / `Y` | Send 2,000 Y STEP pulses at nominal 1 kHz with DIR low / high. All driver enables stay at the expected inactive level. |
-| `!` | Cancel the current burst. |
-| `x` / `X` | Return a rejection reply. Powered X control is on the LCD. |
-
-The scheduler handles one byte per communication pass and replies `+` for an
-accepted command or `-` for a rejected start. Other bytes echo as before. An
-accepted start produces no additional reply when it finishes.
-
-The LCD scope signal is nominally a 1 kHz square wave with 500 µs high and
-500 µs low. Timer 0 schedules a match every 500 µs and the interrupt toggles
-Y STEP. Individual edges can still shift briefly with interrupt latency.
-The finite UART train uses a 1 ms setup interval and 20 µs high, 980 µs low.
-See [BENCH_TESTS.md](BENCH_TESTS.md#stepper-signal-and-motion-checks) for
-the capture procedure.
+On UART0 at 115200 8N1, send `!` to stop and disable the active motor.
+The firmware replies `+` once the stop is processed. Legacy `x` and `X`
+commands reply `-` and other bytes echo. Use a 3.3 V logic adapter.
 
 ### Per-feeder stepper controls
 
 Open **Feeder 1–5 → Stepper** on the Mini 12864. The feeders correspond to
 SKR sockets **X, Y, Z, E0, E1** in that order. All start disabled. Powered
-operation currently uses the owner-identified BIGTREETECH TMC2209 V1.2 in
-Feeder 1 (X). The other four menus allow settings edits and show
-**Driver unverified**. TODO: verify on hardware the driver modules, UART
-jumpers, ENABLE polarity and current limits on those sockets before
-qualifying them for powered operation. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
+operation is available on all five sockets with the matching TMC2209
+modules reported by the owner. **Enable** and **Stall Detect** verify the
+selected driver's UART configuration before asserting ENABLE. TODO: verify
+on hardware the UART jumpers, ENABLE polarity and current limit for each
+socket. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
 
 - **Max current** sets the run and hold limit as a fraction of the carrier’s
   VREF-defined full-scale current. The range is **0/32–32/32**, with
@@ -306,8 +287,8 @@ qualifying them for powered operation. [SKR driver configuration](https://global
   full step (1/8 microstepping). Mechanical travel also depends on the motor
   and drive mechanism.
 - **Enable** programs the saved current and reapplies 1/8 microstepping over
-  the driver UART. Firmware also programs this resolution at boot with the
-  driver disabled. The board expects UART node 0 (MS1 and MS2 low) with the
+  the driver UART. Firmware also programs this resolution on X at boot with
+  the driver disabled. The board expects UART node 0 (MS1 and MS2 low) with the
   socket’s UART jumper installed. The driver engages after the accepted-write
   counter confirms all three register writes. **Driver UART error** leaves
   the motor disabled.
@@ -315,7 +296,36 @@ qualifying them for powered operation. [SKR driver configuration](https://global
 - **Jog DIR low** and **Jog DIR high** move an enabled motor in opposite
   directions at a nominal 200 pulses/s. A 2,000-pulse jog takes about ten
   seconds. **Disable**, **Stop + disable**, and **Back** cancel motion and
-  release the driver.
+  release the driver. After an idle release, select **Enable** before jogging
+  again.
+- **Idle timeout (s)** sets the selected feeder’s hold time from **1 to 120**
+  seconds in one-second increments. Press to edit, turn the knob, then press
+  to save to SD. Open the editor with the motor stopped. Editing releases an
+  enabled motor so the next **Enable** uses the saved timeout.
+
+- **SG threshold** sets the automatic stop point for **Stall Detect**.
+  Press to edit, turn to choose **Off** or an even raw value from 0 to 510,
+  then press to apply it for subsequent tests on any socket until the
+  controller restarts. The default is **20**.
+- **Stall Detect** is available on **Feeder 1–5**. Opening the screen
+  automatically applies the saved **Max current**, enables the driver and
+  starts continuous rotation at 200 STEP pulses/s with electrical DIR low.
+  With 1,600 pulses per revolution, that is 1/8 revolution per second.
+  Turn the encoder during the test to adjust the displayed speed in
+  100-pulse/s increments from 100 to 1,600 STEP pulses/s. Press the encoder
+  once to stop, disable the motor and return to **Stepper**. A zero
+  current setting prevents motion, and a driver UART error stops the test.
+  The idle timeout applies when holding at rest and does not end this run.
+- **SG load** is the latest raw StallGuard4 reading at the selected speed.
+  **SG min** is the lowest reading sampled at that speed. Both readings
+  restart after each speed change settles. Lower values mean less torque
+  headroom. StallGuard readings can vary at low speed. The driver uses
+  StealthChop with CoolStep current scaling disabled. These are volatile driver settings and persist until the driver
+  resets or is reconfigured. When a valid reading at settled speed is at
+  or below **SG threshold**, the firmware stops STEP, disables the motor and
+  keeps the triggering value visible. Press to exit. Use a secured motor and
+  a guarded means of increasing load. TODO: verify on hardware the test speed and the repeatability of
+  the load readings. [TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf#page=58)
 
 Before applying motor power, verify the socket signals with the motor
 disconnected, and set the carrier’s reference for the motor’s current

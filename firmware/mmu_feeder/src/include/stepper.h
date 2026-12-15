@@ -1,4 +1,4 @@
-/* Foreground interface for asynchronous STEP/DIR moves and scope tests. The timer
+/* Foreground interface for asynchronous STEP/DIR jogs and stall tests. The timer
  * interrupt owns pulse generation so callers can return to other work.
  */
 #ifndef STEPPER_H
@@ -20,34 +20,46 @@ typedef enum {
 /* Initialize safe pin levels and the idle timer before enabling interrupts. */
 void stepper_initialize(void);
 
-/* Submit the fixed Y oscilloscope train with the driver held disabled.
- * Returns false if the timer is in use or the board fault is latched.
- */
-bool stepper_start_scope_y(bool dir_high);
-
-/* Run the fixed Y scope waveform until stopped, with ENABLE inactive. */
-bool stepper_start_continuous_scope_y(bool dir_high);
-
-/* Report whether the continuous Y scope request currently owns the timer. */
-bool stepper_continuous_scope_y_running(void);
-
-/* Cancel only the continuous Y scope request, if active. */
-void stepper_stop_continuous_scope_y(void);
-
 /* Report the commanded hold and whether this socket is emitting jog pulses. */
 bool stepper_bench_enabled(stepper_channel_t channel);
 bool stepper_bench_running(stepper_channel_t channel);
 
 /* Claim one supported socket after verifying its current over driver UART.
- * Disable cancels that socket's jog and releases the hold.
+ * The hold expires after idle_seconds at rest, starting at enable or the
+ * end of the last move. Pass a whole-second value in the feeder settings
+ * range. Disable cancels that socket's jog and releases the hold.
  */
-bool stepper_bench_enable(stepper_channel_t channel);
+bool stepper_bench_enable(stepper_channel_t channel, uint8_t idle_seconds);
 void stepper_bench_disable(stepper_channel_t channel);
 
 /* Emit a finite jog of up to 2000 STEP pulses at 200 pulses/s. The driver
- * remains enabled on completion. Direction is the electrical DIR level.
+ * stays enabled for the idle timeout after completion. Direction is the
+ * electrical DIR level.
  */
 bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulses);
+
+/* Stall-test speed settings are in STEP pulses per second. The default is
+ * 1/8 rev/s on the bench motor with 1600 STEP pulses per revolution.
+ */
+enum {
+  STEPPER_STALL_MIN_PPS = 100u, /* Slowest selectable speed, 1/16 rev/s on the bench motor. */
+  STEPPER_STALL_DEFAULT_PPS = 200u, /* Start at the existing low-speed jog rate. */
+  STEPPER_STALL_MAX_PPS = 1600u, /* Cap at the previous diagnostic speed. */
+  STEPPER_STALL_INCREMENT_PPS = 100u, /* One detent changes speed by 1/16 rev/s. */
+};
+
+/* Rotate an enabled socket with DIR low at the default speed until
+ * disabled. Timer 0 keeps the test running through live rate changes.
+ */
+bool stepper_start_stall_test(stepper_channel_t channel);
+
+/* Set the live target for an active stall test in STEP pulses per second.
+ * Timer 0 approaches the target at pulse boundaries.
+ */
+void stepper_stall_set_speed(stepper_channel_t channel, uint16_t pulses_per_second);
+
+/* Report whether this stall test has reached the requested STEP period. */
+bool stepper_stall_at_speed(stepper_channel_t channel);
 
 /* Cancel the active burst, pending driver configuration and any hold. Call
  * from the foreground or the board fault handler.

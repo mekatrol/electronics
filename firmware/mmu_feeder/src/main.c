@@ -46,39 +46,30 @@ static feeder_controller_t feeder;
  */
 static void service_control(void) { temperature_service(); }
 
-/* UART bench commands and reply bytes use ASCII. The Y train lasts about
- * two seconds for scope capture. The LCD owns powered feeder movement.
- */
+/* UART stop and reply bytes use ASCII. The LCD starts powered movement. */
 enum {
-  UART_SCOPE_Y_LOW = 'y', /* Scope train with DIR low. */
-  UART_SCOPE_Y_HIGH = 'Y', /* Scope train with DIR high. */
   UART_JOG_X_LOW = 'x', /* Legacy X command, rejected on UART. */
   UART_JOG_X_HIGH = 'X', /* Legacy X command, rejected on UART. */
-  UART_STOP_STEPPER = '!', /* Cancel either type of burst. */
-  UART_STEPPER_ACCEPTED = '+', /* Start accepted or stop processed. */
-  UART_STEPPER_REJECTED = '-', /* Start rejected, no change to active burst. */
+  UART_STOP_STEPPER = '!', /* Cancel an active jog, stall test, or hold. */
+  UART_STEPPER_ACCEPTED = '+', /* Stop processed. */
+  UART_STEPPER_REJECTED = '-', /* Legacy serial start rejected. */
 };
 
 static void service_communication(void) {
   uint8_t value;
 
-  /* Advance UART and dispatch at most one received byte per pass. A start
-   * arms the timer and returns while LCD and encoder services keep running.
+  /* Advance UART and dispatch at most one received byte per pass so
+   * communication cannot monopolize the foreground scheduler.
    */
   uart_service();
   if (!uart_read_byte(&value)) {
     return;
   }
 
-  /* UART scope commands exercise Y signals. Preserve the rejection reply
-   * for legacy X commands so serial input cannot enable X.
+  /* Keep serial stop and the rejection reply for legacy starts. Other
+   * bytes continue to serve as a communication loopback.
    */
   switch (value) {
-  case UART_SCOPE_Y_LOW:
-  case UART_SCOPE_Y_HIGH:
-    value = stepper_start_scope_y(value == UART_SCOPE_Y_HIGH)
-                ? UART_STEPPER_ACCEPTED : UART_STEPPER_REJECTED;
-    break;
   case UART_JOG_X_LOW:
   case UART_JOG_X_HIGH:
     value = UART_STEPPER_REJECTED;

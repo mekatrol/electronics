@@ -11,6 +11,7 @@
 
 #include "encoder.h"
 #include "feeder_ui.h"
+#include "stepper.h"
 #include "feeder_settings.h"
 #include "sd_card.h"
 #include "feeder_menu.h"
@@ -283,6 +284,7 @@ static void test_panel(void) {
     assert(controller.filament[i].color == FEEDER_COLOR_BLACK);
     assert(controller.stepper[i].current == FEEDER_CURRENT_DEFAULT);
     assert(controller.stepper[i].jog == FEEDER_JOG_MIN);
+    assert(controller.stepper[i].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS);
   }
 
   /* Allow the legacy file to load and verify that it supplies spool data
@@ -373,7 +375,7 @@ static void test_panel(void) {
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui));
 
-  /* Save the edited values and confirm the record upgrades to version three.
+  /* Save the edited values and confirm the record upgrades to version four.
    * Repeated service while busy must avoid duplicate writes.
    */
   controller.backlight = FEEDER_BACKLIGHT_CYAN;
@@ -381,6 +383,8 @@ static void test_panel(void) {
   controller.stepper[0].current = FEEDER_CURRENT_MIN;
   controller.stepper[4].current = FEEDER_CURRENT_MAX;
   controller.stepper[4].jog = FEEDER_JOG_MAX;
+  controller.stepper[0].idle_seconds = FEEDER_IDLE_MIN_SECONDS;
+  controller.stepper[4].idle_seconds = FEEDER_IDLE_MAX_SECONDS;
   feeder_settings_changed();
   feeder_settings_service(&controller, now_ms);
   assert(writes == 1u);
@@ -390,8 +394,12 @@ static void test_panel(void) {
     TEST_MOTOR_ONE_OFFSET = 20u, /* First current byte after the backlight. */
     TEST_MOTOR_FIVE_OFFSET = 28u, /* Fifth current byte at two bytes per feeder. */
     TEST_MOTOR_JOG_FIELD = 1u, /* Jog byte follows the current byte. */
+    TEST_IDLE_TIMEOUT_OFFSET = 30u, /* Timeout array follows motor records. */
+    TEST_SETTINGS_VERSION = 4u, /* First version with per-feeder timeouts. */
   };
-  assert(settings_sector[TEST_VERSION_OFFSET] == 3u);
+  assert(settings_sector[TEST_VERSION_OFFSET] == TEST_SETTINGS_VERSION);
+  assert(settings_sector[TEST_IDLE_TIMEOUT_OFFSET] == FEEDER_IDLE_MIN_SECONDS);
+  assert(settings_sector[TEST_IDLE_TIMEOUT_OFFSET + 4u] == FEEDER_IDLE_MAX_SECONDS);
   assert(settings_sector[TEST_MOTOR_ONE_OFFSET] == FEEDER_CURRENT_MIN);
   assert(settings_sector[TEST_MOTOR_ONE_OFFSET + TEST_MOTOR_JOG_FIELD] == FEEDER_JOG_MIN);
   assert(settings_sector[TEST_MOTOR_FIVE_OFFSET] == FEEDER_CURRENT_MAX);
@@ -523,6 +531,8 @@ static void test_panel(void) {
   assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_BLUE);
   assert(controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
   assert(controller.stepper[4].jog == FEEDER_JOG_MIN);
+  assert(controller.stepper[4].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS);
+  assert(settings_sector[TEST_IDLE_TIMEOUT_OFFSET + 4u] == FEEDER_IDLE_DEFAULT_SECONDS);
   assert(settings_sector[TEST_MOTOR_FIVE_OFFSET] == FEEDER_CURRENT_DEFAULT);
   assert(settings_sector[TEST_MOTOR_FIVE_OFFSET + TEST_MOTOR_JOG_FIELD] == FEEDER_JOG_MIN);
 
@@ -787,33 +797,149 @@ int main(void) {
   assert(feeder_ui_line(&panel_ui, 6u, setup_line));
   assert(strcmp(setup_line, "Stop + disable") == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
+  /* Scroll to the timeout. Opening the editor at rest releases the hold
+   * so the next Enable uses the saved value. A detent adds one second.
+   */
+  panel_ui.stepper_running = false;
+  panel_ui.stepper_enabled = true;
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_line(&panel_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "Idle timeout (s) 20") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
+  panel_ui.stepper_enabled = false;
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_line(&panel_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "Idle timeout (s) 21") == 0);
+  assert(menu_controller.stepper[4].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
+  assert(menu_controller.stepper[4].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS + 1u);
+  assert(menu_controller.stepper[0].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS);
+  /* Restore the actual qualification status of E1 after the simulated
+   * enabled-driver tests. With no diagnostic row the next turn wraps to Back.
+   */
+  panel_ui.stepper_supported = false;
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
   assert(panel_ui.screen == FEEDER_UI_MENU && panel_ui.channel == 4u);
-  /* The relocated Y-only diagnostic retains direction selection and
-   * cancellation when leaving the scope screen.
+
+  /* A supported socket opens Stall Detect and requests automatic enable.
+   * Verify the waiting state, raw zero, and stop request from the live screen.
    */
-  feeder_ui_t scope_ui = {.controller = &menu_controller, .channel = 1u};
-  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_NO_CHANGE);
-  feeder_ui_move(&scope_ui, false);
-  feeder_ui_move(&scope_ui, false);
-  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_NO_CHANGE);
-  feeder_ui_move(&scope_ui, false);
-  assert(feeder_ui_line(&scope_ui, 6u, setup_line));
-  assert(strcmp(setup_line, "Y scope test") == 0);
-  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_STEPPER_DISABLE);
-  assert(scope_ui.screen == FEEDER_UI_SCOPE_Y);
-  feeder_ui_move(&scope_ui, true);
-  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_NO_CHANGE);
-  feeder_ui_move(&scope_ui, true);
-  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_SCOPE_Y_HIGH);
-  scope_ui.scope_running = true;
-  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_SCOPE_STOP);
-  feeder_ui_move(&scope_ui, true);
-  assert(feeder_ui_press(&scope_ui) == FEEDER_UI_SCOPE_STOP);
-  assert(scope_ui.screen == FEEDER_UI_STEPPER);
-  assert(feeder_ui_line(&scope_ui, 6u, setup_line));
-  assert(strcmp(setup_line, "Y scope test") == 0);
+  feeder_ui_t stall_ui = {
+      .controller = &menu_controller, .screen = FEEDER_UI_STEPPER, .stepper_supported = true,
+      .stall_threshold = FEEDER_UI_STALL_THRESHOLD_DEFAULT,
+  };
+  /* Off and raw zero must be distinct. Edit a finite threshold and check
+   * that the preview is applied only when the operator presses to save.
+   */
+  feeder_ui_move(&stall_ui, false);
+  assert(feeder_ui_line(&stall_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "SG threshold 20") == 0);
+  /* At the default, the exact threshold trips and the next raw value above
+   * it does not. Turning down to Off disables the stop for all samples.
+   */
+  assert(!feeder_ui_stall_sample(&stall_ui, 22u));
+  assert(feeder_ui_stall_sample(&stall_ui, 20u));
+  assert(feeder_ui_press(&stall_ui) == FEEDER_UI_NO_CHANGE);
+  for (uint16_t detents = FEEDER_UI_STALL_THRESHOLD_DEFAULT; detents > 0u; --detents) {
+    feeder_ui_move(&stall_ui, false);
+  }
+  assert(feeder_ui_line(&stall_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "SG threshold Off") == 0);
+  assert(feeder_ui_press(&stall_ui) == FEEDER_UI_NO_CHANGE);
+  assert(!feeder_ui_stall_sample(&stall_ui, 0u));
+  assert(feeder_ui_press(&stall_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_move(&stall_ui, true);
+  assert(feeder_ui_line(&stall_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "SG threshold 0") == 0);
+  feeder_ui_move(&stall_ui, true);
+  feeder_ui_move(&stall_ui, true);
+  assert(feeder_ui_line(&stall_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "SG threshold 4") == 0);
+  assert(!feeder_ui_stall_sample(&stall_ui, 0u));
+  assert(feeder_ui_press(&stall_ui) == FEEDER_UI_NO_CHANGE);
+
+  feeder_ui_move(&stall_ui, false);
+  assert(feeder_ui_line(&stall_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "Stall Detect") == 0);
+  assert(feeder_ui_press(&stall_ui) == FEEDER_UI_STALL_START);
+  assert(stall_ui.screen == FEEDER_UI_STALL_TEST);
+  stall_ui.stepper_running = true;
+  assert(!feeder_ui_line(&stall_ui, 1u, setup_line));
+  assert(strcmp(setup_line, "Waiting for load") == 0);
+  stall_ui.stall_sample_valid = true;
+  stall_ui.stall_load = 248u;
+  assert(!feeder_ui_line(&stall_ui, 1u, setup_line));
+  assert(strcmp(setup_line, "SG load 248") == 0);
+  assert(!feeder_ui_line(&stall_ui, 2u, setup_line));
+  assert(strcmp(setup_line, "SG min 0") == 0);
+
+  /* Verify live speed adjustment invalidates measurements from the old
+   * speed and clamps at both endpoints without changing the exit action.
+   */
+  assert(!feeder_ui_line(&stall_ui, 3u, setup_line));
+  assert(strcmp(setup_line, "Speed 200 steps/s") == 0);
+  feeder_ui_move(&stall_ui, true);
+  assert(!stall_ui.stall_sample_valid);
+  assert(!feeder_ui_line(&stall_ui, 3u, setup_line));
+  assert(strcmp(setup_line, "Speed 300 steps/s") == 0);
+  for (uint16_t speed = stall_ui.stall_speed; speed < STEPPER_STALL_MAX_PPS;
+       speed += STEPPER_STALL_INCREMENT_PPS) {
+    feeder_ui_move(&stall_ui, true);
+  }
+  feeder_ui_move(&stall_ui, true);
+  assert(stall_ui.stall_speed == STEPPER_STALL_MAX_PPS);
+  for (uint16_t speed = STEPPER_STALL_MAX_PPS; speed > STEPPER_STALL_MIN_PPS;
+       speed -= STEPPER_STALL_INCREMENT_PPS) {
+    feeder_ui_move(&stall_ui, false);
+  }
+  feeder_ui_move(&stall_ui, false);
+  assert(stall_ui.stall_speed == STEPPER_STALL_MIN_PPS);
+
+  /* Samples above the threshold allow rotation. Equal and lower samples
+   * request a stop. The stopped screen retains the trigger and the minimum.
+   */
+  assert(!feeder_ui_stall_sample(&stall_ui, 6u));
+  assert(feeder_ui_stall_sample(&stall_ui, 4u));
+  stall_ui.stepper_running = false;
+  assert(!feeder_ui_line(&stall_ui, 1u, setup_line));
+  assert(strcmp(setup_line, "SG load 4") == 0);
+  assert(!feeder_ui_line(&stall_ui, 4u, setup_line));
+  assert(strcmp(setup_line, "Threshold reached") == 0);
+  assert(!feeder_ui_line(&stall_ui, 6u, setup_line));
+  assert(strcmp(setup_line, "SG threshold 4") == 0);
+  assert(feeder_ui_stall_sample(&stall_ui, 2u));
+  assert(feeder_ui_press(&stall_ui) == FEEDER_UI_STEPPER_DISABLE);
+  assert(stall_ui.screen == FEEDER_UI_STEPPER);
+
+  /* Re-entry drops the previous minimum. Exiting while UART setup is
+   * pending requests the same stop so it cannot enable a departed screen.
+   */
+  assert(feeder_ui_press(&stall_ui) == FEEDER_UI_STALL_START);
+  assert(!stall_ui.stall_sample_valid);
+  assert(!stall_ui.stall_tripped);
+  assert(stall_ui.stall_speed == STEPPER_STALL_DEFAULT_PPS);
+  stall_ui.stepper_configuring = true;
+  assert(feeder_ui_press(&stall_ui) == FEEDER_UI_STEPPER_DISABLE);
+  /* Each UART-mapped socket exposes the powered test and retains the
+   * selected channel in its request. All five use the same menu order.
+   */
+  for (uint8_t channel = 0u; channel < FEEDER_CHANNEL_COUNT; ++channel) {
+    feeder_ui_t socket_ui = {
+        .controller = &menu_controller,
+        .screen = FEEDER_UI_STEPPER,
+        .channel = channel,
+        .stepper_supported = true,
+    };
+    feeder_ui_move(&socket_ui, false);
+    feeder_ui_move(&socket_ui, false);
+    assert(feeder_ui_line(&socket_ui, 6u, setup_line));
+    assert(strcmp(setup_line, "Stall Detect") == 0);
+    assert(feeder_ui_press(&socket_ui) == FEEDER_UI_STALL_START);
+    assert(socket_ui.channel == channel);
+    assert(feeder_ui_press(&socket_ui) == FEEDER_UI_STEPPER_DISABLE);
+  }
+
   test_panel();
   feeder_controller_t controller = {0};
   unsigned calls = 0;

@@ -4,6 +4,7 @@
  * The foreground sends a bounded register sequence and checks IFCNT, the
  * driver's counter of accepted writes. The panel uses this sequence at boot
  * with the motor disabled and again before allowing the socket to energize.
+ * During the stall test it uses the same transport to read motor load.
  */
 #include <stdint.h>
 
@@ -52,6 +53,12 @@ enum {
   REG_GCONF = 0x00u, /* Global configuration, readable and writable. */
   REG_IFCNT = 0x02u, /* Accepted write counter, wraps modulo 256. */
   REG_IHOLD_IRUN = 0x10u, /* Write-only hold and run current register. */
+  REG_TPWMTHRS = 0x13u, /* Upper StealthChop velocity threshold. */
+  REG_SG_RESULT = 0x41u, /* Read-only StallGuard4 torque headroom indicator. */
+  REG_COOLCONF = 0x42u, /* CoolStep automatic current scaling settings. */
+  STALL_RESULT_MASK = 0x3FFu, /* SG_RESULT occupies bits 9 through 0. */
+  STEALTHCHOP_ALL_SPEEDS = 0u, /* TPWMTHRS zero prevents a speed-based mode switch. */
+  COOLSTEP_DISABLED = 0u, /* SEMIN zero keeps the configured run current fixed. */
   REG_CHOPCONF = 0x6Cu, /* Read/write motor chopper settings, including STEP resolution. */
   WRITE_FLAG = 0x80u, /* High register-address bit selects writes. */
   CRC_POLY = 0x07u, /* CRC-8/ATM, processing each input byte LSB first. */
@@ -65,6 +72,7 @@ enum {
   FRAME_DATA_LOW = 6u, /* Offset of least significant register byte. */
   GCONF_ANALOG = 1u << 0u, /* Use the carrier's VREF potentiometer. */
   GCONF_INTERNAL_SENSE = 1u << 1u, /* Clear for the V1.2 external resistors. */
+  GCONF_SPREADCYCLE = 1u << 2u, /* Clear to select quiet StealthChop current control. */
   GCONF_UART_MODE = 1u << 6u, /* Disable power-down pin function on PDN_UART. */
   GCONF_REGISTER_MICROSTEPS = 1u << 7u, /* Select CHOPCONF.MRES over the MS1/MS2 pin straps. */
   GCONF_TEST_MODE = 1u << 9u, /* Keep ENN operating normally. */
@@ -73,6 +81,7 @@ enum {
   TMC2209_MRES_EIGHTH_STEP = 5u, /* MRES 5 gives eight STEP pulses per motor full step, matching node 0 straps. */
   RUN_CURRENT_SHIFT = 8u, /* IRUN occupies bits 12 through 8. */
   EXPECTED_WRITES = 3u, /* Confirm writes to IHOLD_IRUN, CHOPCONF and GCONF. */
+  STALL_EXPECTED_WRITES = EXPECTED_WRITES + 2u, /* Also verify TPWMTHRS and COOLCONF. */
 };
 
 /* The timer owns an active datagram. Foreground reads frame results only
@@ -95,7 +104,10 @@ typedef enum {
   CONFIG_WRITE_CURRENT,
   CONFIG_WRITE_CHOPPER,
   CONFIG_WRITE_GLOBAL,
+  CONFIG_WRITE_PWM_THRESHOLD,
+  CONFIG_WRITE_COOLSTEP,
   CONFIG_VERIFY,
+  STALL_READ, /* One load read using the just-configured UART pin. */
 } config_stage_t;
 
 static volatile wire_state_t wire;
@@ -121,7 +133,9 @@ static const uint32_t uart_pins[STEPPER_CHANNEL_COUNT] = {
 static uint32_t uart_pin; /* GPIO encoded pin, fixed while a frame is active. */
 static uint8_t current_scale; /* Hardware field, requested fraction minus one. */
 static config_stage_t stage; /* Foreground register-sequence position. */
-static uint8_t initial_count; /* IFCNT before the three configuration writes. */
+static uint8_t initial_count; /* IFCNT before the verified configuration writes. */
+static bool configure_stall; /* True when the active setup selects StallGuard operation. */
+static bool stall_ready; /* True after verified stall setup, until cancellation or failure. */
 static uint32_t global_config; /* GCONF with UART and register-selected microstepping enabled. */
 static uint32_t chopper_config; /* CHOPCONF with the chosen MRES and other fields preserved. */
 static bool in_gap; /* Foreground has observed the frame finish. */
@@ -183,14 +197,16 @@ static void start_frame(uint8_t reg, bool write, uint32_t value) {
 }
 
 bool tmc2209_supported(stepper_channel_t channel) {
-  /* X is the only socket with an owner-identified compatible module.
-   * TODO: verify on hardware Y, Z, E0 and E1 driver modules, jumpers,
-   * enable polarity and reference current before allowing powered use.
+  /* The owner reports matching TMC2209 modules on all five sockets.
+   * Support each mapped socket, but require a successful configuration
+   * transaction on its own UART wire before the panel enables it.
+   * TODO: verify on hardware the UART jumpers, enable polarity and
+   * reference current on each socket.
    */
-  return channel == STEPPER_X;
+  return (unsigned)channel < STEPPER_CHANNEL_COUNT;
 }
 
-bool tmc2209_configure(stepper_channel_t channel, uint8_t current) {
+bool tmc2209_configure(stepper_channel_t channel, uint8_t current, bool stall_test) {
   /* Reject unsupported sockets before driving their UART GPIO. The check
    * also prevents an invalid index or current register encoding. A zero
    * setting keeps the driver disabled because the scale register starts
@@ -201,7 +217,12 @@ bool tmc2209_configure(stepper_channel_t channel, uint8_t current) {
       current > FEEDER_CURRENT_MAX) {
     return false;
   }
+  /* Bind the transaction to the chosen socket. Only verification can
+   * authorize subsequent load reads on that wire.
+   */
   uart_pin = uart_pins[channel];
+  configure_stall = stall_test;
+  stall_ready = false;
   /* IHOLD and IRUN encode (field + 1) / 32 of the VREF current. */
   current_scale = current - 1u;
 
@@ -227,10 +248,23 @@ bool tmc2209_configure(stepper_channel_t channel, uint8_t current) {
   return true;
 }
 
+bool tmc2209_request_stall_sample(void) {
+  /* Leave the active transaction alone and refuse reads after a stop or
+   * fault. A previous successful read has already observed the bus gap.
+   */
+  if (!stall_ready || stage != CONFIG_IDLE || hal_fault_latched()) {
+    return false;
+  }
+  stage = STALL_READ;
+  start_frame(REG_SG_RESULT, false, 0u);
+  return true;
+}
+
 void tmc2209_cancel(void) {
   /* An interrupt may otherwise be about to drive the wire for a TX bit.
    * Stop and clear the timer before returning GPIO to its idle input mode.
    */
+  stall_ready = false;
   if (stage != CONFIG_IDLE) {
     uint32_t mask;
     __asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(mask) :: "memory");
@@ -258,12 +292,14 @@ static bool reply_value(uint8_t reg, uint32_t *value) {
   return true;
 }
 
-tmc2209_result_t tmc2209_service(void) {
+tmc2209_result_t tmc2209_service(uint16_t *stall_load) {
   /* While a frame is on the wire, yield to the foreground schedule. */
   if (stage == CONFIG_IDLE) {
     return TMC2209_IDLE;
   }
   if (wire == WIRE_ERROR) {
+    /* Invalidate the stall session when its driver stops responding. */
+    stall_ready = false;
     stage = CONFIG_IDLE;
     return TMC2209_FAILED;
   }
@@ -302,6 +338,12 @@ tmc2209_result_t tmc2209_service(void) {
       if (reply_value(REG_GCONF, &value)) {
         global_config = (value | GCONF_ANALOG | GCONF_UART_MODE | GCONF_REGISTER_MICROSTEPS) &
                         ~(GCONF_INTERNAL_SENSE | GCONF_TEST_MODE);
+        /* StallGuard4 needs StealthChop, so clear the force-SpreadCycle
+         * bit for this test before writing GCONF with the driver inactive.
+         */
+        if (configure_stall) {
+          global_config &= ~(uint32_t)GCONF_SPREADCYCLE;
+        }
         stage = CONFIG_CHOPPER;
         start_frame(REG_CHOPCONF, false, 0u);
         return TMC2209_PENDING;
@@ -334,16 +376,46 @@ tmc2209_result_t tmc2209_service(void) {
       start_frame(REG_GCONF, true, global_config);
       return TMC2209_PENDING;
     case CONFIG_WRITE_GLOBAL:
-      /* Check acceptance of all three writes, including write-only IHOLD_IRUN. */
+      /* Keep StealthChop active at the test speed. Disable CoolStep as
+       * well so increasing motor load cannot automatically raise current.
+       */
+      if (configure_stall) {
+        stage = CONFIG_WRITE_PWM_THRESHOLD;
+        start_frame(REG_TPWMTHRS, true, STEALTHCHOP_ALL_SPEEDS);
+        return TMC2209_PENDING;
+      }
       stage = CONFIG_VERIFY;
       start_frame(REG_IFCNT, false, 0u);
       return TMC2209_PENDING;
-    case CONFIG_VERIFY:
+    case CONFIG_WRITE_PWM_THRESHOLD:
+      /* Write the fixed-current settings before checking the write count. */
+      stage = CONFIG_WRITE_COOLSTEP;
+      start_frame(REG_COOLCONF, true, COOLSTEP_DISABLED);
+      return TMC2209_PENDING;
+    case CONFIG_WRITE_COOLSTEP:
+      /* The stall configuration has now sent all five writes. */
+      stage = CONFIG_VERIFY;
+      start_frame(REG_IFCNT, false, 0u);
+      return TMC2209_PENDING;
+    case CONFIG_VERIFY: {
       /* Compare modulo 256 so an IFCNT rollover still confirms the writes. */
+      uint8_t const writes = configure_stall ? STALL_EXPECTED_WRITES : EXPECTED_WRITES;
       if (reply_value(REG_IFCNT, &value) &&
-          (uint8_t)value == (uint8_t)(initial_count + EXPECTED_WRITES)) {
+          (uint8_t)value == (uint8_t)(initial_count + writes)) {
+        stall_ready = configure_stall;
         stage = CONFIG_IDLE;
         return TMC2209_CONFIGURED;
+      }
+      break;
+    }
+    case STALL_READ:
+      /* This raw number decreases as load rises. Deliver zero as a valid
+       * reading if the frame passes the same checks as configuration reads.
+       */
+      if (reply_value(REG_SG_RESULT, &value)) {
+        *stall_load = (uint16_t)(value & STALL_RESULT_MASK);
+        stage = CONFIG_IDLE;
+        return TMC2209_STALL_SAMPLE;
       }
       break;
     case CONFIG_IDLE:
@@ -351,8 +423,9 @@ tmc2209_result_t tmc2209_service(void) {
   }
 
   /* A bad response cannot authorize a motor enable. Discard the attempt
-   * so the next deliberate enable can start with a fresh counter.
+   * or provide a load sample. The next enable starts with a fresh counter.
    */
+  stall_ready = false;
   stage = CONFIG_IDLE;
   return TMC2209_FAILED;
 }

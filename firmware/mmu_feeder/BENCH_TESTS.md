@@ -36,32 +36,30 @@ provided.
 
 ## Stepper signal and motion checks
 
-The project owner reported a motor connected to X. No driver identification,
-signal measurements or motion results have been recorded. Use Y for the first
-timing capture with motor power isolated, X left plugged in and no motor on Y.
-Probe the socket's logic pins using board ground as the reference.
+Keep motors disconnected for the initial signal checks. Probe the
+selected socket's STEP, DIR and ENABLE pins relative to board ground.
 
 1. Capture all five ENABLE signals and the unused load signals through power-on,
    reset, application start, watchdog reset and an unhandled fault. Record any
    transient and its duration. Confirm the installed modules' inactive level
    before enabling motor power.
-2. On the LCD, open **Feeder 2 → Stepper → Y scope test** and select **Start**. Verify
-   **Stop (running)** appears and Y STEP (P0.19) continues beyond two seconds.
-   Measure about 500 µs high, 500 µs low and 1 ms between rising edges.
-   Trigger on the STEP channel's rising edge near 1.5 V and start at 500 µs/div.
-   Repeat at both DIR (P0.20) levels by clicking the DIR row while stopped.
-   Confirm Y ENABLE (P2.8) remains high and X STEP remains low with X ENABLE high.
-   Exercise the encoder during the run and record response and timing variation.
-3. Click **Stop (running)** and confirm STEP returns low with no further edges
-   and the row returns to **Start**. Start again and select **Back** to verify
-   the signal stops on leaving the menu. Reopen the menu and verify it shows
-   **Start**. The optional UART `y` and `Y` commands still emit finite trains.
-4. For each socket, record the driver model, mode, current limit and measured
-   STEP, DIR and ENABLE before a powered jog. Once verified, test one motor
-   at a time in both directions and record start, completion, cancellation
-   and driver release. Use the LCD to command the X jog.
+2. After recording each driver model, mode and current limit, use **Enable**
+   and the two **Jog DIR** entries to verify the selected socket's signals.
+   Check for about 5 ms between STEP rising edges and about 20 µs high.
+   Verify both DIR levels, inactive ENABLE on other sockets, and STEP low
+   with ENABLE inactive after **Stop + disable**.
+3. Connect and test one motor at a time. Record start, direction, completion,
+   cancellation and driver release in both directions.
 
-### Powered X test
+### Powered stepper tests
+
+The owner subsequently reported the same driver modules on all five sockets.
+With motors disconnected, exercise **Enable** on each socket and capture its
+UART setup and ENABLE level. Check that only the selected socket enables
+after accepted-write verification. Record each VREF and verify the current
+limit before connecting and jogging one motor at a time. TODO: verify on hardware.
+
+#### Initial X setup
 
 The project owner confirmed that X has a BIGTREETECH TMC2209 V1.2
 intended for driver UART. The board was bought for this project and has no
@@ -83,9 +81,47 @@ GCONF.mstep_reg_select is set so the register controls STEP resolution.
 Verify ENABLE stays inactive throughout boot. TODO: verify on hardware.
 Record observed travel and whether the motor holds after Enable and jog
 completion. Check that Disable, Stop + disable and Back release the motor.
+TODO: verify on hardware. For each socket, measure ENABLE release about 20
+seconds after Enable with no jog, then repeat with a jog started before the
+deadline. Check that ENABLE stays active throughout the jog and releases
+about 20 seconds after its final falling STEP edge. Record both idle times
+and check that the menu offers Enable again after release. Set different
+idle timeouts for two feeders and wait for **SD saved**. Power-cycle and
+confirm both values are restored, then measure each ENABLE release against
+its restored timeout.
 For the settings check, save different current and jog values for two
 feeders, wait for the verified SD save, power-cycle and record the restored
 values. Check that both drivers start disabled. TODO: verify on hardware.
+
+### Stall Detect validation
+
+TODO: verify on hardware. Start with the signal checks with the motor
+disconnected. On each **Feeder → Stepper → Stall Detect**, verify that the
+selected ENABLE stays inactive until UART setup succeeds, then its STEP starts at 200 pulses/s
+with DIR low. Turn the encoder both ways and verify that STEP changes
+smoothly to the displayed rate, in 100-pulse/s increments, with limits of
+100 and 1,600 pulses/s. Reopen the screen to confirm it starts at 200
+pulses/s. Press the encoder during configuration, during a live speed
+change, and again in a separate run during steady rotation. Confirm each exit
+leaves STEP low and ENABLE inactive. Verify zero saved current keeps the
+driver disabled and a failed driver UART read ends a run.
+
+Once driver settings and unloaded jogs are verified, use a secured motor
+and a guarded load fixture. At a fixed saved current, record the unloaded
+**SG load** once the speed has settled. Check that a speed change clears
+the old minimum and starts a fresh reading at the new speed. Increase load slowly and record **SG load** just
+before the first missed steps, along with **SG min**. Press to stop as soon
+as the motor stalls. Repeat with the same settings to check repeatability.
+Record the saved current scale, measured STEP rate, unloaded and near-stall
+readings, and observed stop behavior.
+
+Set **SG threshold** below the unloaded reading and start another run.
+Raise the load until a reading reaches or crosses the threshold. Verify
+that STEP stops, ENABLE goes inactive, and **Threshold reached** and the
+trigger value stay visible. Press to return to **Stepper**, then repeat
+with **Off** to check the readout-only behavior. Check that a live speed
+change clears the previous reading and compares against a fresh sample
+after the new speed settles.
 
 ### Reported X shaft stall check
 
@@ -93,16 +129,6 @@ On 15 December 2026, the project owner reported that 16/32 was the lowest
 current setting at which they could no longer stall the shaft. The applied
 load and measured phase current were unspecified. The firmware uses this
 reported setting as the default current scale.
-
-### Reported Y STEP frequency
-
-On 15 December 2026, the project owner reported that one full cycle of
-the Y scope test occupied five horizontal divisions at 200 µs/div. That
-gives a period of 1 ms and a frequency of 1 kHz, matching the firmware
-target. The scope's automatic readout had previously shown 10 kHz.
-The project owner described the trace as extremely noisy with the probe set
-to 10×. The firmware revision, scope channel attenuation, probe ground
-arrangement, duty cycle and stop behavior were not recorded.
 
 ## ADS1015 sensor checks
 

@@ -72,6 +72,7 @@ static const feeder_backlight_t backlight_default = FEEDER_BACKLIGHT_BLUE;
 static const feeder_stepper_settings_t stepper_defaults = {
     FEEDER_CURRENT_DEFAULT,
     FEEDER_JOG_MIN,
+    FEEDER_IDLE_DEFAULT_SECONDS,
 };
 static const uint8_t signature[] = {'M', 'M', 'U'};
 /* The disk format uses explicit byte offsets so its layout does not depend
@@ -83,7 +84,8 @@ enum {
   SETTINGS_VERSION_LEGACY = 1u,
   /* Version two added the backlight byte. Version three adds motor settings. */
   SETTINGS_VERSION_BACKLIGHT = 2u,
-  SETTINGS_VERSION = 3u,
+  SETTINGS_VERSION_STEPPER = 3u, /* Current and jog settings per feeder. */
+  SETTINGS_VERSION = 4u, /* Adds one idle timeout byte per feeder. */
   /* The version occupies one byte immediately after the file signature. */
   VERSION_OFFSET = sizeof(signature),
   /* The first channel record starts immediately after the version byte. */
@@ -104,9 +106,11 @@ enum {
   STEPPER_CURRENT_FIELD = 0u, /* Current in 1/32 units. */
   STEPPER_JOG_FIELD = 1u,     /* Jog length in groups of 100 STEP pulses. */
   STEPPER_RECORD_BYTES = 2u,  /* Byte stride between motor records. */
-  /* Cover all preceding bytes including both motor fields per feeder. */
-  CHECKSUM_OFFSET =
+  /* The old checksum position starts the per-feeder timeout array in v4. */
+  IDLE_TIMEOUT_OFFSET =
       STEPPER_OFFSET + STEPPER_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
+  /* Cover all preceding bytes, including the new timeout array. */
+  CHECKSUM_OFFSET = IDLE_TIMEOUT_OFFSET + FEEDER_CHANNEL_COUNT,
   /* Process eight bits for each byte mixed into the checksum. */
   SETTINGS_CRC_BITS = 8u,
   /* The outgoing bit determines whether to apply the polynomial. */
@@ -157,6 +161,7 @@ static bool has_signature(void) {
   }
   return record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY ||
          record[VERSION_OFFSET] == SETTINGS_VERSION_BACKLIGHT ||
+         record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER ||
          record[VERSION_OFFSET] == SETTINGS_VERSION;
 }
 
@@ -177,10 +182,11 @@ static bool restore(feeder_controller_t *controller) {
    * backlight or motor settings that the saved version predates.
    */
   bool const legacy = record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY;
-  bool const has_stepper = record[VERSION_OFFSET] == SETTINGS_VERSION;
-  uint8_t const checksum_offset =
-      legacy ? BACKLIGHT_OFFSET
-             : (has_stepper ? CHECKSUM_OFFSET : STEPPER_OFFSET);
+  bool const has_idle_timeout = record[VERSION_OFFSET] == SETTINGS_VERSION;
+  bool const has_stepper = has_idle_timeout ||
+                           record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER;
+  uint8_t const checksum_offset = has_idle_timeout ? CHECKSUM_OFFSET
+      : has_stepper ? IDLE_TIMEOUT_OFFSET : legacy ? BACKLIGHT_OFFSET : STEPPER_OFFSET;
   uint8_t const backlight =
       legacy ? FEEDER_BACKLIGHT_WHITE : record[BACKLIGHT_OFFSET];
   if (!has_signature() ||
@@ -205,6 +211,16 @@ static bool restore(feeder_controller_t *controller) {
       /* Zero is a valid saved current and keeps the driver disabled. */
       if (motors[i].current > FEEDER_CURRENT_MAX ||
           motors[i].jog < FEEDER_JOG_MIN || motors[i].jog > FEEDER_JOG_MAX) {
+        return false;
+      }
+    }
+    /* Older formats keep the default. Reject out-of-range timeouts before
+     * applying any settings from the record.
+     */
+    if (has_idle_timeout) {
+      motors[i].idle_seconds = record[IDLE_TIMEOUT_OFFSET + i];
+      if (motors[i].idle_seconds < FEEDER_IDLE_MIN_SECONDS ||
+          motors[i].idle_seconds > FEEDER_IDLE_MAX_SECONDS) {
         return false;
       }
     }
@@ -502,6 +518,7 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
     uint8_t *motor_fields = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
     motor_fields[STEPPER_CURRENT_FIELD] = motor->current;
     motor_fields[STEPPER_JOG_FIELD] = motor->jog;
+    record[IDLE_TIMEOUT_OFFSET + i] = motor->idle_seconds;
   }
   /* Store the enum as one byte so reset and the next boot agree on color. */
   record[BACKLIGHT_OFFSET] =

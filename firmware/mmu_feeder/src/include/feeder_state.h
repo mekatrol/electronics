@@ -48,12 +48,16 @@ enum {
   FEEDER_CURRENT_DEFAULT = 16u,                /* Startup and SD reset scale from the shaft stall check. */
   FEEDER_JOG_PULSES_PER_UNIT = 100u,           /* Encoder adjustment increment. */
   FEEDER_JOG_MIN = 1u,                         /* Start at the shortest bench jog. */
+  FEEDER_IDLE_MIN_SECONDS = 1u, /* Keep automatic release enabled at every setting. */
+  FEEDER_IDLE_MAX_SECONDS = 120u, /* Bound the hold to two minutes. */
+  FEEDER_IDLE_DEFAULT_SECONDS = 20u, /* Startup, reset and older SD records. */
   FEEDER_JOG_MAX = 20u,                        /* 2000 pulses keeps the move bounded. */
 };
 
 typedef struct {
   uint8_t current; /* Committed run and hold scale, in 1/32 units. */
   uint8_t jog;     /* Committed jog length, in groups of 100 STEP pulses. */
+  uint8_t idle_seconds; /* Rest time before automatic release, in whole seconds. */
 } feeder_stepper_settings_t;
 
 /* Keep each channel's operation and filament metadata alongside the shared

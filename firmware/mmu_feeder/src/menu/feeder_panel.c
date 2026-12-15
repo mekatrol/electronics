@@ -1,6 +1,7 @@
 /* The panel adapter links actual pins, the encoder decoder, the menu state,
  * the SD settings service, the stepper timer and the display driver. It reads inputs and
- * translates menu events into requests for other modules.
+ * translates menu events into requests for other modules and polls the
+ * driver UART for raw StallGuard load during the continuous bench test.
  */
 
 #include "ads1015.h"
@@ -11,14 +12,25 @@
 #include "feeder_settings.h"
 #include "feeder_ui.h"
 #include "gpio.h"
+#include "hal.h"
 #include "stepper.h"
 #include "tmc2209.h"
 
 static encoder_t encoder;
-static feeder_ui_t ui;
+/* Start with an enabled SG threshold of 20 on every controller boot.
+ * The operator can change it for the rest of the current session.
+ */
+static feeder_ui_t ui = {.stall_threshold = FEEDER_UI_STALL_THRESHOLD_DEFAULT};
 static uint8_t page;
 
-enum { BACKLIGHT_LEVEL = 64u };
+static uint32_t stall_poll_ms; /* Millisecond timestamp of last rate change or read request. */
+static bool stall_first_poll; /* True until the initial read at the requested speed starts. */
+
+enum {
+  BACKLIGHT_LEVEL = 64u,
+  STALL_SETTLE_MS = 250u, /* Allow several full steps at the target before sampling. */
+  STALL_SAMPLE_MS = 25u, /* Leave room for one UART read and bus gap per request. */
+};
 
 /* Feeder order follows the physical socket labels on the SKR board. Keep
  * the translation explicit so the UI never uses Setup as a socket index.
@@ -67,16 +79,15 @@ void feeder_panel_initialize(feeder_controller_t *controller) {
    * Leave the UI's enable request clear so this transaction cannot energize
    * the motor. An explicit Enable reapplies the selected current after SD load.
    */
-  (void)tmc2209_configure(STEPPER_X, FEEDER_CURRENT_DEFAULT);
+  (void)tmc2209_configure(STEPPER_X, FEEDER_CURRENT_DEFAULT, false);
 }
 
 /* Sample the commanded enable and timer activity for button interpretation
  * and rendering. The interrupt may complete a move between panel passes.
  */
 static void sample_stepper_state(void) {
-  ui.scope_running = stepper_continuous_scope_y_running();
-  /* Setup has no socket. Only the Stepper screen consumes these samples. */
-  if (ui.screen == FEEDER_UI_STEPPER) {
+  /* Both motor screens display the selected socket's actual timer state. */
+  if (ui.screen == FEEDER_UI_STEPPER || ui.screen == FEEDER_UI_STALL_TEST) {
     stepper_channel_t const socket = feeder_sockets[ui.channel];
     ui.stepper_supported = tmc2209_supported(socket);
     ui.stepper_enabled = stepper_bench_enabled(socket);
@@ -84,24 +95,92 @@ static void sample_stepper_state(void) {
   }
 }
 
-/* Advance boot and pre-enable UART configuration without blocking input.
- * Only the user-initiated Enable transaction may energize a socket.
+/* Advance configuration and load reads without blocking panel input. A
+ * verified setup is required before either motor screen can energize a socket.
  */
 static void service_motor_driver(void) {
-  /* Drain the boot transaction as well as any request from the panel. */
-  tmc2209_result_t const result = tmc2209_service();
-  if (!ui.stepper_configuring || result == TMC2209_PENDING) {
+  /* Drain boot setup as well as requests made from either motor screen. */
+  uint16_t load;
+  tmc2209_result_t const result = tmc2209_service(&load);
+  if (result == TMC2209_PENDING) {
     return;
   }
 
-  /* The same feeder remains selected until Back cancels this transaction.
-   * Only a verified write count authorizes assertion of ENABLE.
+  bool const stall_test = ui.screen == FEEDER_UI_STALL_TEST;
+  /* The selected feeder cannot change until Back cancels the transaction. */
+  if (ui.stepper_configuring) {
+    ui.stepper_configuring = false;
+    if (result != TMC2209_CONFIGURED) {
+      ui.stepper_uart_failed = result == TMC2209_FAILED;
+      return;
+    }
+
+    /* Apply the saved idle interval through the normal enable path.
+     * While the stall waveform is active, Timer 0 services STEP edges
+     * instead of the idle timeout.
+     */
+    stepper_channel_t const socket = feeder_sockets[ui.channel];
+    ui.stepper_rejected = !stepper_bench_enable(
+        socket, ui.controller->stepper[ui.channel].idle_seconds);
+    if (stall_test && !ui.stepper_rejected) {
+      /* Release the newly enabled driver if motion could not claim the timer. */
+      if (!stepper_start_stall_test(socket)) {
+        stepper_bench_disable(socket);
+        ui.stepper_rejected = true;
+      }
+      stall_poll_ms = hal_milliseconds();
+      stall_first_poll = true;
+    }
+    return;
+  }
+
+  /* Poll only while this screen still owns active motion. A stop from
+   * another interface also cancels the driver transaction.
    */
-  ui.stepper_configuring = false;
-  if (result == TMC2209_CONFIGURED) {
-    ui.stepper_rejected = !stepper_bench_enable(feeder_sockets[ui.channel]);
-  } else {
-    ui.stepper_uart_failed = result == TMC2209_FAILED;
+  if (!stall_test) {
+    return;
+  }
+  stepper_channel_t const socket = feeder_sockets[ui.channel];
+  if (!stepper_bench_running(socket)) {
+    return;
+  }
+  if (result == TMC2209_FAILED) {
+    /* A bench run with no feedback cannot show where the motor stalls. */
+    stepper_bench_disable(socket);
+    ui.stepper_uart_failed = true;
+    return;
+  }
+  /* Wait for the timer ramp and then let fresh full-step measurements
+   * replace the previous speed's result. Ignore any reply still in flight
+   * when the user turned the encoder.
+   */
+  uint32_t const now = hal_milliseconds();
+  if (!stepper_stall_at_speed(socket)) {
+    stall_poll_ms = now;
+    return;
+  }
+  if (result == TMC2209_STALL_SAMPLE && !stall_first_poll &&
+      feeder_ui_stall_sample(&ui, load)) {
+    /* Cancel the STEP timer and release ENABLE immediately. Keep the
+     * screen and triggering sample visible until the operator exits.
+     */
+    stepper_bench_disable(socket);
+    return;
+  }
+
+  /* Pace reads so requests never overlap on the single wire. The first
+   * read after a speed change waits for the longer settling interval.
+   */
+  uint32_t const interval = stall_first_poll ? STALL_SETTLE_MS : STALL_SAMPLE_MS;
+  if (now - stall_poll_ms >= interval) {
+    if (tmc2209_request_stall_sample()) {
+      stall_poll_ms = now;
+      stall_first_poll = false;
+    } else {
+      /* If the driver no longer accepts reads, release the bench motor. */
+      stepper_bench_disable(socket);
+      ui.stepper_uart_failed = true;
+    }
   }
 }
 
@@ -112,18 +191,26 @@ void feeder_panel_input(void) {
    */
   int8_t direction = encoder_sample(&encoder, encoder_pins(),
       !gpio_read(BOARD_DISPLAY_ENCODER_BUTTON_PIN), &click);
+  /* Refresh supported-socket and motion state before interpreting input. */
+  sample_stepper_state();
   if (direction != 0) {
+    uint16_t const previous_speed = ui.stall_speed;
     feeder_ui_move(&ui, direction > 0);
+    /* Publish a live target only for a real change. Samples and the
+     * minimum will restart after the new rate settles.
+     */
+    if (ui.screen == FEEDER_UI_STALL_TEST && ui.stall_speed != previous_speed) {
+      stepper_stall_set_speed(feeder_sockets[ui.channel], ui.stall_speed);
+      stall_poll_ms = hal_milliseconds();
+      stall_first_poll = true;
+    }
   }
   /* Let each accepted click change screen or queue storage work. Suspend
    * clicks during load or initialization so an edit does not race with
    * restored settings.
    */
-  if (click && !feeder_settings_loading()) {
-    /* Read the actual timer state before interpreting Start/Stop. UART
-     * cancellation can change it between panel clicks.
-     */
-    sample_stepper_state();
+  if (click && (!feeder_settings_loading() || ui.screen == FEEDER_UI_STALL_TEST)) {
+    /* A click must always be able to leave an active stall test. */
     feeder_ui_action_t const action = feeder_ui_press(&ui);
     switch (action) {
       case FEEDER_UI_SAVE:
@@ -132,25 +219,20 @@ void feeder_panel_input(void) {
       case FEEDER_UI_INITIALIZE_SD:
         feeder_settings_initialize_card();
         break;
-      case FEEDER_UI_SCOPE_Y_LOW:
-      case FEEDER_UI_SCOPE_Y_HIGH:
-        /* Arm the continuous disabled-driver test and return to polling.
-         * A busy timer leaves the toggle in its stopped state.
-         */
-        (void)stepper_start_continuous_scope_y(action == FEEDER_UI_SCOPE_Y_HIGH);
-        break;
-      case FEEDER_UI_SCOPE_STOP:
-        /* Stop on the toggle or Back without cancelling an unrelated jog. */
-        stepper_stop_continuous_scope_y();
-        break;
+      case FEEDER_UI_STALL_START:
       case FEEDER_UI_STEPPER_ENABLE:
         /* Supersede any pending boot setup so the user's request applies
          * the saved run and hold limit along with the fixed STEP resolution.
          * ENABLE stays inactive during configuration.
          */
         tmc2209_cancel();
+        if (action == FEEDER_UI_STALL_START) {
+          /* Cancel a prior jog or hold before applying stall-test settings. */
+          stepper_bench_disable(feeder_sockets[ui.channel]);
+        }
         ui.stepper_configuring = tmc2209_configure(
-            feeder_sockets[ui.channel], ui.controller->stepper[ui.channel].current);
+            feeder_sockets[ui.channel], ui.controller->stepper[ui.channel].current,
+            action == FEEDER_UI_STALL_START);
         ui.stepper_rejected = !ui.stepper_configuring;
         break;
       case FEEDER_UI_STEPPER_DISABLE:
