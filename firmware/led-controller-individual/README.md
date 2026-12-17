@@ -19,6 +19,48 @@ pixel settings to flash, and restart the controller. Preview changes remain in
 RAM until **Save all pixels** is clicked. A custom 64 KiB NVS partition provides
 enough flash storage for four complete 2,048-pixel configurations.
 
+## Command-line control
+
+Run the scripts from the repository root. The Bash script requires `curl`.
+The Windows script supports Windows PowerShell 5.1 and PowerShell 7.
+
+For a pixel range, pass the hostname, string number, starting LED, LED count,
+red, green, blue, and intensity in that order. Each RGB channel is 0–255,
+and intensity is 0–100 percent. The examples set LEDs 0–9 on external string 1
+to red at 50 percent intensity. For the onboard LED, use string 0, start 0,
+and count 1.
+
+Preview is the default and applies the changes immediately in RAM. Save writes
+**all** current pixel settings to flash, including previews made earlier in
+the web interface or either script. When you preview and save in one command,
+the script sends the save request only after every requested pixel update succeeds.
+
+### Bash
+
+```bash
+# Preview in RAM (add --preview to select this mode explicitly)
+./scripts/command_controller.sh led_controller.lan 1 0 10 255 0 0 50
+
+# Preview the range, then save all pixels to flash
+./scripts/command_controller.sh led_controller.lan 1 0 10 255 0 0 50 --save
+
+# Save the current settings without changing any pixels
+./scripts/command_controller.sh led_controller.lan --save
+```
+
+### Windows PowerShell
+
+```powershell
+# Preview in RAM (add -Preview to select this mode explicitly)
+.\scripts\command_controller.ps1 led_controller.lan 1 0 10 255 0 0 50
+
+# Preview the range, then save all pixels to flash
+.\scripts\command_controller.ps1 led_controller.lan 1 0 10 255 0 0 50 -Save
+
+# Save the current settings without changing any pixels
+.\scripts\command_controller.ps1 led_controller.lan -SaveOnly
+```
+
 ## VS Code workflow
 
 Open `firmware/led-controller-individual` as the VS Code folder. The duplicated
