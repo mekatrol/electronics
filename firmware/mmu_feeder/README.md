@@ -253,9 +253,10 @@ language server** from the command palette. `make clean` removes firmware
 and test outputs and `compile_commands.json`. The next default build
 recreates the database.
 
-Use **Ctrl+Shift+B** to build, or **Terminal → Run Task** for Clean and build,
-Clean, Test, and Flash. Flash requires a connected ST-Link and OpenOCD. See the
-programming section.
+Use **Ctrl+Shift+B** to build. In **Terminal → Run Task**, choose
+**Clean, build, and flash** to rebuild from scratch and program the board.
+**Clean and build**, **Clean**, **Test**, and **Flash** are also available
+as separate tasks. Flashing requires a connected ST-Link and OpenOCD.
 
 ## Build
 
@@ -318,7 +319,8 @@ socket. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
   resistors. Press the row, turn to adjust and press again to save. Opening
   the editor stops an active jog, cancels any pending enable and releases the
   driver. Select **Enable** to apply the saved limit. [TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf)
-- **Jog steps** sets **100–2,000 STEP pulses** in increments of 100. Press,
+- **Jog steps** sets **100–30,000 STEP pulses**. Each detent adds 100
+  pulses up to 1,000, then adds 1,000 pulses. Press,
   turn and press again to save. The TMC2209 uses eight STEP pulses per motor
   full step (1/8 microstepping). Mechanical travel also depends on the motor
   and drive mechanism.
@@ -330,10 +332,15 @@ socket. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
   the motor disabled.
   [SKR driver UART pin map](https://github.com/MarlinFirmware/Marlin/blob/bugfix-2.1.x/Marlin/src/pins/lpc1768/pins_BTT_SKR_V1_4.h)
 - **Jog DIR low** and **Jog DIR high** move an enabled motor in opposite
-  directions at a nominal 200 pulses/s. A 2,000-pulse jog takes about ten
-  seconds. **Disable**, **Stop + disable**, and **Back** cancel motion and
-  release the driver. After an idle release, select **Enable** before jogging
-  again.
+  directions at the saved starting rate. During a jog, turn the encoder
+  to adjust the rate live and press it to stop and release the driver.
+  The final adjusted rate is saved to SD after the jog finishes or is stopped.
+  After an idle release, select **Enable** before jogging again.
+- **Feed rate (pps)** sets the selected feeder’s starting speed from
+  **100 to 2,000 STEP pulses/s** in increments of 100. New and older settings
+  start at **200 STEP pulses/s**. Timer 0 applies live rate commands at
+  pulse boundaries while preserving the jog’s direction and pulse count.
+  Filament travel per pulse depends on the drive mechanism.
 - **Idle timeout (s)** sets the selected feeder’s hold time from **1 to 120**
   seconds in one-second increments. Press to edit, turn the knob, then press
   to save to SD. Open the editor with the motor stopped. Editing releases an

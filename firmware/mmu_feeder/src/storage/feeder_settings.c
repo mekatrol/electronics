@@ -72,6 +72,7 @@ static const feeder_stepper_settings_t stepper_defaults = {
     FEEDER_CURRENT_DEFAULT,
     FEEDER_JOG_MIN,
     FEEDER_IDLE_DEFAULT_SECONDS,
+    FEEDER_FEED_RATE_DEFAULT,
 };
 static const uint8_t signature[] = {'M', 'M', 'U'};
 /* The disk format uses explicit byte offsets so its layout does not depend
@@ -86,7 +87,8 @@ enum {
   SETTINGS_VERSION_STEPPER = 3u, /* Current and jog settings per feeder. */
   SETTINGS_VERSION_IDLE_TIMEOUT = 4u, /* Adds one idle timeout byte per feeder. */
   SETTINGS_VERSION_BRIGHTNESS = 5u, /* Adds the panel brightness percentage. */
-  SETTINGS_VERSION = 6u, /* Adds the status dialog duration in whole seconds. */
+  SETTINGS_VERSION_STATUS = 6u, /* Adds the status dialog duration in whole seconds. */
+  SETTINGS_VERSION = 7u, /* Adds extended jog lengths and starting feed rates. */
   /* The version occupies one byte immediately after the file signature. */
   VERSION_OFFSET = sizeof(signature),
   /* The first channel record starts immediately after the version byte. */
@@ -104,14 +106,18 @@ enum {
   /* The old version-two checksum byte now starts the motor records. */
   STEPPER_OFFSET = BACKLIGHT_OFFSET + 1u,
   STEPPER_CURRENT_FIELD = 0u, /* Current in 1/32 units. */
-  STEPPER_JOG_FIELD = 1u,     /* Jog length in groups of 100 STEP pulses. */
+  STEPPER_JOG_FIELD = 1u,     /* Low byte of jog length in groups of 100 STEP pulses. */
   STEPPER_RECORD_BYTES = 2u,  /* Byte stride between motor records. */
   /* The old checksum position starts the per-feeder timeout array in v4. */
   IDLE_TIMEOUT_OFFSET = STEPPER_OFFSET + STEPPER_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
   /* Version five reuses the old checksum position for brightness. */
   BRIGHTNESS_OFFSET = IDLE_TIMEOUT_OFFSET + FEEDER_CHANNEL_COUNT,
   STATUS_DURATION_OFFSET = BRIGHTNESS_OFFSET + 1u, /* Reuses the v5 checksum byte. */
-  CHECKSUM_OFFSET = STATUS_DURATION_OFFSET + 1u, /* Covers all preferences. */
+  JOG_HIGH_OFFSET = STATUS_DURATION_OFFSET + 1u, /* Reuses the v6 checksum byte. */
+  FEED_RATE_OFFSET = JOG_HIGH_OFFSET + FEEDER_CHANNEL_COUNT, /* Rates in 100 pulses/s. */
+  CHECKSUM_OFFSET = FEED_RATE_OFFSET + FEEDER_CHANNEL_COUNT, /* Covers all preferences. */
+  LEGACY_JOG_MAX = 20u, /* Versions 3 through 6 permit up to 2000 pulses. */
+  JOG_BYTE_BITS = 8u, /* Shift between low and high bytes of the jog length. */
   /* Process eight bits for each byte mixed into the checksum. */
   SETTINGS_CRC_BITS = 8u,
   /* The outgoing bit determines whether to apply the polynomial. */
@@ -163,7 +169,8 @@ static bool has_signature(void) {
   return record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY || record[VERSION_OFFSET] == SETTINGS_VERSION_BACKLIGHT ||
          record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER ||
          record[VERSION_OFFSET] == SETTINGS_VERSION_IDLE_TIMEOUT ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_BRIGHTNESS || record[VERSION_OFFSET] == SETTINGS_VERSION;
+         record[VERSION_OFFSET] == SETTINGS_VERSION_BRIGHTNESS ||
+         record[VERSION_OFFSET] == SETTINGS_VERSION_STATUS || record[VERSION_OFFSET] == SETTINGS_VERSION;
 }
 
 /* Allow an all-zero placeholder to be written for the first time. A nonzero
@@ -183,11 +190,13 @@ static bool restore(feeder_controller_t *controller) {
    * backlight or motor settings that the saved version predates.
    */
   bool const legacy = record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY;
-  bool const has_status_duration = record[VERSION_OFFSET] == SETTINGS_VERSION;
+  bool const has_feed_rate = record[VERSION_OFFSET] == SETTINGS_VERSION;
+  bool const has_status_duration = has_feed_rate || record[VERSION_OFFSET] == SETTINGS_VERSION_STATUS;
   bool const has_brightness = has_status_duration || record[VERSION_OFFSET] == SETTINGS_VERSION_BRIGHTNESS;
   bool const has_idle_timeout = has_brightness || record[VERSION_OFFSET] == SETTINGS_VERSION_IDLE_TIMEOUT;
   bool const has_stepper = has_idle_timeout || record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER;
-  uint8_t const checksum_offset = has_status_duration ? CHECKSUM_OFFSET
+  uint8_t const checksum_offset = has_feed_rate ? CHECKSUM_OFFSET
+                                  : has_status_duration ? JOG_HIGH_OFFSET
                                   : has_brightness ? STATUS_DURATION_OFFSET
                                   : has_idle_timeout ? BRIGHTNESS_OFFSET
                                   : has_stepper    ? IDLE_TIMEOUT_OFFSET
@@ -220,8 +229,16 @@ static bool restore(feeder_controller_t *controller) {
     if (has_stepper) {
       motors[i].current = motor[STEPPER_CURRENT_FIELD];
       motors[i].jog = motor[STEPPER_JOG_FIELD];
+      /* The low jog byte stayed in place so older lengths restore exactly. */
+      if (has_feed_rate) {
+        motors[i].jog |= (uint16_t)record[JOG_HIGH_OFFSET + i] << JOG_BYTE_BITS;
+        motors[i].feed_rate = record[FEED_RATE_OFFSET + i];
+        if (motors[i].feed_rate < FEEDER_FEED_RATE_MIN || motors[i].feed_rate > FEEDER_FEED_RATE_MAX) {
+          return false;
+        }
+      }
       /* Zero is a valid saved current and keeps the driver disabled. */
-      if (motors[i].current > FEEDER_CURRENT_MAX || motors[i].jog < FEEDER_JOG_MIN || motors[i].jog > FEEDER_JOG_MAX) {
+      if (motors[i].current > FEEDER_CURRENT_MAX || motors[i].jog < FEEDER_JOG_MIN || motors[i].jog > (has_feed_rate ? FEEDER_JOG_MAX : LEGACY_JOG_MAX)) {
         return false;
       }
     }
@@ -519,7 +536,9 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
     const feeder_stepper_settings_t *motor = initializing ? &stepper_defaults : &controller->stepper[i];
     uint8_t *motor_fields = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
     motor_fields[STEPPER_CURRENT_FIELD] = motor->current;
-    motor_fields[STEPPER_JOG_FIELD] = motor->jog;
+    motor_fields[STEPPER_JOG_FIELD] = (uint8_t)motor->jog;
+    record[JOG_HIGH_OFFSET + i] = motor->jog >> JOG_BYTE_BITS;
+    record[FEED_RATE_OFFSET + i] = motor->feed_rate;
     record[IDLE_TIMEOUT_OFFSET + i] = motor->idle_seconds;
   }
   /* Store the enum as one byte so reset and the next boot agree on color. */

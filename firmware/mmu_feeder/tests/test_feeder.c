@@ -447,6 +447,7 @@ static void test_panel(void) {
     assert(controller.filament[i].color == FEEDER_COLOR_BLACK);
     assert(controller.stepper[i].current == FEEDER_CURRENT_DEFAULT);
     assert(controller.stepper[i].jog == FEEDER_JOG_MIN);
+    assert(controller.stepper[i].feed_rate == FEEDER_FEED_RATE_DEFAULT);
     assert(controller.stepper[i].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS);
   }
 
@@ -549,7 +550,7 @@ static void test_panel(void) {
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui));
 
-  /* Save the edited values and confirm the record upgrades to version six.
+  /* Save the edited values and confirm the record upgrades to version seven.
    * Repeated service while busy must avoid duplicate writes.
    */
   controller.backlight = FEEDER_BACKLIGHT_CYAN;
@@ -559,6 +560,7 @@ static void test_panel(void) {
   controller.stepper[0].current = FEEDER_CURRENT_MIN;
   controller.stepper[4].current = FEEDER_CURRENT_MAX;
   controller.stepper[4].jog = FEEDER_JOG_MAX;
+  controller.stepper[4].feed_rate = FEEDER_FEED_RATE_MAX;
   controller.stepper[0].idle_seconds = FEEDER_IDLE_MIN_SECONDS;
   controller.stepper[4].idle_seconds = FEEDER_IDLE_MAX_SECONDS;
   feeder_settings_changed(&controller, now_ms);
@@ -573,7 +575,10 @@ static void test_panel(void) {
     TEST_IDLE_TIMEOUT_OFFSET = 30u,    /* Timeout array follows motor records. */
     TEST_BRIGHTNESS_OFFSET = 35u,      /* Percentage byte follows the timeout array. */
     TEST_STATUS_DURATION_OFFSET = 36u, /* Whole seconds after brightness. */
-    TEST_SETTINGS_VERSION = 6u,        /* First version with dialog duration. */
+    TEST_MOTOR_FIVE_JOG_HIGH = 41u,   /* Upper byte of the extended jog count. */
+    TEST_MOTOR_FIVE_RATE = 46u,       /* Feed rate in units of 100 pulses/s. */
+    TEST_JOG_BYTE_BITS = 8u,          /* Bits per on-card jog count byte. */
+    TEST_SETTINGS_VERSION = 7u,       /* First version with feed rates. */
   };
   assert(settings_sector[TEST_VERSION_OFFSET] == TEST_SETTINGS_VERSION);
   assert(settings_sector[TEST_IDLE_TIMEOUT_OFFSET] == FEEDER_IDLE_MIN_SECONDS);
@@ -581,7 +586,9 @@ static void test_panel(void) {
   assert(settings_sector[TEST_MOTOR_ONE_OFFSET] == FEEDER_CURRENT_MIN);
   assert(settings_sector[TEST_MOTOR_ONE_OFFSET + TEST_MOTOR_JOG_FIELD] == FEEDER_JOG_MIN);
   assert(settings_sector[TEST_MOTOR_FIVE_OFFSET] == FEEDER_CURRENT_MAX);
-  assert(settings_sector[TEST_MOTOR_FIVE_OFFSET + TEST_MOTOR_JOG_FIELD] == FEEDER_JOG_MAX);
+  assert(settings_sector[TEST_MOTOR_FIVE_OFFSET + TEST_MOTOR_JOG_FIELD] == (uint8_t)FEEDER_JOG_MAX);
+  assert(settings_sector[TEST_MOTOR_FIVE_JOG_HIGH] == FEEDER_JOG_MAX >> TEST_JOG_BYTE_BITS);
+  assert(settings_sector[TEST_MOTOR_FIVE_RATE] == FEEDER_FEED_RATE_MAX);
   assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_CYAN);
   assert(settings_sector[TEST_BRIGHTNESS_OFFSET] == FEEDER_BRIGHTNESS_MAX);
   assert(settings_sector[TEST_STATUS_DURATION_OFFSET] == STATUS_MESSAGE_MAX_SECONDS);
@@ -1052,11 +1059,24 @@ int main(void) {
   feeder_ui_move(&panel_ui, false);
   assert(feeder_ui_line(&panel_ui, 4u, setup_line));
   assert(strcmp(setup_line, "Jog steps 100") == 0);
-  for (uint8_t jog = FEEDER_JOG_MIN; jog <= FEEDER_JOG_MAX; ++jog) {
+  /* Check both sides of the transition so a detent cannot skip 1000. */
+  for (uint16_t jog = FEEDER_JOG_MIN; jog < FEEDER_JOG_COARSE_UNIT; ++jog) {
     feeder_ui_move(&panel_ui, true);
   }
   assert(feeder_ui_line(&panel_ui, 4u, setup_line));
+  assert(strcmp(setup_line, "Jog steps 1000") == 0);
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_line(&panel_ui, 4u, setup_line));
   assert(strcmp(setup_line, "Jog steps 2000") == 0);
+  feeder_ui_move(&panel_ui, false);
+  feeder_ui_move(&panel_ui, false);
+  assert(feeder_ui_line(&panel_ui, 4u, setup_line));
+  assert(strcmp(setup_line, "Jog steps 900") == 0);
+  for (uint16_t jog = FEEDER_JOG_MIN; jog <= FEEDER_JOG_MAX; ++jog) {
+    feeder_ui_move(&panel_ui, true);
+  }
+  assert(feeder_ui_line(&panel_ui, 4u, setup_line));
+  assert(strcmp(setup_line, "Jog steps 30000") == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
   assert(menu_controller.stepper[4].jog == FEEDER_JOG_MAX);
   assert(menu_controller.stepper[0].jog == FEEDER_JOG_MIN);
@@ -1064,8 +1084,13 @@ int main(void) {
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_JOG_LOW);
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_JOG_HIGH);
+  /* Turning while a jog runs updates only its feeder and leaves Stop selected. */
   panel_ui.stepper_running = true;
-  assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
+  feeder_ui_move(&panel_ui, true);
+  assert(!feeder_ui_line(&panel_ui, 0u, setup_line));
+  assert(strcmp(setup_line, "Feed rate (pps) 300") == 0);
+  assert(menu_controller.stepper[0].feed_rate == FEEDER_FEED_RATE_DEFAULT);
+  assert(feeder_ui_line(&panel_ui, 2u, setup_line));
   assert(strcmp(setup_line, "Stop + disable") == 0);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
   /* Scroll to the timeout. Opening the editor at rest releases the hold
@@ -1085,15 +1110,18 @@ int main(void) {
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
   assert(menu_controller.stepper[4].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS + 1u);
   assert(menu_controller.stepper[0].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS);
-  /* Restore the actual qualification status of E1 after the simulated
-   * enabled-driver tests. Idle timeout is the final row without diagnostics.
-   */
+  /* Feed rate remains accessible without the powered stall diagnostics. */
   panel_ui.stepper_supported = false;
   feeder_ui_move(&panel_ui, true);
   assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
-  assert(strcmp(setup_line, "Idle timeout (s) 21") == 0);
-  /* Six backward detents return from Idle timeout to Back. */
-  for (unsigned detent = 0u; detent < 6u; ++detent) {
+  assert(strcmp(setup_line, "Feed rate (pps) 300") == 0);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
+  feeder_ui_move(&panel_ui, false);
+  assert(menu_controller.stepper[4].feed_rate == FEEDER_FEED_RATE_DEFAULT + 1u);
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
+  assert(menu_controller.stepper[4].feed_rate == FEEDER_FEED_RATE_DEFAULT);
+  /* Seven backward detents return from Feed rate to Back. */
+  for (unsigned detent = 0u; detent < 7u; ++detent) {
     feeder_ui_move(&panel_ui, false);
   }
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
@@ -1111,7 +1139,7 @@ int main(void) {
   /* Off and raw zero must be distinct. Edit a finite threshold and check
    * that the preview is applied only when the operator presses to save.
    */
-  /* The threshold is eight rows below Back. Check the bottom stop too. */
+  /* The threshold is nine rows below Back. Check the bottom stop too. */
   for (unsigned detent = 0u; detent < 9u; ++detent) {
     feeder_ui_move(&stall_ui, true);
   }
@@ -1211,8 +1239,8 @@ int main(void) {
         .channel = channel,
         .stepper_supported = true,
     };
-    /* Stall Detect is seven rows below Back on a supported socket. */
-    for (unsigned detent = 0u; detent < 7u; ++detent) {
+    /* Stall Detect is eight rows below Back on a supported socket. */
+    for (unsigned detent = 0u; detent < 8u; ++detent) {
       feeder_ui_move(&socket_ui, true);
     }
     assert(feeder_ui_line(&socket_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));

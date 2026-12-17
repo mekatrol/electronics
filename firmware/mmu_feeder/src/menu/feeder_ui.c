@@ -39,10 +39,11 @@ enum {
   STEPPER_JOG_LOW,
   STEPPER_JOG_HIGH,
   STEPPER_IDLE_TIMEOUT, /* Whole seconds before automatic driver release. */
+  STEPPER_FEED_RATE, /* Starting rate for finite jogs. */
   STEPPER_DIAGNOSTIC, /* Powered StallGuard test on the selected socket. */
   STEPPER_STALL_THRESHOLD, /* Set the raw SG_RESULT value that stops the test. */
   STEPPER_DECIMAL_BASE = 10u, /* Display motor values in decimal. */
-  STEPPER_DECIMAL_FIRST_PLACE = 1000u, /* Largest place in 2000 pulses. */
+  STEPPER_DECIMAL_FIRST_PLACE = 10000u, /* Largest place in 30,000 pulses. */
   STALL_THRESHOLD_OFF = 0u, /* Zero-initialized setting leaves threshold trips off. */
   STALL_THRESHOLD_FIRST = 1u, /* First enabled setting represents raw zero. */
   STALL_THRESHOLD_STEP = 2u, /* SG_RESULT bit 0 reads zero, so values are even. */
@@ -126,6 +127,8 @@ static const char stall_exit_hint[] = "Press to exit";
 static const char motor_jog_low[] = "Jog DIR low";
 static const char motor_jog_high[] = "Jog DIR high";
 static const char motor_current[] = "Max current ";
+static const char motor_rate[] = "Feed rate (pps) ";
+static const char motor_rate_hint[] = "Turn to adjust rate";
 static const char motor_pulses[] = "Jog steps ";
 static const char motor_unverified[] = "Driver unverified";
 static const char motor_rejected[] = "Request refused";
@@ -208,22 +211,36 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
       break;
     case FEEDER_UI_STEPPER:
       /* Rotate through rows, or adjust a pending value inside its range. */
-      if (!ui->stepper_editing) {
+      if (ui->stepper_running && !ui->stepper_editing) {
+        /* Keep the jog row selected so a press can stop the motion. */
+        feeder_stepper_settings_t *motor = &ui->controller->stepper[ui->channel];
+        motor->feed_rate = move(motor->feed_rate, FEEDER_FEED_RATE_MIN, FEEDER_FEED_RATE_MAX, forward);
+      } else if (!ui->stepper_editing) {
         /* Show the powered stall controls on every UART-mapped socket. */
         uint8_t const last = ui->stepper_supported ? STEPPER_STALL_THRESHOLD
-                                                   : STEPPER_IDLE_TIMEOUT;
+                                                   : STEPPER_FEED_RATE;
         ui->value = move(ui->value, STEPPER_BACK, last, forward);
-      } else {
-        /* Clamp setting edits at the endpoints. A backward turn at the
-         * shortest jog must keep that distance instead of selecting 2000.
+      } else if (ui->value == STEPPER_JOG_COUNT) {
+        /* On the coarse range, snap to the next thousand in the direction
+         * of travel. This also handles an old saved length such as 1500.
          */
+        uint16_t const jog = ui->stepper_preview;
+        if (forward && jog < FEEDER_JOG_MAX) {
+          ui->stepper_preview = jog < FEEDER_JOG_COARSE_UNIT ? jog + 1u
+              : (jog / FEEDER_JOG_COARSE_UNIT + 1u) * FEEDER_JOG_COARSE_UNIT;
+        } else if (!forward && jog > FEEDER_JOG_MIN) {
+          ui->stepper_preview = jog <= FEEDER_JOG_COARSE_UNIT ? jog - 1u
+              : ((jog - 1u) / FEEDER_JOG_COARSE_UNIT) * FEEDER_JOG_COARSE_UNIT;
+        }
+      } else {
+        /* Clamp setting edits before changing the preview. */
         bool const current = ui->value == STEPPER_CURRENT;
         bool const idle = ui->value == STEPPER_IDLE_TIMEOUT;
         bool const threshold = ui->value == STEPPER_STALL_THRESHOLD;
         uint16_t const first = threshold ? STALL_THRESHOLD_OFF : current ? FEEDER_CURRENT_MIN
-                               : idle ? FEEDER_IDLE_MIN_SECONDS : FEEDER_JOG_MIN;
+                               : idle ? FEEDER_IDLE_MIN_SECONDS : FEEDER_FEED_RATE_MIN;
         uint16_t const last = threshold ? STALL_THRESHOLD_LAST : current ? FEEDER_CURRENT_MAX
-                              : idle ? FEEDER_IDLE_MAX_SECONDS : FEEDER_JOG_MAX;
+                              : idle ? FEEDER_IDLE_MAX_SECONDS : FEEDER_FEED_RATE_MAX;
         if (forward && ui->stepper_preview < last) {
           ++ui->stepper_preview;
         } else if (!forward && ui->stepper_preview > first) {
@@ -339,7 +356,7 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
           return ui->stepper_enabled || ui->stepper_configuring
                      ? FEEDER_UI_STEPPER_DISABLE : FEEDER_UI_STEPPER_ENABLE;
         case STEPPER_CURRENT:
-        case STEPPER_JOG_COUNT:
+        case STEPPER_FEED_RATE:
         case STEPPER_IDLE_TIMEOUT: {
           /* Freeze jog-length and timeout edits during motion or UART setup.
            * A current edit can open immediately by releasing the driver.
@@ -350,7 +367,7 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
           }
           bool const editing_idle = ui->value == STEPPER_IDLE_TIMEOUT;
           uint8_t *setting = editing_current ? &motor->current
-                             : editing_idle ? &motor->idle_seconds : &motor->jog;
+                             : editing_idle ? &motor->idle_seconds : &motor->feed_rate;
           if (!ui->stepper_editing) {
             ui->stepper_preview = *setting;
             ui->stepper_editing = true;
@@ -372,6 +389,22 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
           }
           break;
         }
+        case STEPPER_JOG_COUNT:
+          /* Preview the wider jog count and commit it only on confirmation. */
+          if (ui->stepper_running || ui->stepper_configuring) {
+            break;
+          }
+          if (!ui->stepper_editing) {
+            ui->stepper_preview = motor->jog;
+            ui->stepper_editing = true;
+          } else {
+            ui->stepper_editing = false;
+            if (motor->jog != ui->stepper_preview) {
+              motor->jog = ui->stepper_preview;
+              return FEEDER_UI_SAVE;
+            }
+          }
+          break;
         case STEPPER_STALL_THRESHOLD:
           /* Commit the bench setting on the second click. Release a prior
            * jog, hold or pending enable before opening the editor.
@@ -545,7 +578,7 @@ bool feeder_ui_stall_sample(feeder_ui_t *ui, uint16_t load) {
 }
 
 /* Append a decimal value without pulling formatted I/O into firmware.
- * The caller reserves space for up to four digits and a terminator.
+ * The caller reserves space for up to five digits and a terminator.
  */
 static char *motor_decimal(char *out, uint16_t value) {
   /* Skip leading zeroes and always emit the units digit. */
@@ -724,6 +757,31 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     /* Scroll enough to keep the selected row visible below the fixed title. */
     uint8_t const first = first_visible_entry(ui->value);
     uint8_t const row_page = page == UI_TITLE_PAGE ? page : page + first;
+    if (ui->stepper_running && !ui->stepper_editing) {
+      /* Keep the active rate and controls visible for either jog direction. */
+      switch (page) {
+        case UI_TITLE_PAGE:
+          label = motor_rate;
+          break;
+        case UI_FIRST_CONTENT_PAGE:
+          label = motor_rate_hint;
+          break;
+        case UI_VALUE_PAGE:
+          label = motor_stop;
+          break;
+        default:
+          return false;
+      }
+      char *out = line;
+      while (*label != '\0') {
+        *out++ = *label++;
+      }
+      *out = '\0';
+      if (page == UI_TITLE_PAGE) {
+        motor_decimal(out, ui->controller->stepper[ui->channel].feed_rate * FEEDER_FEED_RATE_UNIT_PPS);
+      }
+      return page == UI_VALUE_PAGE;
+    }
     switch (row_page) {
       case UI_TITLE_PAGE:
         /* Show the current driver state in the title row. */
@@ -776,6 +834,12 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
                             ? ui->stepper_preview :
                               ui->controller->stepper[ui->channel].idle_seconds;
         break;
+      case STEPPER_FEED_RATE + UI_FIRST_CONTENT_PAGE:
+        label = motor_rate;
+        numeric_value = ui->stepper_editing && ui->value == STEPPER_FEED_RATE
+                            ? ui->stepper_preview : ui->controller->stepper[ui->channel].feed_rate;
+        numeric_value *= FEEDER_FEED_RATE_UNIT_PPS;
+        break;
       case STEPPER_DIAGNOSTIC + UI_FIRST_CONTENT_PAGE:
         label = stall_title;
         break;
@@ -793,6 +857,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
      */
     if (row_page == STEPPER_CURRENT + UI_FIRST_CONTENT_PAGE ||
         row_page == STEPPER_JOG_COUNT + UI_FIRST_CONTENT_PAGE ||
+        row_page == STEPPER_FEED_RATE + UI_FIRST_CONTENT_PAGE ||
         row_page == STEPPER_IDLE_TIMEOUT + UI_FIRST_CONTENT_PAGE) {
       char *out = line;
       while (*label != '\0') {
@@ -906,6 +971,10 @@ display_menu_arrow_t feeder_ui_arrow(const feeder_ui_t *ui, uint8_t page) {
       return entry == SETUP_EMULATE_ICONS ? DISPLAY_ARROW_NONE : DISPLAY_ARROW_NEXT;
     }
     case FEEDER_UI_STEPPER: {
+      /* During motion the jog screen replaces the menu and has no submenus. */
+      if (ui->stepper_running && !ui->stepper_editing) {
+        return DISPLAY_ARROW_NONE;
+      }
       /* The diagnostic entry opens a screen and may scroll up from the bottom. */
       uint8_t const entry = row + first_visible_entry(ui->value);
       if (entry == STEPPER_BACK) {

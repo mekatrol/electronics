@@ -89,9 +89,14 @@ and check that the menu offers Enable again after release. Set different
 idle timeouts for two feeders and wait for **SD saved**. Power-cycle and
 confirm both values are restored, then measure each ENABLE release against
 its restored timeout.
-For the settings check, save different current and jog values for two
-feeders, wait for the verified SD save, power-cycle and record the restored
-values. Check that both drivers start disabled. TODO: verify on hardware.
+With the motor disconnected, set a 30,000-pulse jog and capture STEP. Turn
+the encoder both ways during the move, and verify the measured rate settles
+to the displayed value and the full jog still produces 30,000 rising edges.
+Repeat and press the encoder during a rate change to verify that STEP returns
+low and ENABLE releases. Wait for **SD saved**, then check that the next jog
+starts at the last selected rate. Save different current, jog and feed rate
+values for two feeders, power-cycle and confirm each feeder restores its
+own values and both drivers start disabled. TODO: verify on hardware.
 
 ### Stall Detect validation
 

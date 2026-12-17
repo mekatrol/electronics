@@ -17,6 +17,8 @@
 #include "status_message.h"
 #include "tmc2209.h"
 
+#include <stddef.h>
+
 static encoder_t encoder;
 /* Start with an enabled SG threshold of 20 on every controller boot.
  * The operator can change it for the rest of the current session.
@@ -26,6 +28,7 @@ static uint8_t page; /* Next eight-pixel LCD strip to refresh. */
 static uint8_t home_arrow_frame; /* Quarter-turn sampled once per full Home refresh. */
 static bool dialog_drawn; /* True while the last refresh used the modal layout. */
 
+static bool jog_rate_changed; /* Queue one save after the current jog ends. */
 static uint32_t stall_poll_ms; /* Millisecond timestamp of last rate change or read request. */
 static bool stall_first_poll; /* True until the initial read at the requested speed starts. */
 
@@ -205,6 +208,11 @@ void feeder_panel_input(void) {
    * an item that is still obscured. Driver service must still run.
    */
   uint32_t const now_ms = hal_milliseconds();
+  if (jog_rate_changed && !ui.stepper_running) {
+    /* Leave the LCD available for live adjustment until motion ends. */
+    jog_rate_changed = false;
+    feeder_settings_changed(ui.controller, now_ms);
+  }
   if (status_message_text(now_ms)[0] != '\0' || dialog_drawn) {
     if (click) {
       status_message_dismiss(now_ms);
@@ -224,7 +232,17 @@ void feeder_panel_input(void) {
   }
   if (direction != 0) {
     uint16_t const previous_speed = ui.stall_speed;
+    feeder_stepper_settings_t *motor = ui.screen == FEEDER_UI_STEPPER
+                                          ? &ui.controller->stepper[ui.channel] : NULL;
+    uint8_t const previous_rate = motor ? motor->feed_rate : 0u;
     feeder_ui_move(&ui, direction > 0);
+    /* Apply each jog adjustment immediately and save the final starting
+     * rate after the last pulse or a stop.
+     */
+    if (motor && motor->feed_rate != previous_rate) {
+      stepper_set_speed(feeder_sockets[ui.channel], motor->feed_rate * FEEDER_FEED_RATE_UNIT_PPS);
+      jog_rate_changed = true;
+    }
     /* Publish a live target only for a real change. Samples and the
      * minimum will restart after the new rate settles.
      */
@@ -272,10 +290,11 @@ void feeder_panel_input(void) {
         break;
       case FEEDER_UI_STEPPER_JOG_LOW:
       case FEEDER_UI_STEPPER_JOG_HIGH:
-        /* Translate the saved encoder units to the exact bounded edge count. */
+        /* Translate the saved settings into an edge count and starting rate. */
         ui.stepper_rejected = !stepper_bench_move(
             feeder_sockets[ui.channel], action == FEEDER_UI_STEPPER_JOG_HIGH,
-            ui.controller->stepper[ui.channel].jog * FEEDER_JOG_PULSES_PER_UNIT);
+            ui.controller->stepper[ui.channel].jog * FEEDER_JOG_PULSES_PER_UNIT,
+            ui.controller->stepper[ui.channel].feed_rate * FEEDER_FEED_RATE_UNIT_PPS);
         break;
       case FEEDER_UI_NO_CHANGE:
         break;

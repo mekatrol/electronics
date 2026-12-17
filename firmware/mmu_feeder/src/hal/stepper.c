@@ -43,10 +43,9 @@ enum {
   STEP_SETUP_US = 1000u, /* Allow DIR and ENABLE to settle before stepping. */
   MIN_STEP_PERIOD_US = 500u, /* Limit CPU interrupt rate to 4000 edges/sec. */
   MAX_STEP_PERIOD_US = 20000u, /* Bound the time between steps to 20 ms. */
-  JOG_PERIOD_US = 5000u, /* 200 pulses per second for initial motion. */
   STALL_SETTLE_US = 20000u, /* Give StealthChop time to regulate at standstill. */
-  STALL_RAMP_DIVISOR = 32u, /* Change the period by at most about 3% per pulse. */
-  JOG_LIMIT_US = FEEDER_JOG_MAX * FEEDER_JOG_PULSES_PER_UNIT * JOG_PERIOD_US,
+  STEP_RAMP_DIVISOR = 32u, /* Change the period by at most about 3% per pulse. */
+  JOG_MAX_PULSES = FEEDER_JOG_MAX * FEEDER_JOG_PULSES_PER_UNIT, /* Maximum finite edge count. */
 };
 
 /* Each descriptor maps one logical channel to three GPIO-encoded pins. */
@@ -70,18 +69,17 @@ static const stepper_pins_t pins[STEPPER_CHANNEL_COUNT] = {
 static volatile stepper_channel_t active = STEPPER_CHANNEL_COUNT;
 /* Socket with a commanded hold, or the channel-count sentinel. */
 static volatile stepper_channel_t held = STEPPER_CHANNEL_COUNT;
-/* Current STEP period in microseconds during a powered stall test, or zero
- * for finite jogs. Timer 0 adjusts it during changes in target speed.
+/* Current STEP period in microseconds. Timer 0 adjusts it at falling edges.
  */
-static volatile uint32_t stall_period_us;
+static volatile uint32_t step_period_us;
 /* Requested STEP period in microseconds. Foreground writes it and Timer 0
  * reads it after a falling STEP edge so the current pulse keeps its width.
  */
-static volatile uint32_t stall_target_us;
+static volatile uint32_t step_target_us;
 /* Idle match delay in microseconds, captured on enable for the held socket. */
 static volatile uint32_t hold_idle_us;
 static volatile uint32_t remaining; /* Rising edges left in a finite burst. */
-static volatile uint32_t low_us; /* Delay from falling edge to next rising edge. */
+static volatile bool continuous_motion; /* True for a waveform without a finite edge count. */
 static volatile bool step_high; /* Whether the next edge must end a pulse. */
 
 /* Start a fresh interval after each output transition. Reset is explicit so
@@ -162,12 +160,11 @@ void stepper_initialize(void) {
  */
 static bool start_waveform(stepper_channel_t channel, bool dir_high,
                            uint32_t count, uint32_t period_us, bool continuous) {
-  /* Check the channel before indexing pins. Divide the time
-   * budget by the validated period so a large count cannot overflow it.
+  /* Validate the socket, rate and finite edge count independently.
    */
   if ((uint32_t)channel >= STEPPER_CHANNEL_COUNT ||
       period_us < MIN_STEP_PERIOD_US || period_us > MAX_STEP_PERIOD_US ||
-      (!continuous && (count == 0u || count > JOG_LIMIT_US / period_us))) {
+      (!continuous && (count == 0u || count > JOG_MAX_PULSES))) {
     return false;
   }
 
@@ -184,10 +181,10 @@ static bool start_waveform(stepper_channel_t channel, bool dir_high,
      */
     cancel_match();
     gpio_write(pins[channel].dir, dir_high);
-    stall_period_us = continuous ? period_us : 0u;
-    stall_target_us = stall_period_us;
+    step_period_us = period_us;
+    step_target_us = step_period_us;
     remaining = count;
-    low_us = period_us - STEP_HIGH_US;
+    continuous_motion = continuous;
     step_high = false;
     active = channel;
     /* Allow DIR to settle before the first edge. The stall test also needs
@@ -238,11 +235,36 @@ void stepper_bench_disable(stepper_channel_t channel) {
   }
 }
 
-bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulses) {
-  /* Bound the jog before arming the timer. Every count is a STEP rising
-   * edge regardless of the driver's input microstepping.
+/* Convert a whole pulses/s command into the timer interval. Zero signals
+ * an invalid command, so neither starting nor updating can divide by zero.
+ */
+static uint32_t speed_period(uint16_t pulses_per_second) {
+  if (pulses_per_second < MICROSECONDS_PER_SECOND / MAX_STEP_PERIOD_US ||
+      pulses_per_second > MICROSECONDS_PER_SECOND / MIN_STEP_PERIOD_US) {
+    return 0u;
+  }
+  return MICROSECONDS_PER_SECOND / pulses_per_second;
+}
+
+bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulses,
+                        uint16_t pulses_per_second) {
+  /* Each count is a STEP rising edge at the driver's input resolution. */
+  return start_waveform(channel, dir_high, pulses, speed_period(pulses_per_second), false);
+}
+
+bool stepper_set_speed(stepper_channel_t channel, uint16_t pulses_per_second) {
+  /* Publish a new target only while this socket still owns the timer.
+   * Leave the in-flight edge armed so a live update cannot truncate a pulse.
    */
-  return start_waveform(channel, dir_high, pulses, JOG_PERIOD_US, false);
+  uint32_t const period = speed_period(pulses_per_second);
+  uint32_t interrupt_mask;
+  __asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(interrupt_mask) :: "memory");
+  bool const accepted = period != 0u && stepper_bench_running(channel);
+  if (accepted) {
+    step_target_us = period;
+  }
+  __asm volatile("msr primask, %0" :: "r"(interrupt_mask) : "memory");
+  return accepted;
 }
 
 bool stepper_start_stall_test(stepper_channel_t channel) {
@@ -257,17 +279,17 @@ void stepper_stall_set_speed(stepper_channel_t channel, uint16_t pulses_per_seco
   /* Command only an active powered stall waveform. A stale request after
    * Stop cannot start the timer or change a finite jog.
    */
-  if (stepper_bench_running(channel) && stall_period_us != 0u &&
+  if (stepper_bench_running(channel) && continuous_motion &&
       pulses_per_second >= STEPPER_STALL_MIN_PPS &&
       pulses_per_second <= STEPPER_STALL_MAX_PPS) {
-    stall_target_us = MICROSECONDS_PER_SECOND / pulses_per_second;
+    stepper_set_speed(channel, pulses_per_second);
   }
 }
 
 bool stepper_stall_at_speed(stepper_channel_t channel) {
   /* Compare the commanded period with the one applied by the timer. */
-  return stepper_bench_running(channel) && stall_period_us != 0u &&
-         stall_period_us == stall_target_us;
+  return stepper_bench_running(channel) && continuous_motion &&
+         step_period_us == step_target_us;
 }
 
 void stepper_stop(void) {
@@ -314,38 +336,33 @@ void TIMER0_IRQHandler(void) {
   step_high = !step_high;
   gpio_write(pins[active].step, step_high);
 
-  /* Keep STEP high time fixed. On each falling edge ease the period toward
-   * the encoder-selected target in either direction, snapping to it once
-   * within one increment so all later pulses have a stable period.
+  /* Count rising edges for finite moves and give every pulse its full
+   * high interval. Complete a finite move only after its last falling edge.
    */
-  if (stall_period_us != 0u) {
-    if (step_high) {
-      arm_edge(STEP_HIGH_US);
-    } else {
-      uint32_t const period = stall_period_us;
-      uint32_t const target = stall_target_us;
-      uint32_t const increment = period / STALL_RAMP_DIVISOR;
-      if (target + increment < period) {
-        stall_period_us = period - increment;
-      } else if (target > period + increment) {
-        stall_period_us = period + increment;
-      } else {
-        stall_period_us = target;
-      }
-      arm_edge(stall_period_us - STEP_HIGH_US);
+  if (step_high) {
+    if (!continuous_motion) {
+      --remaining;
     }
+    arm_edge(STEP_HIGH_US);
+    return;
+  }
+  if (!continuous_motion && remaining == 0u) {
+    finish_burst();
     return;
   }
 
-  /* Count rising edges for finite moves and complete on the last falling
-   * edge, after the final pulse has had its full high interval.
+  /* Ease toward the latest target at the falling edge. Only the low
+   * interval changes, so pulse width and finite counts stay independent.
    */
-  if (step_high) {
-    --remaining;
-    arm_edge(STEP_HIGH_US);
-  } else if (remaining != 0u) {
-    arm_edge(low_us);
+  uint32_t const period = step_period_us;
+  uint32_t const target = step_target_us;
+  uint32_t const increment = period / STEP_RAMP_DIVISOR;
+  if (target + increment < period) {
+    step_period_us = period - increment;
+  } else if (target > period + increment) {
+    step_period_us = period + increment;
   } else {
-    finish_burst();
+    step_period_us = target;
   }
+  arm_edge(step_period_us - STEP_HIGH_US);
 }

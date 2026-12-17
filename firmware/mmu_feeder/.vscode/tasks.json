@@ -76,6 +76,17 @@
             }
         },
         {
+            // Run each task to completion before starting the next so a build failure prevents flashing.
+            "label": "Clean, build, and flash",
+            "dependsOrder": "sequence",
+            "dependsOn": [
+                "Clean",
+                "Build",
+                "Flash"
+            ],
+            "problemMatcher": []
+        },
+        {
             // Build and program the target using the Makefile OpenOCD recipe. The debug probe and board must be connected.
             "label": "Flash",
             "type": "process",

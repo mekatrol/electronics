@@ -32,11 +32,19 @@ bool stepper_bench_running(stepper_channel_t channel);
 bool stepper_bench_enable(stepper_channel_t channel, uint8_t idle_seconds);
 void stepper_bench_disable(stepper_channel_t channel);
 
-/* Emit a finite jog of up to 2000 STEP pulses at 200 pulses/s. The driver
+/* Emit a finite jog of up to 30,000 STEP pulses at the commanded rate. The driver
  * stays enabled for the idle timeout after completion. Direction is the
  * electrical DIR level.
  */
-bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulses);
+bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulses,
+                        uint16_t pulses_per_second);
+
+/* Change the target rate of an active waveform, in whole STEP pulses/s.
+ * Accepts 50–2000 pulses/s. Timer 0 approaches the rate at pulse boundaries
+ * while preserving direction and the remaining count. Returns false for
+ * an idle socket or a rate outside the timer range.
+ */
+bool stepper_set_speed(stepper_channel_t channel, uint16_t pulses_per_second);
 
 /* Stall-test speed settings are in STEP pulses per second. The default is
  * 1/8 rev/s on the bench motor with 1600 STEP pulses per revolution.

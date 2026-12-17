@@ -54,18 +54,24 @@ enum {
   FEEDER_CURRENT_DIVISOR = 32u,                /* Number of TMC2209 current scale levels. */
   FEEDER_CURRENT_MAX = FEEDER_CURRENT_DIVISOR, /* Full hardware reference. */
   FEEDER_CURRENT_DEFAULT = 16u,                /* Startup and SD reset scale from the shaft stall check. */
-  FEEDER_JOG_PULSES_PER_UNIT = 100u,           /* Encoder adjustment increment. */
+  FEEDER_JOG_PULSES_PER_UNIT = 100u,           /* Storage unit and fine encoder increment. */
   FEEDER_JOG_MIN = 1u,                         /* Start at the shortest bench jog. */
   FEEDER_IDLE_MIN_SECONDS = 1u, /* Keep automatic release enabled at every setting. */
   FEEDER_IDLE_MAX_SECONDS = 120u, /* Bound the hold to two minutes. */
   FEEDER_IDLE_DEFAULT_SECONDS = 20u, /* Startup, reset and older SD records. */
-  FEEDER_JOG_MAX = 20u,                        /* 2000 pulses keeps the move bounded. */
+  FEEDER_JOG_COARSE_UNIT = 10u, /* At 1000 pulses, switch to 1000-pulse increments. */
+  FEEDER_JOG_MAX = 300u, /* Bound a jog to 30,000 STEP pulses. */
+  FEEDER_FEED_RATE_UNIT_PPS = 100u, /* STEP pulses/s per encoder detent and storage unit. */
+  FEEDER_FEED_RATE_MIN = 1u, /* 100 STEP pulses/s for slow bench motion. */
+  FEEDER_FEED_RATE_DEFAULT = 2u, /* Preserve the initial 200 STEP pulses/s. */
+  FEEDER_FEED_RATE_MAX = 20u, /* 2000 STEP pulses/s, the Timer 0 speed ceiling. */
 };
 
 typedef struct {
   uint8_t current; /* Committed run and hold scale, in 1/32 units. */
-  uint8_t jog;     /* Committed jog length, in groups of 100 STEP pulses. */
+  uint16_t jog;     /* Committed jog length, in groups of 100 STEP pulses. */
   uint8_t idle_seconds; /* Rest time before automatic release, in whole seconds. */
+  uint8_t feed_rate; /* Starting rate in units of FEEDER_FEED_RATE_UNIT_PPS. */
 } feeder_stepper_settings_t;
 
 /* Keep each channel's operation and filament metadata alongside the shared
