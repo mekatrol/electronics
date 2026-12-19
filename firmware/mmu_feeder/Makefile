@@ -180,10 +180,12 @@ $(MMU_FEEDER_BIN): $(MMU_FEEDER_ELF)
 	$(PYTHON) tools/lpc_vector_checksum.py $@
 
 # Link the object files at the flash and RAM addresses defined in the board
-# linker script and emit a map for inspection.
-$(MMU_FEEDER_ELF): $(MMU_FEEDER_OBJS) $(MMU_FEEDER_LINKER)
+# linker script and emit a map for inspection. Link GCC's arithmetic support
+# after the firmware objects for the PID controller's wide integer divisions.
+# Startup and memory initialization still come from the firmware.
+$(MMU_FEEDER_ELF): $(MMU_FEEDER_OBJS) $(MMU_FEEDER_LINKER) Makefile
 	$(call make_output_dir)
-	$(CC) $(MMU_FEEDER_OBJS) $(COMMON_LDFLAGS) -Wl,-Map=$(MMU_FEEDER_MAP) -T$(MMU_FEEDER_LINKER) -o $@
+	$(CC) $(MMU_FEEDER_OBJS) $(COMMON_LDFLAGS) -Wl,-Map=$(MMU_FEEDER_MAP) -T$(MMU_FEEDER_LINKER) -lgcc -o $@
 
 # Compile a C translation unit into its corresponding object without linking
 # it yet.

@@ -1,10 +1,12 @@
-/* The onboard proportional (P) stage uses Hall counts from the ADS1015,
+/* The onboard feedback service uses Hall counts from the ADS1015,
  * an external analog-to-digital converter scanned in feeder order. It
  * calculates a signed STEP rate for the panel's local feedback executor.
  * A magnet on the spring shuttle changes the Hall sensor voltage as the
  * shuttle moves. STEP pulses advance a motor driver and DIR selects
  * direction. The panel owns motion authority and releases ENABLE at zero
- * rate. It publishes the applied rate for display and USB.
+ * rate. It publishes the applied rate for display and USB. Shadow channels
+ * use proportional (P) feedback. The local Feeder 2 servo can also integrate
+ * sustained error (I) and damp fast motion with a derivative term (D).
  */
 #include "feeder_proportional.h"
 
@@ -16,7 +18,26 @@ static feeder_p_snapshot_t channels[FEEDER_CHANNEL_COUNT] = {
 };
 
 static uint16_t servo_gain = FEEDER_P_GAIN; /* Feeder 2 bidirectional gain for the next conversion, in hundredths. */
-static int16_t servo_deadband_counts; /* Feeder 2 half-width for the next conversion, zero while inactive. */
+static uint16_t servo_cap_pps; /* Feeder 2 panel cap in pulses/s, zero outside active local control. */
+static uint16_t servo_ki; /* Integral gain in hundredths of pulses/s per count-second. */
+static uint16_t servo_kd; /* Derivative gain in hundredths of pulses/s per count/s. */
+
+enum {
+  MS_PER_SECOND = 1000, /* Convert ADC acquisition intervals from milliseconds to seconds. */
+  PID_FRACTION_SCALE = 1000, /* Preserve thousandths of a count/s or gain-weighted pulse/s. */
+  PID_RATE_SCALE = FEEDER_P_GAIN_SCALE * PID_FRACTION_SCALE, /* Stored rate units per pulse/s. */
+  PID_D_FILTER_MS = 250, /* First-order derivative filter time constant, on the order of one ADC scan. TODO: verify on hardware. */
+};
+
+typedef struct {
+  int64_t integral; /* Integrated rate contribution in PID_RATE_SCALE units per pulse/s. */
+  int64_t velocity; /* Filtered Hall measurement slope in millicounts/s. */
+  uint32_t tick; /* Wrapping acquisition tick of the previous valid out-of-band sample. */
+  int16_t counts; /* Raw Hall counts at that tick, used for derivative on measurement. */
+  bool seeded; /* True while the active servo has a preceding sample for time-based terms. */
+} pid_history_t;
+
+static pid_history_t pid; /* Foreground-owned history for the active Feeder 2 servo only. */
 
 void feeder_proportional_set_feed_cap(uint16_t cap_pps) {
   /* Keep the original gain calibration against the raw error at 585
@@ -26,11 +47,86 @@ void feeder_proportional_set_feed_cap(uint16_t cap_pps) {
   uint16_t const gain_for_cap = (cap_pps * FEEDER_P_GAIN_SCALE + TRIAL_ERROR - 1u) / TRIAL_ERROR;
   servo_gain = gain_for_cap > FEEDER_P_GAIN ? gain_for_cap : FEEDER_P_GAIN;
 
-  /* Select the deadband whenever the panel has configured a local servo
-   * cap, even if that cap leaves Kp at its baseline value. A released
-   * session goes back to the original diagnostic response. */
-  servo_deadband_counts = cap_pps == FEEDER_P_FEED_CAP_INACTIVE ?
-      0 : FEEDER_P_FEEDER_2_DEADBAND_COUNTS;
+  /* A new cap changes gain and available actuator effort. Clear stored
+   * effort and slope so neither carries across configuration or release. */
+  if (servo_cap_pps != cap_pps) {
+    pid.seeded = false;
+    servo_cap_pps = cap_pps;
+  }
+}
+
+void feeder_proportional_set_pid_gains(uint16_t ki, uint16_t kd) {
+  /* Discard history on a gain change because it was computed for the old
+   * tuning. Reapplying the same gains does not disturb an active sample. */
+  if (servo_ki != ki || servo_kd != kd) {
+    pid.seeded = false;
+    servo_ki = ki;
+    servo_kd = kd;
+  }
+}
+
+static int64_t pid_rate(const ads1015_sample_t *sample, int32_t error, int32_t limit) {
+  /* Work in scaled rate units so weak integral corrections can build up
+   * across samples. Inside the deadband release the driver and forget
+   * stored effort and slope. The next excursion starts on proportional only. */
+  int64_t const proportional = (int64_t)error * servo_gain * PID_FRACTION_SCALE;
+  if (error == 0) {
+    pid.seeded = false;
+    return 0;
+  }
+
+  /* Measure elapsed time using unsigned subtraction across a clock wrap.
+   * The first sample, a same-tick sample or a gap beyond the freshness
+   * cutoff supplies no reliable interval for integration or differentiation. */
+  uint32_t const elapsed = sample->acquired_ms - pid.tick;
+  bool const timed = pid.seeded && elapsed != 0 && elapsed <= FEEDER_P_MAX_AGE_MS;
+  if (!timed) {
+    pid.integral = 0;
+    pid.velocity = 0;
+  }
+
+  /* Differentiate measured position, with a negative sign to oppose
+   * motion toward the target. The first-order low-pass filter weights
+   * the change by dt/(tau + dt) to attenuate Hall noise with irregular scans. */
+  if (timed && servo_kd != 0) {
+    int64_t const velocity = (int64_t)(sample->counts - pid.counts) *
+        MS_PER_SECOND * PID_FRACTION_SCALE / elapsed;
+    pid.velocity += (velocity - pid.velocity) * elapsed / (PID_D_FILTER_MS + elapsed);
+  }
+  int64_t const derivative = -pid.velocity * servo_kd;
+
+  /* Store the measured position and timestamp for the next conversion
+   * before considering saturation, so derivative timing stays continuous. */
+  pid.tick = sample->acquired_ms;
+  pid.counts = sample->counts;
+  pid.seeded = true;
+
+  /* Conditional integration blocks changes that would push farther into
+   * saturation. Use the smaller of the request and panel limits and the
+   * same directional travel guards as the executor. An increment in the
+   * opposite direction can unwind stored effort even while saturated. */
+  if (timed && servo_ki != 0) {
+    int32_t const cap = servo_cap_pps < limit ? servo_cap_pps : limit;
+    int64_t const bound = (int64_t)cap * PID_RATE_SCALE;
+    int64_t const upper = sample->counts >= FEEDER_PID_FEED_GUARD_COUNTS ? 0 : bound;
+    int64_t const lower = sample->counts <= FEEDER_PID_RETRACT_GUARD_COUNTS ? 0 : -bound;
+    int64_t const increment = (int64_t)error * servo_ki * elapsed * PID_FRACTION_SCALE / MS_PER_SECOND;
+    int64_t candidate = pid.integral + increment;
+    /* Also bound the stored term itself so cancellation by P or D cannot
+     * hide more integral effort than the actuator can deliver. */
+    if (candidate > bound) {
+      candidate = bound;
+    } else if (candidate < -bound) {
+      candidate = -bound;
+    }
+    int64_t const trial = proportional + derivative + candidate;
+    if ((increment > 0 && trial <= upper) || (increment < 0 && trial >= lower)) {
+      pid.integral = candidate;
+    }
+  }
+
+  /* Convert once after summing, retaining the P-only truncation behavior. */
+  return (proportional + pid.integral + derivative) / PID_RATE_SCALE;
 }
 
 void feeder_proportional_service(void) {
@@ -57,9 +153,14 @@ void feeder_proportional_service(void) {
       state->fault = FEEDER_P_VALID;
     }
     if (state->fault != FEEDER_P_VALID) {
+      /* Faults invalidate both the immediate request and dynamic history,
+       * even when the ADC has yet to deliver a new conversion. */
       state->error_counts = 0;
       state->requested_pps = 0;
       state->applied_pps = 0;
+      if (index == FEEDER_P_FEEDER_2) {
+        pid.seeded = false;
+      }
       continue;
     }
 
@@ -69,20 +170,20 @@ void feeder_proportional_service(void) {
       continue;
     }
 
-    /* P responds to the present error. Integral and derivative terms are
-     * disabled, so no past error or elapsed time contributes to the command.
-     * Widen the product before scaling. Division truncates toward zero. */
+    /* P responds to the present error. Keep the full midpoint error in
+     * the snapshot even when the deadband suppresses correction. */
     state->error_counts = FEEDER_P_SETPOINT_COUNTS - state->sample.counts;
 
     /* Keep raw midpoint error in diagnostics. For Feeder 2, use only
      * the signed distance beyond the closest band edge for correction.
      * An inclusive band makes the request zero at both edges. */
     int32_t control_error = state->error_counts;
-    if (index == FEEDER_P_FEEDER_2) {
-      if (control_error > servo_deadband_counts) {
-        control_error -= servo_deadband_counts;
-      } else if (control_error < -servo_deadband_counts) {
-        control_error += servo_deadband_counts;
+    bool const local_servo = index == FEEDER_P_FEEDER_2 && servo_cap_pps != FEEDER_P_FEED_CAP_INACTIVE;
+    if (local_servo) {
+      if (control_error > FEEDER_P_FEEDER_2_DEADBAND_COUNTS) {
+        control_error -= FEEDER_P_FEEDER_2_DEADBAND_COUNTS;
+      } else if (control_error < -FEEDER_P_FEEDER_2_DEADBAND_COUNTS) {
+        control_error += FEEDER_P_FEEDER_2_DEADBAND_COUNTS;
       } else {
         control_error = 0;
       }
@@ -91,10 +192,12 @@ void feeder_proportional_service(void) {
     /* Apply the same gain and request limit to either sign on Feeder 2.
      * Read-only channels retain their baseline P settings. The panel
      * applies the selected rate cap and direction-specific travel guards. */
-    bool const fast_servo = index == FEEDER_P_FEEDER_2 && servo_gain > FEEDER_P_GAIN;
+    bool const fast_servo = local_servo && servo_gain > FEEDER_P_GAIN;
     state->gain = fast_servo ? servo_gain : FEEDER_P_GAIN;
     int32_t const limit = fast_servo ? FEEDER_P_FAST_FEED_LIMIT_PPS : FEEDER_P_LIMIT_PPS;
-    int32_t rate = control_error * state->gain / FEEDER_P_GAIN_SCALE;
+    int64_t rate = local_servo && (servo_ki != 0 || servo_kd != 0) ?
+        pid_rate(&state->sample, control_error, limit) :
+        control_error * state->gain / FEEDER_P_GAIN_SCALE;
     if (rate > limit) {
       rate = limit;
     } else if (rate < -limit) {

@@ -7,20 +7,14 @@ onboard temperature ADC, the onboard SD interface and the LCD. The startup path 
 from FAT16 or FAT32 when a settings file is present.
 
 The display, menu and Hall diagnostics are working. Feeder 2 runs local
-sensor-driven P control from its Sensor screen, and the project owner
-reported good bidirectional midpoint tracking. Next, characterize Feeder 2
-under filament load and continue bring-up of the remaining stepper channels.
-Preload and printer-independent MMU integration remain future work.
-Native USB CDC supports Feeder 2 timing experiments and live feedback.
-
-The [Feeder 2 control plan](docs/feeder-2-control-plan.md) covers the
-working P controller and follow-up measurements. See
-[Bench tests](BENCH_TESTS.md) for reported observations and verification
-procedures.
+sensor-driven control from its Sensor screen. The owner reports good
+bidirectional midpoint tracking with the proportional defaults. Native
+USB CDC provides live feedback and motor-disabled timing diagnostics.
+See [Bench tests](BENCH_TESTS.md) for hardware observations.
 
 ## Native USB host connectivity
 
-With motor power disconnected, install the standard timing firmware and
+With motor power disconnected, install the feeder firmware and
 connect the SKR's native USB port with a data cable. The firmware exposes a
 USB Communications Device Class virtual serial port called **MMU Feeder**.
 Look for a `COM` port on Windows 10/11 or a `/dev/ttyACM*` port on Linux.
@@ -76,7 +70,8 @@ each feeder. The baseline controller clamps the signed request to
 ±100 STEP pulses/s. Invalid feedback clears the error and requested rate.
 A sample older than 250 ms clears the request even if no new result
 arrives. The cutoff gives margin over the 169 ms Feeder 2 scan interval
-observed on Linux. Ki and Kd are zero in this stage.
+observed on Linux. The local Feeder 2 servo supports PID and defaults to
+the working proportional-only settings.
 
 Open **Feeder 2 → Sensor** to start local Hall feedback automatically once
 the TMC2209 verifies the saved current. Press the encoder to exit and
@@ -98,12 +93,11 @@ if the magnet passes the sensor.
 | 780 through 820, inclusive | Release the driver | STEP idle | 0 |
 | Above 820, toward the reported 1061-count feed end | Retract | Low | −1,815 pulses/s at 1015 |
 
-The local Feeder 2 P loop uses the signed distance beyond the nearest
-deadband edge and reports raw error from 800 on the LCD and USB. To
-compare with the original P response, set
-`FEEDER_P_FEEDER_2_DEADBAND_COUNTS` to zero in
-[src/include/feeder_proportional.h](src/include/feeder_proportional.h)
-and run `make clean all` before flashing the comparison build.
+The local Feeder 2 loop uses the signed distance beyond the nearest
+deadband edge and reports raw error from 800 on the LCD and USB.
+`FEEDER_P_FEEDER_2_DEADBAND_COUNTS` sets the 20-count half-width at build
+time. A value of zero disables the deadband.
+[Controller settings header](src/include/feeder_proportional.h)
 
 A valid reading below 578 can still command feed. At or below 578 the
 retract guard inhibits retract. At or above 950 the feed guard inhibits
@@ -123,6 +117,30 @@ At 2,000 the display shows `Kp x100 931`, or 9.31 pulses/s per Hall count
 of error. `Req` is the controller's signed request. `Out` shows the
 signed rate applied by Timer 0 and is zero when idle.
 
+### Feeder 2 controller settings
+
+The working configuration uses proportional control. The optional PID
+terms are set at build time by `FEEDER_PID_FEEDER_2_KI` and
+`FEEDER_PID_FEEDER_2_KD` in
+[feeder_proportional.h](src/include/feeder_proportional.h). Both default
+to zero. Ki is in hundredths of
+(STEP pulses/s) per count-second and Kd is in hundredths of (STEP
+pulses/s) per count/s. The rate cap still selects Kp as described above.
+The direction and speed examples use the default zero Ki and Kd.
+
+The integral accumulates the error beyond the deadband using elapsed
+acquisition time. It skips increments that would push farther against
+the rate cap or a directional travel guard. The derivative opposes Hall
+position changes using a first-order low-pass filter with a 250 ms time
+constant. Inside the deadband the servo requests zero and clears both
+terms. Servo stop, loss of feedback and changes to the cap or gains also
+clear their history. Each restart begins with a proportional-only sample.
+
+The LCD and USB F1 stream report Kp and the combined signed request.
+Feeder 2's Ki and Kd values come from the build settings.
+
+### Feeder 2 timing and stops
+
 Timer 0 generates a continuous STEP stream between Hall conversions.
 At 2,000 pulses/s the nominal period is 500 µs and STEP stays high for
 20 µs. A same-direction update preserves phase and ENABLE. A reversal
@@ -133,11 +151,7 @@ configuration again and waits for another fresh reading before stepping.
 Driver UART or timer failures add a 500 ms retry delay. A pause restores
 the configured entry cap. Zero saved current keeps the driver off.
 
-The project owner reported that the bidirectional P servo worked very
-well. Keep Ki and Kd at zero for the next bench runs. Scoped STEP timing,
-loaded peak travel and coast at the working setting still need
-measurement in both directions. See the [bench procedure](BENCH_TESTS.md#feeder-2-sensor-servo)
-and [next steps](docs/feeder-2-control-plan.md#5-next-steps-for-the-working-p-controller).
+### Live USB monitor
 
 From a terminal, run the same live monitor with pySerial. Press Ctrl+C to
 stop, or pass `--seconds` for a timed run.
@@ -152,7 +166,7 @@ priority. The stream includes sample sequence, acquisition tick and age so
 the host can identify skipped conversions and timing gaps. Fault or applied-rate changes
 can produce another row for the same sample. If the host stops reading,
 the firmware keeps the latest snapshot for each feeder and continues
-running P. See the [F1 wire format](docs/feeder-2-control-plan.md#proportional-feedback-wire-format)
+running the onboard controller. See the [USB wire format](#usb-wire-format)
 and [bench procedure](BENCH_TESTS.md#proportional-feedback).
 
 ## Feeder 2 USB diagnostics
@@ -177,10 +191,59 @@ dry-run rate of −100 STEP pulses/s. The physical STEP rate for these USB
 commands is zero. The terminal reports rate latency and missed host slots
 for this bench mode. The LCD still has its existing bench jog controls.
 
-USB remains available for diagnostics and defined remote commands. UART0
-retains its existing diagnostics. See the
-[control plan](docs/feeder-2-control-plan.md#version-1-wire-format) and
-[bench procedure](BENCH_TESTS.md#feeder-2-usb-timing).
+USB commands operate on telemetry and the dry-run timing backend.
+Powered feedback is controlled locally from the Sensor screen.
+UART0 retains its diagnostics and local stop command.
+See the [USB timing bench record](BENCH_TESTS.md#feeder-2-usb-timing).
+
+### USB wire format
+
+Records are ASCII with single-space separators and end with LF. USB packet
+boundaries can occur anywhere in a line. Numeric fields use lowercase
+hexadecimal. A `u32` takes eight digits, a `u16` or two's-complement
+`i16` takes four, and flags and result codes take one. The firmware
+discards malformed or oversized commands through LF.
+
+| Record | Fields in wire order |
+| --- | --- |
+| `C1` command (36 bytes before LF) | Session u32, command sequence u32, referenced sample u32, uppercase opcode, requested rate i16 |
+| `A1` acknowledgment | Session u32, command sequence u32, result, decision tick u32, backend tick u32, shadow rate i16 |
+| `T1` Feeder 2 timing telemetry | Sample sequence u32, acquisition tick u32, counts i16, validity, age u32, armed flag, dry-run requested rate i16, dry-run applied rate i16, fault |
+| `F1` controller feedback (64 bytes including LF) | One-based feeder number, sample sequence u32, acquisition tick u32, age u32, counts i16, setpoint i16, raw error i16, Kp in hundredths u16, requested rate i16, applied rate i16, fault |
+
+All rates use STEP pulses/s. Tick and age fields use the firmware's
+wrapping millisecond clock. Use unsigned subtraction for elapsed time.
+The sample sequence advances on each successful conversion read. Age
+is `ffffffff` before the first read. Fault codes are `0` healthy,
+`1` awaiting conversion, `2` ADC error, `3` stale and `4` board fault.
+T1 uses a 100 ms freshness limit and F1 uses 250 ms. A fault clears T1
+validity and clears F1 error and request.
+
+| Opcode | Function |
+| --- | --- |
+| `Q` | Request T1 status. |
+| `M` | Subscribe to F1 for all five feeders. |
+| `A` | Arm a dry run with a new nonzero session ID and a current valid sample reference. |
+| `R` | Set a dry-run rate from −2,000 to +2,000 pulses/s using the latest valid sample sequence. |
+| `S`, `D` | Clear the dry-run rate and release the session, including when feedback is invalid. |
+
+Only `R` accepts a nonzero rate. Commands within an active dry-run
+session must have increasing command sequences. A1 echoes the session and
+command sequence. Results are `0` accepted, `1` session error, `2`
+repeated or out-of-order command, `3` invalid sample reference and `4`
+invalid opcode, rate or session value. Accepted dry-run commands reach the
+backend on a subsequent scheduler pass. For status, subscriptions and
+rejections, both A1 ticks give the decision time. The T1 physical applied
+rate is always zero.
+
+Send `C1 00000000 00000001 00000000 M 0000` followed by LF to subscribe.
+After the acknowledgment, F1 sends an initial snapshot of each feeder,
+then reports new conversions and fault or applied-rate changes. F1 takes
+over automatic T1 updates. A status request or dry-run state change can
+still produce T1. USB stream reset, detach or terminal close clears the
+subscription and pending dry-run state. Under transmit backpressure, the
+firmware retains pending acknowledgments and sends the latest available
+snapshot when there is room.
 
 ## SKR 1.4 Turbo
 

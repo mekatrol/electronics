@@ -178,12 +178,14 @@ def run_proportional(port, seconds, timeout):
         feeder, sample, tick, age, counts, target, error, gain, request, applied, fault = (
             int(field, 16) for field in match.groups()
         )
+        # F1 carries Kp. The local PID build settings supply Ki and Kd, so
+        # the host prints only the gain the firmware actually reports.
         # Flush each line so the Debug Console displays feedback as it arrives.
         age_text = "n/a" if age == NO_SAMPLE_AGE else f"{age} ms"
         health = PROPORTIONAL_FAULTS.get(fault, f"fault {fault}")
         print(f"Feeder {feeder} | sample {sample} @ {tick} ms | age {age_text} | {health} | "
               f"ADC {signed(counts)} | SP {signed(target)} | Err {signed(error):+d} | "
-              f"Kp {gain / 100:.2f} Ki 0 Kd 0 | Req {signed(request):+d} | Out {signed(applied):+d}",
+              f"Kp {gain / 100:.2f} | Req {signed(request):+d} | Out {signed(applied):+d}",
               flush=True)
         received = True
         deadline = end
@@ -464,7 +466,7 @@ def main():
     mode.add_argument("--timing", action="store_true",
                         help="explicitly run the motor-disabled rate timing test")
     mode.add_argument("--proportional", action="store_true",
-                      help="show live P feedback for all five feeders until stopped")
+                      help="show live controller feedback for all five feeders until stopped")
     parser.add_argument("--csv", help="new CSV path for Feeder 2 diagnostics or timing")
     parser.add_argument("--hz", type=int, choices=(50, 100), default=DEFAULT_HZ)
     parser.add_argument("--seconds", type=float,

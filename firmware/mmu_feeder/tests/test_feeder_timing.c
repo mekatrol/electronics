@@ -1,6 +1,7 @@
 /* Exercise the foreground Feeder 2 timing protocol with a fake USB stream,
  * firmware clock and ADS1015 sample. No board registers or motor outputs
- * are linked. The scenarios cover packet boundaries and stream lifetime.
+ * are linked. The scenarios cover packet boundaries, stream lifetime and
+ * local PID math driven by timed Hall conversions.
  */
 
 #include "ads1015.h"
@@ -22,13 +23,13 @@ enum {
   STALE_MS = 201u, /* One millisecond past the protocol freshness limit. */
 };
 
-static uint32_t tick = INITIAL_MS;
-static uint32_t epoch = BOOT_EPOCH;
+static uint32_t tick = INITIAL_MS; /* Mock wrapping millisecond clock. */
+static uint32_t epoch = BOOT_EPOCH; /* Current mock USB session identity. */
 static const char *incoming; /* One pending fake OUT packet, or NULL. */
 static char outgoing[USB_CDC_PACKET_BYTES + 1u]; /* Last IN packet with C string terminator. */
 static uint32_t acquisition = INITIAL_MS; /* Clock tick stamped on the current mock conversion. */
 static uint32_t sequence = 1u; /* Incremented by scenarios that publish a new conversion. */
-static int16_t hall_counts[FEEDER_CHANNEL_COUNT] = {800, 800, 800, 800, 800};
+static int16_t hall_counts[FEEDER_CHANNEL_COUNT] = {800, 800, 800, 800, 800}; /* Per-channel mock ADC counts. */
 static ads1015_status_t adc_status = ADS1015_READY; /* Set to ERROR to simulate a failed ADC read. */
 static bool board_fault; /* Emulates the board-wide fault latch. */
 static bool blocked; /* Simulate USB backpressure by declining IN packets. */
@@ -239,6 +240,99 @@ static void test_fast_proportional_servo(void) {
   assert(state->gain == FEEDER_P_GAIN && state->requested_pps == BASELINE_REQUEST_PPS);
 }
 
+static int16_t pid_sample(int32_t error, uint32_t elapsed_ms) {
+  /* Advance the firmware clock and publish the next successful conversion.
+   * Convert signed midpoint error back to Hall counts as the ADC would. */
+  tick += elapsed_ms;
+  acquisition = tick;
+  hall_counts[FEEDER_P_FEEDER_2] = FEEDER_P_SETPOINT_COUNTS - error;
+  ++sequence;
+  feeder_proportional_service();
+  return feeder_proportional_snapshot(FEEDER_P_FEEDER_2)->requested_pps;
+}
+
+static void test_local_pid(void) {
+  enum {
+    CAP = 47, /* Original servo cap, retaining Kp = 0.25. */
+    UNIT_GAIN = 100, /* Ki or Kd of 1.00 in their corresponding physical units. */
+    DISABLED_GAIN = 0, /* Selectively isolate a term for its expected rate. */
+    SHORT_MS = 100, /* Short conversion interval before and across wrap. */
+    LONG_MS = 200, /* Longer interval to exercise time weighting. */
+    SMALL_ERROR = FEEDER_P_FEEDER_2_DEADBAND_COUNTS + 20, /* 20 counts of effective error. */
+    STEP_ERROR = SMALL_ERROR + 10, /* 30 effective counts after a 10-count position change. */
+    LARGE_ERROR = FEEDER_P_FEEDER_2_DEADBAND_COUNTS + 200, /* P alone requests 50 pulses/s, above the local cap. */
+    P_ONLY_RATE = 5, /* 20 counts times 0.25 pulses/s per count. */
+    SHORT_I_RATE = 7, /* P plus 20 count * 0.100 s at unit Ki. */
+    LONG_I_RATE = 11, /* P plus 20 count * 0.300 s of cumulative integral time. */
+    COMBINED_RATE = 14, /* Truncate 7.5 P + 3 I + 4.285 D for a 10-count fall over 100 ms. */
+    COMBINED_KD = 15, /* 0.15 pulses/s per count/s, to leave headroom for all three terms. */
+    STEP_P_RATE = 7, /* 30 counts times 0.25, truncated. */
+    D_RATE = -23, /* 5 P minus 100 count/s filtered by 100/(250+100), truncated. */
+    DECAY_RATE = -10, /* D decays by 250/(250+200) when the measurement holds steady. */
+    SATURATED_P_RATE = 50, /* P-only request before the panel clips it to CAP. */
+  };
+
+  /* Feed constant error across the millisecond wrap, then vary the
+   * interval. A foreground pass without a conversion cannot add effort. */
+  tick = UINT32_MAX - SHORT_MS / 2u;
+  feeder_proportional_set_pid_gains(UNIT_GAIN, DISABLED_GAIN);
+  feeder_proportional_set_feed_cap(CAP);
+  assert(pid_sample(SMALL_ERROR, 0u) == P_ONLY_RATE);
+  assert(pid_sample(SMALL_ERROR, SHORT_MS) == SHORT_I_RATE);
+  feeder_proportional_service();
+  assert(feeder_proportional_snapshot(FEEDER_P_FEEDER_2)->requested_pps == SHORT_I_RATE);
+  assert(pid_sample(SMALL_ERROR, LONG_MS) == LONG_I_RATE);
+
+  /* At either deadband edge, even accumulated effort must drop to zero.
+   * Exiting on the opposite side cannot reuse the previous integral. */
+  assert(pid_sample(FEEDER_P_FEEDER_2_DEADBAND_COUNTS, SHORT_MS) == 0);
+  assert(pid_sample(-SMALL_ERROR, SHORT_MS) == -P_ONLY_RATE);
+  assert(pid_sample(-SMALL_ERROR, SHORT_MS) == -SHORT_I_RATE);
+  assert(pid_sample(-FEEDER_P_FEEDER_2_DEADBAND_COUNTS, SHORT_MS) == 0);
+
+  /* Compare P plus both time-dependent terms against the fixed-point sum.
+   * Changing gains discards the history from the previous tuning. */
+  feeder_proportional_set_pid_gains(UNIT_GAIN, COMBINED_KD);
+  assert(pid_sample(SMALL_ERROR, SHORT_MS) == P_ONLY_RATE);
+  assert(pid_sample(STEP_ERROR, SHORT_MS) == COMBINED_RATE);
+
+  /* Isolate D. Movement toward the target subtracts effort, and its
+   * contribution decays on a stationary reading. A duplicate timestamp
+   * re-seeds P so no division by zero or stale derivative is possible. */
+  feeder_proportional_set_pid_gains(DISABLED_GAIN, UNIT_GAIN);
+  assert(pid_sample(STEP_ERROR, SHORT_MS) == STEP_P_RATE);
+  assert(pid_sample(SMALL_ERROR, SHORT_MS) == D_RATE);
+  assert(pid_sample(SMALL_ERROR, LONG_MS) == DECAY_RATE);
+  assert(pid_sample(SMALL_ERROR, 0u) == P_ONLY_RATE);
+
+  /* Hold a request beyond the panel cap in each direction. Once the
+   * displacement drops, only one small integral increment may appear. */
+  feeder_proportional_set_pid_gains(UNIT_GAIN, DISABLED_GAIN);
+  assert(pid_sample(LARGE_ERROR, SHORT_MS) == SATURATED_P_RATE);
+  assert(pid_sample(LARGE_ERROR, LONG_MS) == SATURATED_P_RATE);
+  assert(pid_sample(SMALL_ERROR, SHORT_MS) == SHORT_I_RATE);
+  assert(pid_sample(0, SHORT_MS) == 0);
+  assert(pid_sample(-LARGE_ERROR, SHORT_MS) == -SATURATED_P_RATE);
+  assert(pid_sample(-LARGE_ERROR, LONG_MS) == -SATURATED_P_RATE);
+  assert(pid_sample(-SMALL_ERROR, SHORT_MS) == -SHORT_I_RATE);
+
+  /* A stale foreground pass releases the request. A fresh sample after
+   * the fault, or after stopping and restarting locally, must seed P. */
+  tick += FEEDER_P_MAX_AGE_MS + 1u;
+  feeder_proportional_service();
+  assert(feeder_proportional_snapshot(FEEDER_P_FEEDER_2)->fault == FEEDER_P_STALE);
+  assert(feeder_proportional_snapshot(FEEDER_P_FEEDER_2)->requested_pps == 0);
+  assert(pid_sample(SMALL_ERROR, SHORT_MS) == P_ONLY_RATE);
+  assert(pid_sample(SMALL_ERROR, SHORT_MS) == SHORT_I_RATE);
+  feeder_proportional_set_feed_cap(FEEDER_P_FEED_CAP_INACTIVE);
+  feeder_proportional_set_feed_cap(CAP);
+  assert(pid_sample(SMALL_ERROR, SHORT_MS) == P_ONLY_RATE);
+
+  /* Restore the inactive configuration for any later scenarios. */
+  feeder_proportional_set_feed_cap(FEEDER_P_FEED_CAP_INACTIVE);
+  feeder_proportional_set_pid_gains(DISABLED_GAIN, DISABLED_GAIN);
+}
+
 int main(void) {
   /* Initial telemetry has the expected wire layout and zero physical rate. */
   pass(NULL);
@@ -310,5 +404,6 @@ int main(void) {
   assert(strncmp(outgoing, "A1 00000002 00000002 1 ", 23u) == 0);
   test_proportional_monitor();
   test_fast_proportional_servo();
+  test_local_pid();
   return 0;
 }

@@ -41,7 +41,7 @@ enum {
   PANEL_SENSOR_STATUS = 1u, /* Shadow mode and feedback health. */
   PANEL_SENSOR_COUNTS = 2u, /* Latest ADC counts and current error. */
   PANEL_SENSOR_GAIN = 3u, /* Target counts and Kp in hundredths. */
-  PANEL_SENSOR_SERVO = 4u, /* Local servo status or zero Ki and Kd. */
+  PANEL_SENSOR_SERVO = 4u, /* Local servo status or the shadow controller's zero Ki and Kd. */
   PANEL_SENSOR_RATE = 5u, /* Requested and applied STEP pulses/s. */
   PANEL_DECIMAL_RADIX = 10, /* Render values in base ten. */
   PANEL_DECIMAL_START = 1000, /* Highest decimal place for signed Hall error. */
@@ -56,8 +56,7 @@ enum {
  */
 enum {
   SERVO_FEEDER = FEEDER_P_FEEDER_2, /* Zero-based Feeder 2, wired to the Y socket and ADC A1. */
-  SERVO_RETRACTED_COUNTS = 578, /* Nominal full retract. Inhibit further retract at or below this count. */
-  SERVO_FEED_GUARD_COUNTS = 950, /* Inhibit feed near the upper end of the rising Hall response. */
+  SENSOR_SHADOW_GAIN = 0, /* Read-only channels use no integral or derivative gain. */
   SERVO_RECOVERY_SAMPLES = 2u, /* Require two consecutive fresh valid readings. */
   SERVO_RETRY_DELAY_MS = 500u, /* Back off repeated driver setup or timer failures. */
   SERVO_BASE_FEED_PPS = FEEDER_P_FEEDER_2_BASE_CAP_PPS, /* Configured entry and recovery cap in STEP pulses/s. */
@@ -265,8 +264,9 @@ static void service_servo(tmc2209_result_t result) {
    */
   if (servo_state == SERVO_CONFIGURING) {
     if (result == TMC2209_CONFIGURED) {
-      /* Apply the entry cap's gain before consuming the next conversion.
+      /* Configure the gains before consuming the next conversion.
        * A configured fast startup cap works without an encoder turn. */
+      feeder_proportional_set_pid_gains(FEEDER_PID_FEEDER_2_KI, FEEDER_PID_FEEDER_2_KD);
       feeder_proportional_set_feed_cap(servo_feed_cap);
       servo_state = SERVO_READY;
       servo_sequence = feedback->sample.sequence;
@@ -293,8 +293,8 @@ static void service_servo(tmc2209_result_t result) {
   /* Enforce the travel guards independently of the setpoint. Apply the
    * selected cap to both directions, only on a fresh conversion, using its original expiry. */
   int16_t rate = feedback->requested_pps;
-  if ((rate > 0 && counts >= SERVO_FEED_GUARD_COUNTS) ||
-      (rate < 0 && counts <= SERVO_RETRACTED_COUNTS)) {
+  if ((rate > 0 && counts >= FEEDER_PID_FEED_GUARD_COUNTS) ||
+      (rate < 0 && counts <= FEEDER_PID_RETRACT_GUARD_COUNTS)) {
     rate = 0;
   } else if (rate > (int16_t)servo_feed_cap) {
     rate = (int16_t)servo_feed_cap;
@@ -598,11 +598,11 @@ static char *sensor_value(char *out, const char *label, int16_t value) {
 
 static const char *sensor_line(uint8_t row, char *line) {
   static const char statuses[][FEEDER_HOME_COLUMNS + 1u] = {
-      [FEEDER_P_VALID] = "P: OK",
-      [FEEDER_P_WAITING] = "P: waiting",
-      [FEEDER_P_ADC_ERROR] = "P: ADC error",
-      [FEEDER_P_STALE] = "P: stale",
-      [FEEDER_P_BOARD_FAULT] = "P: board fault",
+      [FEEDER_P_VALID] = "Feedback: OK",
+      [FEEDER_P_WAITING] = "Feedback: waiting",
+      [FEEDER_P_ADC_ERROR] = "Feedback: ADC error",
+      [FEEDER_P_STALE] = "Feedback: stale",
+      [FEEDER_P_BOARD_FAULT] = "Feedback: board fault",
   };
   static const char servo_status[][FEEDER_HOME_COLUMNS + 1u] = {
       [SERVO_IDLE] = "Servo: waits for ADC",
@@ -614,7 +614,7 @@ static const char *sensor_line(uint8_t row, char *line) {
       [SERVO_RETRY_DRIVER] = "Retry: driver UART",
       [SERVO_RETRY_TIMER] = "Retry: timer refused",
   };
-  static const char feed_cap[] = "P: OK Rate cap ";
+  static const char feed_cap[] = "OK Rate cap ";
   static const char adc[] = "ADC ";
   static const char error[] = " Err ";
   static const char target[] = "SP ";
@@ -650,8 +650,8 @@ static const char *sensor_line(uint8_t row, char *line) {
       if (servo_screen()) {
         return servo_status[servo_state];
       }
-      (void)sensor_value(sensor_value(line, integral, FEEDER_P_UNUSED_GAIN),
-                         derivative, FEEDER_P_UNUSED_GAIN);
+      (void)sensor_value(sensor_value(line, integral, SENSOR_SHADOW_GAIN),
+                         derivative, SENSOR_SHADOW_GAIN);
       break;
     case PANEL_SENSOR_RATE:
       (void)sensor_value(sensor_value(line, requested, sensor_frame.requested_pps),

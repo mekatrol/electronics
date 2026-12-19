@@ -125,6 +125,10 @@ settling, travel per pulse and release coast were not recorded for this
 run. Keep this result as the qualitative P baseline for the measurements
 below.
 
+The owner subsequently reported that the feeder continued to work well
+and chose to keep the current control settings. The follow-up report
+provided no quantitative measurements.
+
 TODO: verify the firmware limits on hardware. Start with the
 [stepper signal and motion checks](#stepper-signal-and-motion-checks) for Y.
 
@@ -231,13 +235,8 @@ sample sequence gaps before interpreting peaks or settling.
 | Baseline | Pending | 47 cap | Pending | Pending | Pending | Pending |
 | Working P setting | Load and initial count unrecorded | 2,000 configured cap; Req, Out and scoped rate pending | Pending | Pending | Owner reported very good response; quantitative results pending | Pending |
 
-Use the recorded results to decide whether to stay with P. A persistent
-offset outside sensor noise and the configured zero-rate band with actuator
-headroom is evidence to investigate integral action. Repeatable overshoot
-or oscillation is evidence to investigate derivative action after checking
-coast, sample timing and lower Kp. A measured difference between Req and
-Out on the feed plateau identifies saturation. Keep Ki and Kd at zero for
-these trials.
+Compare Req and Out with the scoped STEP rate to identify when the
+controller reaches its configured cap.
 
 ### Feeder 2 midpoint deadband qualification
 
