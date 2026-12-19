@@ -409,7 +409,8 @@ static void service_monitor(void) {
     append_hex(&record, (uint16_t)state->sample.counts, HEX_HALF);
     append_hex(&record, FEEDER_P_SETPOINT_COUNTS, HEX_HALF);
     append_hex(&record, (uint16_t)state->error_counts, HEX_HALF);
-    append_hex(&record, FEEDER_P_GAIN, HEX_HALF);
+    /* Report the gain used for this sample, including Feeder 2 trials. */
+    append_hex(&record, state->gain, HEX_HALF);
     append_hex(&record, (uint16_t)state->requested_pps, HEX_HALF);
     append_hex(&record, (uint16_t)state->applied_pps, HEX_HALF);
     append_hex(&record, state->fault, HEX_FLAG);

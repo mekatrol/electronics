@@ -43,12 +43,18 @@ enum {
   STEP_SETUP_US = 1000u, /* Allow DIR and ENABLE to settle before stepping. */
   MIN_STEP_PERIOD_US = 500u, /* Limit CPU interrupt rate to 4000 edges/sec. */
   MAX_STEP_PERIOD_US = 20000u, /* Bound the time between steps to 20 ms. */
-  SENSOR_TICK_US = 1000u, /* Evaluate rate and feedback expiry once per millisecond. */
+  SENSOR_TICK_US = MIN_STEP_PERIOD_US, /* 500 us phase tick supports one STEP per tick at 2000 pulses/s. */
   SENSOR_TICKS_PER_SECOND = MICROSECONDS_PER_SECOND / SENSOR_TICK_US, /* Phase units per STEP. */
   STALL_SETTLE_US = 20000u, /* Give StealthChop time to regulate at standstill. */
   STEP_RAMP_DIVISOR = 32u, /* Change the period by at most about 3% per pulse. */
   JOG_MAX_PULSES = FEEDER_JOG_MAX * FEEDER_JOG_PULSES_PER_UNIT, /* Maximum finite edge count. */
 };
+
+/* A phase tick can emit at most one rising edge and must leave a low
+ * interval after the STEP pulse, even at the maximum Sensor rate. */
+_Static_assert((int)STEPPER_SENSOR_MAX_PPS <= (int)SENSOR_TICKS_PER_SECOND &&
+               STEP_HIGH_US < SENSOR_TICK_US,
+               "Timer 0 Sensor tick must fit the maximum STEP rate");
 
 /* Each descriptor maps one logical channel to three GPIO-encoded pins. */
 typedef struct {
@@ -87,7 +93,7 @@ static volatile bool continuous_motion; /* True for a waveform without a finite 
  */
 static volatile uint32_t sensor_deadline_ms; /* Wrapping tick at which motion authority expires. */
 static volatile uint16_t sensor_pps; /* Current unsigned rate in STEP pulses per second. */
-static volatile uint16_t sensor_phase; /* Fractional STEP in 1/1000 units, updated by Timer 0. */
+static volatile uint16_t sensor_phase; /* Fractional STEP in 1/2000 units, updated by Timer 0. */
 static bool sensor_dir_high; /* Electrical DIR for the active stream. Read only in foreground. */
 static volatile bool step_high; /* Whether the next edge must end a pulse. */
 
@@ -290,8 +296,8 @@ bool stepper_sensor_set_rate(stepper_channel_t channel, bool dir_high,
     sensor_pps = pulses_per_second;
     sensor_deadline_ms = deadline_ms;
     if (starting) {
-      /* Establish DIR, then energize the UART-verified socket. Starting from
-       * zero phase allows at least 10 ms at the maximum 100 pulses/s before STEP.
+      /* Establish DIR, then energize the UART-verified socket. Use the same 1 ms
+       * setup delay as jogs before the first Sensor phase tick.
        */
       cancel_match();
       sensor_dir_high = dir_high;
@@ -300,7 +306,7 @@ bool stepper_sensor_set_rate(stepper_channel_t channel, bool dir_high,
       gpio_write(pins[channel].dir, dir_high);
       gpio_write(pins[channel].enable, false);
       active = channel;
-      arm_edge(SENSOR_TICK_US);
+      arm_edge(STEP_SETUP_US);
     }
   }
   __asm volatile("msr primask, %0" :: "r"(interrupt_mask) : "memory");
@@ -367,13 +373,13 @@ void stepper_stop(void) {
   __asm volatile("msr primask, %0" :: "r"(interrupt_mask) : "memory");
 }
 
-/* Advance one millisecond of Sensor motion, or end the short STEP pulse
+/* Advance one 500 us tick of Sensor motion, or end the short STEP pulse
  * between ticks. The phase accumulator supports whole rates down to one
  * pulse/s without blocking timely rate updates or feedback expiry.
  */
 static void service_sensor_tick(void) {
   /* Finish an in-flight pulse before considering expiry. Its falling edge
-   * uses part of the current millisecond and does not advance the phase.
+   * uses part of the current Sensor tick and does not advance the phase.
    */
   bool const ending_pulse = step_high;
   if (ending_pulse) {

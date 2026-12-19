@@ -173,6 +173,51 @@ static void test_proportional_monitor(void) {
   assert(outgoing[0] == '\0');
 }
 
+static void test_fast_proportional_servo(void) {
+  enum {
+    REFERENCE_COUNTS = FEEDER_P_FEEDER_2_TRIAL_COUNTS, /* Establish a 215-count feed error. */
+    RETRACT_TEST_COUNTS = 1061, /* Reported high endpoint on the rising Hall branch. */
+    BASELINE_REQUEST_PPS = 53, /* 215 counts times 0.25, truncated. */
+    FAST_GAIN = 931, /* Rounded-up hundredths needed for 2000 pulses/s at the reference. */
+    MATCHED_RETRACT_COUNTS = FEEDER_P_SETPOINT_COUNTS +
+        (FEEDER_P_SETPOINT_COUNTS - REFERENCE_COUNTS), /* Same error magnitude with opposite sign. */
+  };
+  /* Establish a valid baseline sample, then raise the cap. The same
+   * conversion must retain its original request and reported gain. */
+  acquisition = tick;
+  hall_counts[FEEDER_P_FEEDER_2] = REFERENCE_COUNTS;
+  ++sequence;
+  feeder_proportional_service();
+  const feeder_p_snapshot_t *const state = feeder_proportional_snapshot(FEEDER_P_FEEDER_2);
+  assert(state->requested_pps == BASELINE_REQUEST_PPS);
+  feeder_proportional_set_feed_cap(FEEDER_P_FAST_FEED_LIMIT_PPS);
+  feeder_proportional_service();
+  assert(state->requested_pps == BASELINE_REQUEST_PPS);
+
+  /* A fresh sample can now request the full normal feeder speed. Verify
+   * the reported gain. Then check equal speed at the opposite error and
+   * symmetric saturation at the reported high endpoint. */
+  ++sequence;
+  feeder_proportional_service();
+  assert(state->gain == FAST_GAIN && state->requested_pps == FEEDER_P_FAST_FEED_LIMIT_PPS);
+  hall_counts[FEEDER_P_FEEDER_2] = MATCHED_RETRACT_COUNTS;
+  ++sequence;
+  feeder_proportional_service();
+  assert(state->gain == FAST_GAIN && state->requested_pps == -FEEDER_P_FAST_FEED_LIMIT_PPS);
+  hall_counts[FEEDER_P_FEEDER_2] = RETRACT_TEST_COUNTS;
+  ++sequence;
+  feeder_proportional_service();
+  assert(state->fault == FEEDER_P_VALID);
+  assert(state->gain == FAST_GAIN && state->requested_pps == -FEEDER_P_FAST_FEED_LIMIT_PPS);
+
+  /* Releasing the servo restores shadow gain even with a fast entry cap. */
+  feeder_proportional_set_feed_cap(FEEDER_P_FEED_CAP_INACTIVE);
+  hall_counts[FEEDER_P_FEEDER_2] = REFERENCE_COUNTS;
+  ++sequence;
+  feeder_proportional_service();
+  assert(state->gain == FEEDER_P_GAIN && state->requested_pps == BASELINE_REQUEST_PPS);
+}
+
 int main(void) {
   /* Initial telemetry has the expected wire layout and zero physical rate. */
   pass(NULL);
@@ -243,5 +288,6 @@ int main(void) {
   pass(NULL);
   assert(strncmp(outgoing, "A1 00000002 00000002 1 ", 23u) == 0);
   test_proportional_monitor();
+  test_fast_proportional_servo();
   return 0;
 }

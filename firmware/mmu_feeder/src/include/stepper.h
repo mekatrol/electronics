@@ -40,7 +40,7 @@ bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulse
                         uint16_t pulses_per_second);
 
 /* Maximum rate magnitude for the local feedback stream, in STEP pulses/s. */
-enum { STEPPER_SENSOR_MAX_PPS = 100u };
+enum { STEPPER_SENSOR_MAX_PPS = 2000u };
 
 /* Start or update an active Sensor stream. The caller verifies driver
  * current and supplies a nonzero rate and absolute millisecond expiry.

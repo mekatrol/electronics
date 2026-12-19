@@ -6,15 +6,17 @@ and runs a cooperative scheduler. It services UART0 bench commands and diagnosti
 onboard temperature ADC, the onboard SD interface and the LCD. The startup path initializes the onboard SD card and loads feeder settings
 from FAT16 or FAT32 when a settings file is present.
 
-The project owner reported a working display, menu, and Hall-effect sensor
-readings. The next priority is to get all five stepper motors working.
-The ADS1015 readings are available as diagnostics. Sensor-driven motor control,
-preload and MMU interaction remain unimplemented. Native USB CDC supports
-Feeder 2 timing experiments. See [BENCH_TESTS.md](BENCH_TESTS.md)
-for reported observations and outstanding verification.
+The display, menu and Hall diagnostics are working. Feeder 2 runs local
+sensor-driven P control from its Sensor screen, and the project owner
+reported good bidirectional midpoint tracking. Next, characterize Feeder 2
+under filament load and continue bring-up of the remaining stepper channels.
+Preload and printer-independent MMU integration remain future work.
+Native USB CDC supports Feeder 2 timing experiments and live feedback.
 
-The [Feeder 2 host control plan](docs/feeder-2-control-plan.md) covers USB diagnostics,
-supervised motion and onboard P, PID, then LQR control.
+The [Feeder 2 control plan](docs/feeder-2-control-plan.md) covers the
+working P controller and follow-up measurements. See
+[Bench tests](BENCH_TESTS.md) for reported observations and verification
+procedures.
 
 ## Native USB host connectivity
 
@@ -67,10 +69,10 @@ Open **Feeder 1–5 → Sensor** on the Mini 12864 to see feedback health, raw
 Hall counts, position error, setpoint, gains, and requested and applied
 STEP rates. Feeder 2 shows local servo status in place of Ki and Kd. `Kp x100 25` means
 0.25 STEP pulses/s per ADC count. `Req` and `Out` are in STEP pulses/s.
-The setpoint and gains are firmware constants. Press the encoder to return.
+The setpoint is fixed at 800 counts. Press the encoder to return.
 
 The onboard proportional controller updates once per fresh conversion on
-each feeder. It starts at 800 counts and clamps the signed request to
+each feeder. The baseline controller clamps the signed request to
 ±100 STEP pulses/s. Invalid feedback clears the error and requested rate.
 A sample older than 250 ms clears the request even if no new result
 arrives. The cutoff gives margin over the 169 ms Feeder 2 scan interval
@@ -78,31 +80,57 @@ observed on Linux. Ki and Kd are zero in this stage.
 
 Open **Feeder 2 → Sensor** to start local Hall feedback automatically once
 the TMC2209 verifies the saved current. Press the encoder to exit and
-release the driver. UART0 `!` also stops the current visit. Other feeder
+release the driver. UART0 `!` also stops the current visit. Entering Sensor
+requires no separate unlock. Other feeder
 Sensor screens show diagnostics only.
 
-Feeder 2 retracts with DIR low and feeds with DIR high. The reported endpoints
-are 578 counts fully retracted and 1061 fully fed. The setpoint remains 800.
-Firmware blocks new feed pulses at 950 counts to leave margin below the
-1000-count ceiling. Feedback loss and readings outside 578–999 release
-the driver immediately. The servo retries automatically after two fresh
-in-range readings, verifies driver current again, and waits for another
-fresh reading before issuing STEP. Driver UART or timer failures use a
-500 ms retry delay. Zero saved current keeps the motor off until the
-current setting is valid.
+### Feeder 2 direction and speed
 
-Timer 0 maintains a continuous STEP stream between fresh Hall conversions.
-A same-direction rate update preserves pulse phase and keeps the driver
-enabled. Feeding is capped at 47 pulses/s and retracting at 100 pulses/s.
-A zero request releases the driver. A reversal stops STEP before changing
-DIR. The timer independently releases ENABLE when the last sample reaches
-250 ms of age. The LCD shows the retry reason and the triggering count for
-an out-of-range reading. `Out` reports the signed stream rate and zero while
-idle.
+Feeder 2 uses the **Y driver socket**. Firmware maps its Hall feedback to
+**ADS1015 address `0x48`, input A1**. TODO: verify the ADC wiring on the
+fixture. The operator confirmed the direction and endpoint readings.
+The Hall count rises toward the feed end of travel and can fall again
+if the magnet passes the sensor.
 
-The Hall reading can drop again if the magnet travels beyond the sensor.
-Check peak travel on the fixture before relying on the software margin.
-[Feeder 2 servo bench procedure](BENCH_TESTS.md#feeder-2-sensor-servo).
+| Fresh Hall reading | Servo correction toward 800 | Y DIR | Example request at the 2,000 pulses/s cap |
+| --- | --- | --- | --- |
+| Below 800, toward the nominal 578-count retract end | Feed | High | +2,000 pulses/s at 585 |
+| 800 | Release the driver | STEP idle | 0 |
+| Above 800, toward the reported 1061-count feed end | Retract | Low | −2,000 pulses/s at 1015 |
+
+A valid reading below 578 can still command feed. At or below 578 the
+retract guard inhibits retract. At or above 950 the feed guard inhibits
+feed and permits corrective retract, including at readings above 1000.
+These corrections let the feeder follow the midpoint while the MMU
+or another external system feeds or retracts filament.
+
+**Rate cap** limits STEP pulses per second in both directions. The
+[current entry and recovery setting](src/include/feeder_proportional.h)
+is **2,000 pulses/s**, up from the original 47 pulses/s baseline. When
+the servo is ready, the encoder adjusts the cap in 50 pulses/s steps
+between `FEEDER_P_FEEDER_2_BASE_CAP_PPS` and
+`SERVO_QUALIFIED_FEED_PPS` in
+[src/menu/feeder_panel.c](src/menu/feeder_panel.c). With both set to 2,000,
+the cap is fixed at 2,000. The cap also selects a symmetric P gain.
+At 2,000 the display shows `Kp x100 931`, or 9.31 pulses/s per Hall count
+of error. `Req` is the controller's signed request. `Out` shows the
+signed rate applied by Timer 0 and is zero when idle.
+
+Timer 0 generates a continuous STEP stream between Hall conversions.
+At 2,000 pulses/s the nominal period is 500 µs and STEP stays high for
+20 µs. A same-direction update preserves phase and ENABLE. A reversal
+stops STEP before changing DIR. A zero request releases the driver.
+The timer also releases ENABLE at 250 ms of sample age. After feedback
+loss, the servo waits for two fresh valid readings, verifies driver
+configuration again and waits for another fresh reading before stepping.
+Driver UART or timer failures add a 500 ms retry delay. A pause restores
+the configured entry cap. Zero saved current keeps the driver off.
+
+The project owner reported that the bidirectional P servo worked very
+well. Keep Ki and Kd at zero for the next bench runs. Scoped STEP timing,
+loaded peak travel and coast at the working setting still need
+measurement in both directions. See the [bench procedure](BENCH_TESTS.md#feeder-2-sensor-servo)
+and [next steps](docs/feeder-2-control-plan.md#5-next-steps-for-the-working-p-controller).
 
 From a terminal, run the same live monitor with pySerial. Press Ctrl+C to
 stop, or pass `--seconds` for a timed run.

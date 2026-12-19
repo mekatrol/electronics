@@ -10,8 +10,20 @@
 #include "hal.h"
 
 static feeder_p_snapshot_t channels[FEEDER_CHANNEL_COUNT] = {
-    [0 ... FEEDER_CHANNEL_COUNT - 1u] = {.fault = FEEDER_P_WAITING},
+    [0 ... FEEDER_CHANNEL_COUNT - 1u] = {.gain = FEEDER_P_GAIN, .fault = FEEDER_P_WAITING},
 };
+
+static uint16_t servo_gain = FEEDER_P_GAIN; /* Feeder 2 bidirectional gain for the next conversion, in hundredths. */
+
+void feeder_proportional_set_feed_cap(uint16_t cap_pps) {
+  /* Round up so a 585-count input can reach the selected cap despite
+   * truncation. Floor the result at the original Kp for the inactive
+   * servo and low caps. Compute it from the selected rate even when
+   * that rate happens to be the configured startup cap. */
+  enum { TRIAL_ERROR = FEEDER_P_SETPOINT_COUNTS - FEEDER_P_FEEDER_2_TRIAL_COUNTS };
+  uint16_t const gain_for_cap = (cap_pps * FEEDER_P_GAIN_SCALE + TRIAL_ERROR - 1u) / TRIAL_ERROR;
+  servo_gain = gain_for_cap > FEEDER_P_GAIN ? gain_for_cap : FEEDER_P_GAIN;
+}
 
 void feeder_proportional_service(void) {
   /* Use the board millisecond clock for every channel on this pass so
@@ -53,11 +65,17 @@ void feeder_proportional_service(void) {
      * disabled, so no past error or elapsed time contributes to the command.
      * Widen the product before scaling. Division truncates toward zero. */
     state->error_counts = FEEDER_P_SETPOINT_COUNTS - state->sample.counts;
-    int32_t rate = (int32_t)state->error_counts * FEEDER_P_GAIN / FEEDER_P_GAIN_SCALE;
-    if (rate > FEEDER_P_LIMIT_PPS) {
-      rate = FEEDER_P_LIMIT_PPS;
-    } else if (rate < -FEEDER_P_LIMIT_PPS) {
-      rate = -FEEDER_P_LIMIT_PPS;
+    /* Apply the same gain and request limit to either sign on Feeder 2.
+     * Read-only channels retain their baseline P settings. The panel
+     * applies the selected rate cap and direction-specific travel guards. */
+    bool const fast_servo = index == FEEDER_P_FEEDER_2 && servo_gain > FEEDER_P_GAIN;
+    state->gain = fast_servo ? servo_gain : FEEDER_P_GAIN;
+    int32_t const limit = fast_servo ? FEEDER_P_FAST_FEED_LIMIT_PPS : FEEDER_P_LIMIT_PPS;
+    int32_t rate = (int32_t)state->error_counts * state->gain / FEEDER_P_GAIN_SCALE;
+    if (rate > limit) {
+      rate = limit;
+    } else if (rate < -limit) {
+      rate = -limit;
     }
     state->requested_pps = (int16_t)rate;
   }

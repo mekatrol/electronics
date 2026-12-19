@@ -1,14 +1,18 @@
 # Feeder 2 onboard control plan
 
-Run the Feeder 2 feedback loop on the SKR 1.4 Turbo. The onboard controller
-consumes each fresh Hall sample and requests a signed STEP rate from the
-supervised stepper backend. Implement proportional control (P) first,
-proportional–integral–derivative control (PID) second, and a linear–quadratic
-regulator (LQR) third. Use the same fixture, sensing and motion limits for
-each stage. The reported Feeder 2 endpoints are 578 counts fully retracted and 1061
-fully fed. The reading drops if the magnet moves beyond the sensor. Start
-with an 800-count setpoint and verify usable travel, noise and response
-on the bench.
+Feeder 2 is working on the SKR 1.4 Turbo with local proportional (P)
+control. On 19 December 2026, the project owner reported that the
+bidirectional servo worked very well and better than expected with P.
+Keep P as the working controller and use it as the baseline for
+qualification. Consider proportional–integral–derivative (PID) control
+or a linear–quadratic regulator (LQR) only if measurements identify a
+tracking problem that warrants the added complexity.
+
+The controller uses each fresh Hall sample to drive the filament
+shuttle back toward 800 counts. The reported endpoints are 578 counts
+fully retracted and 1061 fully fed. The reading falls again if the
+magnet moves past the sensor, so the working range must stay on the
+rising side of that response.
 
 Keep native USB CDC ACM as the virtual serial port for telemetry,
 diagnostics, and execution of defined firmware commands. Retain UART0 for
@@ -148,7 +152,10 @@ commands and dry-run authority. Under transmit backpressure the firmware
 retains a pending ACK and rebuilds telemetry from the newest snapshot as
 space becomes available.
 
-## 3. Add supervised Feeder 2 motion
+## 3. Optional remotely supervised Feeder 2 motion
+
+The current local servo runs only on **Feeder 2 → Sensor**. Schedule
+powered remote commands separately if a future experiment needs them.
 
 - Add a supervised signed-rate mode to the Timer 0 stepper backend. Give
   USB experiments and LCD jogs mutually exclusive ownership. Require a
@@ -172,21 +179,27 @@ space becomes available.
   deadband, usable travel and response delay before commanding closed-loop
   motion.
 
-## 4. Onboard proportional control (P)
+## 4. Working onboard proportional control (P)
 
-- Give the controller a timestamped Hall sample and setpoint in ADC counts.
-  Compute signed STEP pulses per second by multiplying the position error
-  by a bounded proportional gain. Run the update once per fresh conversion.
-  Keep pulse generation and rate, acceleration, duration, and travel
-  enforcement in the supervised stepper layer.
-- Start with a small gain and test the direction at a setpoint near 800.
-  Raise the gain in bounded trials. Log counts, error, requested and applied
-  rate, output limits and timing. Verify that stale or invalid input,
-  local stop, remote stop, and loss of remote authority release motion.
-- Record the P baseline and pass the motion and sensor fault bench checks
-  before enabling PID.
+### Bring-up findings
 
-The current build calculates P for all five feeders. Immediately
+| Observation | Resulting change |
+| --- | --- |
+| At 585 counts, Kp = 0.25 requested 53 STEP pulses/s and the original cap applied 47. Motion was barely visible. | Timer 0 now supports up to 2,000 pulses/s. The configured rate cap also selects Kp. |
+| Raising the startup cap to 2,000 still produced slow motion at first. | Apply the cap's gain after driver setup on every entry and recovery, before consuming the first control sample. |
+| Feeding improved but retract was still slow. | Use the same gain and magnitude limit in both directions. |
+| The low-side ADC pause interrupted feeding near the physical retract stop. | A fresh valid low reading can command feed. Inhibit retract at or below the nominal 578-count endpoint. |
+| The high-side ADC pause interrupted correction when external filament movement pushed counts high. An earlier 1046-count stop was reported while the live reading had returned to 585. | A fresh valid high reading now commands retract. Keep the independent feed inhibit at 950 and monitor for Hall excursions or rollover. |
+| The owner reported good midpoint control after the bidirectional update. | Keep Ki and Kd at zero and characterize this version before changing the control law. |
+
+The 2,000 pulses/s setting is a configured command limit. The qualitative
+bench report does not provide a measured STEP frequency, loaded settling
+time, shuttle travel per pulse or coast distance. See the
+[bench record](../BENCH_TESTS.md#feeder-2-sensor-servo).
+
+### Current implementation
+
+The baseline P calculation runs on all five feeders. Immediately
 after servicing the ADS1015, the firmware checks the latest conversion
 sequence for each channel. On a fresh valid result it computes
 `error = 800 - counts` and `request = clamp(trunc(error × 25 / 100), -100, 100)`.
@@ -195,31 +208,58 @@ controller wants counts to increase. TODO: verify on hardware the physical
 direction for each feeder. An ADC error, board fault or age above 250 ms
 clears the request and error. The existing T1 dry-run command protocol
 retains its 100 ms sample-reference limit. The P cutoff allows for
-the measured 169 ms round-robin conversion interval and still needs to be
-qualified under load before powered control.
+the measured 169 ms round-robin conversion interval. Check worst-case
+conversion gaps and the resulting travel under filament load.
 
 The LCD updates each feeder's Sensor view from a snapshot captured at the
 start of its refresh. The same controller state feeds background USB
 reporting. Feeder 2 has a local bench executor scoped to its Sensor view.
 It automatically verifies the saved TMC2209 current on entry with valid
-feedback. The measured Y socket polarity is DIR high to feed and DIR low
+feedback. There is no separate unlock. The measured Y socket polarity is DIR high to feed and DIR low
 to retract.
 See the [Feeder 2 servo procedure](../BENCH_TESTS.md#feeder-2-sensor-servo).
 
-Timer 0 accumulates the requested rate once per millisecond to produce a
-continuous STEP stream. Each fresh conversion refreshes the signed rate
-and sample expiry. A same-direction update leaves pulse phase and ENABLE
-intact, including at low rates. Feeding is capped at 47 pulses/s, the
-previous eight-pulse-per-169-ms average rounded down, and retracting at
-100 pulses/s. Zero releases the driver, and reversal stops STEP before
-changing DIR. Feed is inhibited at 950 counts to leave margin below the
-1000-count ceiling.
+Timer 0 accumulates the requested rate every 500 µs to produce a
+continuous STEP stream up to 2,000 pulses/s, with nominal 20 µs STEP high
+time and a 1 ms setup delay on startup. Each fresh conversion refreshes the signed rate and sample
+expiry. A same-direction update leaves pulse phase and ENABLE intact.
+
+The bidirectional rate cap starts at `FEEDER_P_FEEDER_2_BASE_CAP_PPS`, originally
+47 pulses/s and currently set to 2,000. Feeder 2's Sensor encoder adjusts it in 50 pulses/s
+increments, clamped to the entry cap and `SERVO_QUALIFIED_FEED_PPS` in
+`src/menu/feeder_panel.c`. Use bench measurements to qualify the ceiling,
+up to the 2,000 pulses/s timer limit. On successful servo setup, the
+entry cap selects the gain before the first fresh control sample.
+A pause or exit clears the live trial setting.
+
+At baseline, a reading of 585 is a 215-count error. With Kp = 0.25 that
+requests 53 pulses/s, of which the cap applies 47. The gain in hundredths is
+`max(25, ceil(cap × 100 / 215))`. For example, a
+2,000 pulses/s cap gives Kp = 9.31 and a 2,000 pulses/s request at 585.
+The faster P request is independently bounded at ±2,000 and output is
+limited to the selected cap in both directions. Equal Hall errors on
+opposite sides of 800 produce equal speed requests with opposite signs.
+The baseline zero-rate band is ±3 counts. Higher gain narrows that band
+on both sides, so compare loaded settling and peak travel as well as the
+initial speed.
+
+Zero releases the driver, and reversal stops STEP before changing DIR.
+The loop follows the 800-count midpoint as external systems feed or
+retract filament. Feed is independently inhibited at 950 counts.
+High valid readings, including 1000 and above, call for retract toward
+the target. The P request reaches zero at the target.
+Peak travel after the last feed command still needs to be measured,
+and the fixture must keep Hall feedback on the rising response branch.
 
 The timer releases ENABLE at 250 ms of sample age even if foreground
-polling stalls. Feedback outside 578–999 or loss of feedback releases
-ENABLE and pauses the servo. Two fresh in-range readings, verified driver
+polling stalls. Loss of valid feedback releases ENABLE and pauses the
+servo. The physical retract stop constrains low-side travel. A valid
+count below 578 can initiate feed, and the retract inhibit at or below
+578 remains in place. Two fresh valid readings, verified driver
 configuration and another fresh reading authorize restart. Driver or
-timer failures add a 500 ms retry delay. UART0 stop and Sensor exit end the
+timer failures add a 500 ms retry delay. A Timer 0 expiry observed after
+a foreground stall enters the same feedback recovery, even if a newer
+sample has arrived. UART0 stop and Sensor exit end the
 current visit. TODO: verify on hardware peak travel between samples and
 after release. Stage 3 covers remotely supervised signed-rate motion.
 
@@ -243,23 +283,92 @@ is `ffffffff` before an acquisition. The fault codes have the same values
 as T1, with stale defined by the P cutoff. Invalid feedback preserves the
 last counts, clears error and request, and sets a nonzero fault code.
 Ki and Kd are zero throughout this stage. Applied rate reports the signed
-Feeder 2 stream rate while Timer 0 owns it, and zero while idle. A rate limit is observable when the
-unclamped proportional calculation exceeds the documented ±100 pulses/s
-bound. Under USB backpressure, pending feedback is rebuilt from the latest
+Feeder 2 stream rate while Timer 0 owns it, and zero while idle. Kp records
+the bidirectional gain used for the sample. The unclamped request can be
+reconstructed from that gain and error. Compare it to Req for the P limit
+and compare Req to Out during active motion for the selected rate cap. Under USB backpressure, pending feedback is rebuilt from the latest
 snapshot. Per-feeder sequence gaps show superseded conversions.
 
-## 5. Onboard PID
+## 5. Next steps for the working P controller
+
+1. Capture a repeatable P baseline at the current working settings. Use
+   the USB P monitor to log Hall counts, sample intervals, Kp, Req and Out
+   while external equipment moves filament in both directions. Compare
+   light and full spools. Record peak error, settling time, settled
+   offset and oscillation after each disturbance.
+2. Qualify the usable rate range in both directions. Measure STEP timing,
+   travel per rising edge, peak Hall count and coast at release. Check that
+   the mechanical fixture keeps the magnet on the rising Hall branch even
+   during rapid external movement. Record the load, driver current and
+   microstep configuration with each scope capture.
+3. Run the stop and recovery checks with the same setup. Verify stale or
+   invalid feedback, UART0 `!`, screen exit and driver fault handling.
+   Use sequence gaps and acquisition timestamps to check feedback cadence
+   under normal UI and logging activity.
+4. Retain P if it continues to center the shuttle reliably under the
+   intended loads. Carry the qualified settings and observations into
+   subsequent feeder bring-up after verifying each channel's sensor
+   mapping and direction.
+
+### Planned midpoint deadband
+
+Add a configurable, symmetric deadband to the local Feeder 2 P loop.
+The default half-width is **20 Hall ADC counts**. With the 800-count
+setpoint, valid readings from **780 through 820**, inclusive, request
+zero STEP pulses/s and release the driver through the existing zero-rate
+path. External filament movement can then move the shuttle through the
+band, with active correction resuming on the first valid conversion
+outside it. Allow a half-width of zero for comparison with the current
+P response.
+
+For a smooth transition at the band edges, use the signed error beyond
+the deadband as the P input. Below 780, feed according to the difference
+from 780. Above 820, retract according to the difference from 820.
+Preserve the raw error relative to 800 in diagnostics. Keep the existing
+bidirectional rate cap, directional travel guards, stale-feedback stop,
+and manual stops. With the same Kp, subtracting the half-width also lowers
+the request for larger errors. Compare loaded response with the current
+P baseline before changing Kp or the cap.
+
+Check both edges under external filament movement in both directions.
+At the default width, verify zero output at 780, 800 and 820, and the
+correct request direction at 779 and 821, subject to integer rate
+rounding. Record Hall noise, STEP and ENABLE activity, repeated boundary
+crossings, settling, and how far the shuttle drifts while released.
+Compare the default width against zero and adjust it from logged motion
+and the usable buffer travel.
+
+PID supplies no automatic deadband. Integral action can accumulate small
+persistent errors and cause movement around the target. Derivative action
+can damp oscillation when feedback cadence and noise permit, while a
+deadband explicitly defines the range where the servo should remain idle.
+If integral action is added later, suppress accumulation inside the
+deadband and define how stored integral state behaves on entry and exit.
+Keep the working P controller for this test.
+
+### Conditional PID work
+
+Proceed only if the measured P baseline identifies a tracking limitation.
 
 - Extend the same controller interface. Use the measured interval between
   fresh conversions for integral and derivative terms. Add integral
   anti-windup at rate or acceleration saturation, and filter the derivative
   of the measured position to limit sensitivity to conversion noise.
   Reset accumulated state on disarm, stale input, and mode changes.
-- Verify P behavior with integral and derivative gains set to zero. Tune
-  integral action first and then derivative action in supervised trials.
-  Use the P fixture, setpoint, disturbances and motion limits for comparison.
+- Use the loaded P trials to decide whether to extend the controller.
+  Consider integral action for repeatable settled offset outside the
+  measured noise and zero-rate band while valid feedback and actuator
+  headroom remain available. Consider derivative action when repeatable
+  overshoot or oscillation persists after checking feedback cadence,
+  release coast and a lower P gain. Qualify derivative filtering against
+  Hall noise and sample jitter first. Keep P if loaded tracking meets the
+  bench objective. Use the same fixture, setpoint, disturbances and
+  motion limits for comparison.
 
-## 6. Onboard LQR
+## 6. Conditional LQR work
+
+Revisit only if the measured response identifies a control problem that
+P and targeted PID changes cannot meet.
 
 - Collect bounded input-output data around the setpoint near 800. Fit a
   discrete plant model offline and validate it against separate runs.

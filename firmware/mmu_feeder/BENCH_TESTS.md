@@ -115,6 +115,16 @@ to check whether Feeder 2 reports another excursion while the panel is
 outside Sensor. Record the feeder number, sequence and count immediately
 before and after any excursion.
 
+On 19 December 2026, after the controller was changed to use the same
+rate cap and P gain in both directions, the project owner reported that
+Feeder 2 was working very well and better than expected with P alone.
+The working source configuration uses a 2,000 STEP pulses/s entry and
+recovery cap with an 800-count setpoint. The report was qualitative.
+Actual STEP frequency, filament load, current, peak Hall response,
+settling, travel per pulse and release coast were not recorded for this
+run. Keep this result as the qualitative P baseline for the measurements
+below.
+
 TODO: verify the firmware limits on hardware. Start with the
 [stepper signal and motion checks](#stepper-signal-and-motion-checks) for Y.
 
@@ -122,11 +132,16 @@ TODO: verify the firmware limits on hardware. Start with the
    varying the Hall reading. At 578, check that feeding is allowed with DIR
    high. Between 800 and 950, check that a retract command uses DIR low.
    Check with a simulated positive request that feeding is inhibited at 950.
-   At 1000, check that ENABLE releases and the panel shows the triggering
-   count. Return the input to 585 and check two fresh in-range conversions,
-   verified driver configuration and another fresh conversion precede the
-   next pulse. Repeat below 578 and check that another bad sample interrupts
-   recovery.
+   At 1000 and at 1061, check that the servo requests retract with DIR
+   low, including when the previous STEP stream was feeding. Expect
+   baseline `Req` of −50 at 1000 and −65 at 1061, with `Out` capped
+   at −47 once the retract stream starts. At the 800-count target, check that zero releases
+   ENABLE. Below 578, check that valid feedback allows feed with DIR
+   high. At or below 578, check with a simulated negative request that
+   retract is inhibited. After inducing a feedback fault, verify that
+   two fresh valid conversions, verified driver configuration and
+   another fresh conversion precede the next pulse. Repeat with valid
+   recovery counts below 578 and above 1000.
 2. Check automatic recovery after ADC disconnect and driver UART failure.
    Verify the driver stays released until the fault clears, including the
    retry delay for a driver failure. Sustain an in-range error while
@@ -134,10 +149,95 @@ TODO: verify the firmware limits on hardware. Start with the
    across Hall samples and beyond 200 pulses. Check zero request, reversal,
    250 ms sample expiry, UART0 `!`, exit, and reset. Other Sensor screens
    should remain read-only.
-3. After the signal checks pass, connect only the Y motor. Measure the peak
-   count, physical travel per feed pulse and coast after driver release.
-   Use the measurements to qualify the 50-count margin below the ceiling
-   and the continuous feed rate before relying on either.
+
+### Feed-rate qualification under filament load
+
+TODO: verify on hardware. Use 47 for both
+`FEEDER_P_FEEDER_2_BASE_CAP_PPS` and `SERVO_QUALIFIED_FEED_PPS` for
+the powered baseline until fixture measurements support a higher cap. Keep a way to remove motor
+power and use an independent travel reference or fixture stop before the
+magnet can pass the sensor. The USB samples can miss the true Hall peak
+and a post-peak reading can look in range.
+
+1. After the signal checks pass, connect only Y. With the verified driver
+   current and microstep setting, count STEP rising edges and measure
+   physical shuttle travel per pulse on the monotonic Hall branch. Map
+   position to Hall counts, including near 950, 1000 and the point where
+   the reading rolls over. Measure the greatest forward travel per pulse
+   and the peak forward movement after ENABLE releases, including spring
+   and filament movement. Use a fast Hall capture or independent position
+   trace synchronized with STEP and ENABLE to measure the actual peak.
+   Repeat with light and full spools and representative filament drag.
+2. Bound a candidate ceiling using the worst-case forward travel per pulse,
+   the 250 ms stale deadline, phase/edge allowance and peak release coast.
+   For a candidate rate `R` in pulses/s, budget
+   `ceil(R × 0.250 s) + 1` pulses, multiply by the measured upper
+   travel-per-pulse bound, and add an upper bound on coast plus measurement
+   uncertainty. Require that this fits inside the measured distance from
+   950 to the first of the 1000-count qualification reference or Hall
+   rollover. Use 1000 as a conservative bench travel reference. Include
+   timing uncertainty if the STEP/ENABLE capture shows release latency
+   beyond the budget. A candidate at 2,000 pulses/s consumes about 500
+   pulses in 250 ms before coast. Cross-check against the observed peak counts and
+   the 50-count margin. A 169 ms average interval is useful for normal
+   response analysis. Use the stale deadline for the travel budget.
+   If coast at the candidate rate is unknown, require a conservative bound
+   before a powered trial and verify it during that trial. Qualify
+   retract separately against the measured remaining travel and coast
+   toward the physical stop. Use the lower supported ceiling of the two
+   directions.
+3. For disconnected signal checks, set `SERVO_QUALIFIED_FEED_PPS` in
+   `src/menu/feeder_panel.c` up to 2,000 and rebuild. Verify the encoder
+   changes `Rate cap` by 50 pulses/s per detent, clamping at 47 and the
+   configured ceiling. Hold the Hall reading near 585 and scope STEP,
+   DIR and ENABLE across cap changes, including the nominal 500 µs STEP
+   period at 2,000, startup timing, pulse width and expiry under LCD and
+   USB activity. Expect `Req` +53 and `Out` +47 at baseline. With higher
+   cap selections and a fresh 585-count sample, expect the increased gain
+   to request and apply the cap. Repeat at 1015 counts and verify equal
+   rate magnitudes with opposite DIR and signed telemetry. Verify a pause restores 47, recovery
+   resumes at 47, and UART0 `!` and screen exit release the driver. Check that a new
+   visit starts at 47 and a turn after UART0 stop cannot restart it.
+4. Rebuild with the powered ceiling from step 2 before connecting Y.
+   Record a powered baseline at 47 and repeat at successively higher
+   qualified caps under the same filament load and starting position.
+   Start near 585, then move filament externally in each direction to
+   displace the shuttle from 800. Verify that the servo follows back
+   toward the midpoint in both directions, including corrective
+   retract above 1000 on the rising Hall branch.
+   Record the corresponding P gain for each selected cap. Capture the
+   USB P monitor alongside scope/position data. Stop on unexpected travel, rollover, loss of feedback or
+   motion continuing after release. Verify peak Hall count, off-command
+   travel and coast against the qualification budget before raising the cap
+   again. Compare a capped interval and an uncapped interval so a change
+   in settling can be tied to the rate limit or to operation near the target.
+
+Save the per-conversion log with Feeder 2 sample sequence, firmware tick,
+age, counts, error, Kp, requested and applied rates and faults. For example,
+on Linux with pySerial installed, capture the monitor output as follows.
+
+```sh
+python tools/usb_connectivity.py --port /dev/ttyACM0 --proportional --seconds 60 > feeder2-baseline.log
+```
+
+Record start count, cap and load for each run, plus scoped STEP frequency,
+peak Hall count and physical position, travel per pulse, release coast,
+conversion gaps, settling time, settled error and any repeated oscillation
+or limit hit. Correlate scope data with the servo's release and check for
+sample sequence gaps before interpreting peaks or settling.
+
+| Run | Filament load and initial count | Cap, Req, Out and scoped rate (pulses/s) | Travel per pulse and release coast | Peak Hall and position | Settling, steady error and oscillation | Log / scope capture |
+| --- | --- | --- | --- | --- | --- | --- |
+| Baseline | Pending | 47 cap | Pending | Pending | Pending | Pending |
+| Working P setting | Load and initial count unrecorded | 2,000 configured cap; Req, Out and scoped rate pending | Pending | Pending | Owner reported very good response; quantitative results pending | Pending |
+
+Use the recorded results to decide whether to stay with P. A persistent
+offset outside sensor noise and the ±3-count zero-rate band with actuator
+headroom is evidence to investigate integral action. Repeatable overshoot
+or oscillation is evidence to investigate derivative action after checking
+coast, sample timing and lower Kp. A measured difference between Req and
+Out on the feed plateau identifies saturation. Keep Ki and Kd at zero for
+these trials.
 
 ## Programming attempt
 
