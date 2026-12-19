@@ -38,13 +38,53 @@ were not recorded for this run.
 | Check | Expected result | Observed |
 | --- | --- | --- |
 | Enumerate after power-on | Windows assigns a COM port and Linux assigns a ttyACM device. Product string is MMU Feeder. | Linux enumeration observed. Windows and the power-on sequence remain pending. |
-| Run the [connectivity script](README.md#native-usb-host-connectivity) | All binary echo probes pass, including 64-byte and multi-packet transfers. | Pass on Linux. Windows pending. |
-| Reset with the port open, then close and reopen it | The device enumerates again and a fresh echo test passes. | Pending |
-| Unplug and reconnect the data cable, then list ports again | The device returns, possibly under another port name, and a fresh echo test passes. | Pending |
-| Stop host reads during sustained transfer | Once host and board queues fill, writes back up or time out. The LCD and UART remain responsive, and echo works after draining the stream or reconnecting. | Pending |
+| Run the [connectivity script](README.md#native-usb-host-connectivity) | The current firmware acknowledges the USB status request. | Pass on Linux. Windows pending. |
+| Reset with the port open, then close and reopen it | The device enumerates again and a fresh status request succeeds. | Pending |
+| Unplug and reconnect the data cable, then list ports again | The device returns, possibly under another port name, and a fresh status request succeeds. | Pending |
+| Stop host reads during sustained transfer | Once host and board queues fill, writes back up or time out. The LCD and UART remain responsive, and status requests succeed after draining the stream or reconnecting. | Pending |
 
 TODO: verify on hardware the 12 MHz main oscillator, USB clock accuracy,
 and P2.9 pull-up assertion and release during enumeration and reconnect.
+
+## Feeder 2 USB timing
+
+TODO: verify on hardware the Feeder 2 Hall sensor connection to ADS1015
+address `0x48`, input A1. Keep motor power disconnected and use the standard
+timing build described in [README](README.md#feeder-2-usb-diagnostics).
+
+On 19 December 2026, a Linux run on `/dev/ttyACM0` used an eight-second
+50 Hz target and requested zero STEP pulses/s. The board reported 49 fresh
+conversions with no sample sequence gaps. The sampled count was 580, and
+the physical STEP rate field reported zero throughout. The board
+acknowledged status, arm, 48 rate commands and disarm with zero rejected
+commands and zero missing ACKs. The board revision, flashed commit, motor
+power state, LCD activity and SD activity were unrecorded.
+
+| Measurement | Median | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Conversion interval (ms, 48 intervals) | 168 | 169 | 169 | 169 |
+| Sample-to-dry-run backend (ms, 48 rate commands) | 18 | 27 | 30 | 30 |
+
+The host missed 352 slots out of 400. Of the 48 applied dry-run commands,
+13 exceeded the 20 ms deadline. The observed conversion cadence was about
+6 Hz. Repeat under controlled LCD, SD and host load, and measure USB reset
+and cable recovery separately.
+
+1. Record the board revision, firmware commit, host OS, USB port, SD activity,
+   LCD page and sensor wiring. Move the shuttle by hand and check the sign,
+   rest counts, usable travel and raw noise. Confirm other feeders still
+   update on the LCD.
+2. Run a dry-run USB latency trial with `--timing --hz 50` while changing LCD pages and exercising normal SD
+   settings reads or writes. Repeat under ordinary host load and on Windows
+   and Linux. Keep the CSV and record median, p95, p99 and maximum
+   sample-to-backend latency, acquisition intervals, sequence gaps, missing
+   ACKs and missed deadlines. Repeat at 100 Hz only if investigating USB timing after fresh conversions support it.
+3. Run an extended trial, disconnect USB, and reconnect during the run. Check
+   the CSV for link loss, a new session and resumed telemetry. Repeat with a
+   board reset. Use the new port name in a separate run if the OS changes it.
+4. Check actual applied STEP rate stays zero throughout the timing trial.
+   Compare the signed requested rate with the ACK shadow rate. Keep powered
+   motion checks in the [stepper procedure](#stepper-signal-and-motion-checks).
 
 ## Programming attempt
 

@@ -1,5 +1,6 @@
 {
-    // Launch the host application with the project's .venv interpreter.
+    // Keep one launch for the feeder host. The script runs the current
+    // firmware workflow after opening the USB port.
     "version": "0.2.0",
     "configurations": [
         {
@@ -10,21 +11,21 @@
             "cwd": "${workspaceFolder}",
             "console": "integratedTerminal",
             "python": "${workspaceFolder}/.venv/bin/python",
-            // Linux bench setup uses the feeder's detected native USB port.
-            "args": ["--port", "/dev/ttyACM0"],
+            "args": ["--port", "${input:feederUsbPort}"],
+            // Report expected USB errors in the terminal without raising SystemExit.
+            "env": {"MMU_FEEDER_VSCODE": "1"},
             "windows": {
-                // Windows uses a different virtual environment layout and COM ports.
-                "python": "${workspaceFolder}/.venv/Scripts/python.exe",
-                "args": ["--port", "${input:feederUsbPort}"]
+                // Windows uses a different virtual environment layout.
+                "python": "${workspaceFolder}/.venv/Scripts/python.exe"
             }
         }
     ],
     "inputs": [
         {
-            // The OS assigns the port when the board enumerates.
+            // The OS assigns this port when the board enumerates.
             "id": "feederUsbPort",
             "type": "promptString",
-            "description": "Feeder USB serial port (for example, COM5)"
+            "description": "Feeder USB serial port (for example, /dev/ttyACM0 or COM5)"
         }
     ]
 }

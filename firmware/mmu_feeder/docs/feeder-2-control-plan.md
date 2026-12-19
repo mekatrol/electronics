@@ -1,11 +1,20 @@
-# Feeder 2 host control plan
+# Feeder 2 onboard control plan
 
-Stream fresh Hall sensor samples over native USB CDC ACM (a USB virtual serial
-port) and accept signed step-rate commands for Feeder 2. The host runs the
-experimental controller and the SKR generates STEP pulses and enforces motion
-limits. The reported shuttle rest position is 595 counts, with about 1000
-counts at maximum compression. Use 800 counts as the initial setpoint and
-verify the usable travel, noise and response on the bench.
+Run the Feeder 2 feedback loop on the SKR 1.4 Turbo. The onboard controller
+consumes each fresh Hall sample and requests a signed STEP rate from the
+supervised stepper backend. Implement proportional control (P) first,
+proportional–integral–derivative control (PID) second, and a linear–quadratic
+regulator (LQR) third. Use the same fixture, sensing and motion limits for
+each stage. The reported shuttle rest position is 595 counts, with about
+1000 counts at maximum compression. Start with an 800-count setpoint and
+verify usable travel, noise and response on the bench.
+
+Keep native USB CDC ACM as the virtual serial port for telemetry,
+diagnostics, and execution of defined firmware commands. Retain UART0 for
+existing wired diagnostics. The Windows and Linux host tool and its VS Code
+launch remain the entry point. The board schedules the feedback loop from
+its acquisition clock. Serial logging and remote requests run as bounded
+foreground work.
 
 ## Commenting and documentation requirements
 
@@ -31,10 +40,7 @@ control algorithms for the first time.
   proportional–integral–derivative (PID) control, explain the three terms,
   sample timing and how the integral behaves when the motor reaches a limit.
   For the linear–quadratic regulator (LQR), explain what each model state
-  represents, how the host estimates it, and what the weights penalize.
-  For a learned controller, explain the training and runtime inputs,
-  output units, where the model comes from, and what happens when an input
-  falls outside the range used for training.
+  represents, how the firmware estimates it, and what the weights penalize.
 - Document every struct member at its declaration, including private and
   anonymous structs. Explain its meaning, units, valid values and, where
   relevant, who owns it and when it changes. Give constants names and
@@ -43,53 +49,103 @@ control algorithms for the first time.
   format has no comments, explain its entries in nearby Markdown.
 
 Review the comments as part of completing each stage. A reader should be
-able to follow a Hall sample from acquisition through the host controller
-and back to a STEP pulse, including how stale data or a lost USB connection
-stops motion. Update comments alongside behavior changes.
+able to follow a Hall sample from acquisition through the onboard
+controller and back to a STEP pulse. Explain the stale-data stop path and
+how a lost USB session releases remotely armed motion. Update comments alongside behavior changes.
 
 ## 1. Bring up USB with motion disabled
 
-Firmware and the VS Code host check are implemented. Hardware results are
-pending. The PCB mill USB code and grblHAL LPC176x configuration were
+Firmware and the VS Code host check are implemented. Linux status
+requests have passed on the bench. The PCB mill USB code and grblHAL LPC176x configuration were
 consulted as references. The feeder backend follows the LPC1769 register
 sequence in NXP UM10360 and uses no imported USB driver source.
 
 - The 12 MHz board crystal feeds a dedicated 48 MHz USB PLL. IRQ 24 handles
   device events below the two stepper timers. TODO: verify on hardware the
   USB clock accuracy, wiring and pull-up behavior.
-- A one-packet foreground mailbox echoes the CDC byte stream. Hardware
-  backpressure limits queuing when the host stops reading. The existing UART
-  diagnostics remain available. Later telemetry should be replaceable under
-  backpressure.
+- The initial bring-up used binary echo to verify transfers. The timing
+  protocol now uses one packet of buffering per direction and hardware
+  backpressure when the host stops reading. The UART diagnostics remain
+  available.
 - Run the [host connectivity check](../README.md#native-usb-host-connectivity)
   on Windows and Linux with motor power disconnected. Record enumeration,
   transfers, reset, reconnect and backpressure in
   [Bench Tests](../BENCH_TESTS.md#native-usb-cdc).
 
-## 2. Stream actual conversions and measure turnaround
+## 2. Qualify the sensor and diagnostic stream
 
-- Reuse the ADS1015 driver. The documented mapping for Feeder 2 is input A1
-  at address 0x48. TODO: verify on hardware. Add a sample sequence and
-  acquisition timestamp updated when the conversion result is read, plus
-  validity and age. Preserve LCD diagnostics for the other feeders. The
-  current ADC service scans channels in rotation, so measure the fresh
-  Feeder 2 rate first. If needed, prioritize its conversions in experiment
-  mode while still servicing the other channels.
-- Start with versioned, length-limited newline-delimited ASCII records.
-  Telemetry carries sample sequence, timestamp, raw counts, validity,
-  motion state, requested rate, applied step rate and fault status. Commands
-  carry a session identifier, command sequence, referenced sample sequence
-  and signed rate in STEP pulses per second. Include status, arm, stop and
-  disarm commands. Acknowledge command acceptance and report the time it
-  first takes effect in the stepper backend. Provide the same command path
-  in a motor-disabled timing test.
-- Build a Python serial tool for Windows and Linux that logs timestamped
-  CSV, tracks dropped samples and acknowledgments, and runs a timing-only
-  controller. Start at 50 Hz and try 100 Hz once fresh conversions support
-  it. Use firmware timestamps to measure sample-to-command application
-  latency on one clock. Record median, 95th and 99th percentiles, maximum,
-  missed deadlines and sample gaps with LCD and SD activity. Repeat under
-  ordinary host load and during USB disconnect and recovery.
+The first Linux trials measured roughly 6 Hz of fresh Feeder 2 conversions
+with the stock round-robin ADS1015 service. The target had been 50 Hz.
+Moving the loop onto the SKR removes the USB round trip from control timing.
+The ADC cadence still constrains the onboard loop.
+See the [measured results](../BENCH_TESTS.md#feeder-2-usb-timing).
+
+- Reuse the ADS1015 driver and the documented Feeder 2 mapping, A1 at address
+  0x48. TODO: verify on hardware. Profile the time spent in bus transactions,
+  conversion wait and scheduler dispatch. If needed, prioritize Feeder 2
+  while preserving the other channels' LCD diagnostics. Measure cadence,
+  gaps and jitter on the firmware clock during LCD and SD activity. Set the
+  loop cadence and stale threshold from those measurements and the plant
+  response.
+- Keep one diagnostic sample row per observed conversion sequence. Record
+  fault or actuator state transitions as status events when there is no new
+  conversion. Track sequence gaps, acquisition intervals, command results
+  and link errors. Preserve the latest snapshot under USB backpressure.
+- Keep the versioned, length-limited serial command path for status, stop,
+  disarm and experiment setup. Add explicit commands as the onboard phases
+  land, including setpoint, gains, mode and start. Validate ranges on the
+  board, check the active session for commands that change motion or
+  configuration, and acknowledge each command with its result and
+  firmware timestamp. Require a deliberate local enable and current valid
+  feedback before a remote start. Keep remote stop available to terminate an
+  active run. Require a fresh arm on reconnect.
+- The host normally reads diagnostics and requests status. The optional
+  motor-disabled rate test remains available for USB turnaround measurements.
+  Keep Windows, Linux, reset, reconnect, and backpressure checks in the
+  bench record.
+
+### Version 1 wire format
+
+Native USB CDC carries lowercase ASCII. A line ends with LF, and fields
+are separated by single spaces. Each `u32` occupies eight hexadecimal digits,
+each `i16` uses four two's-complement hexadecimal digits, and each flag or
+result uses one hexadecimal digit. USB packet boundaries can occur at
+any position in a line. The firmware discards malformed and oversized
+command lines through LF. The host can correlate a well-formed command's ACK
+by session and command sequence.
+
+| Record | Fields in order |
+| --- | --- |
+| `C1` host command (36 bytes before LF) | Session u32, command sequence u32, referenced sample u32, opcode, requested rate i16 |
+| `T1` telemetry | Sample sequence u32, acquired tick u32, counts i16, validity flag, age u32, armed flag, requested rate i16, actual applied rate i16, fault flag |
+| `A1` acknowledgment | Session u32, command sequence u32, result flag, acceptance/decision tick u32, backend tick u32, shadow rate i16 |
+
+Milliseconds are based on the same wrapping 32-bit firmware clock. Use
+unsigned subtraction for sample-to-backend latency. Telemetry reports age at
+serialization, with `ffffffff` before the first completed read. The sample
+sequence increments only when a conversion result is read successfully.
+Fault codes are `0` healthy, `1` awaiting conversion, `2` ADC read error,
+`3` sample older than 100 ms and `4` board fault. A fault clears validity.
+
+`Q` requests status without motion authority. `A` arms a dry run with a
+nonzero session ID and a current valid sample reference. `R` submits a
+rate between −2000 and +2000 STEP pulses/s, including zero, with the
+latest valid sample sequence. `S` stops and `D` disarms the timing session,
+including when ADC feedback is invalid. Every opcode except `R` uses a
+zero rate. Commands for an active session must have increasing sequences.
+Use a new session ID for each arm. Result codes are `0` accepted, `1` session
+error, `2` replay or out-of-order command, `3` invalid or outdated sample
+reference and `4` invalid opcode, rate or session value.
+
+An accepted control command reaches the dry-run backend on the next
+scheduled pass. The ACK carries the backend consumption tick and the
+resulting shadow rate. For status and rejection, both ticks describe the
+decision and the shadow rate reports the current backend state. The timing
+backend owns no Timer 0 or GPIO outputs. Its physical applied rate field
+is always zero. USB reset, detach and host terminal close clear pending
+commands and dry-run authority. Under transmit backpressure the firmware
+retains a pending ACK and rebuilds telemetry from the newest snapshot as
+space becomes available.
 
 ## 3. Add supervised Feeder 2 motion
 
@@ -115,24 +171,46 @@ sequence in NXP UM10360 and uses no imported USB driver source.
   deadband, usable travel and response delay before commanding closed-loop
   motion.
 
-## 4. Compare controllers on the same fixture
+## 4. Onboard proportional control (P)
 
-- Use a common host controller interface that takes timestamped sensor
-  data and returns a signed rate. Start with low-gain proportional control
-  near 800 to verify correction direction. Add PID with anti-windup and
-  use the measured sample intervals.
-- Fit a discrete plant model from bounded input-output trials near 800.
-  Validate it on separate runs, then use it for LQR with a state estimate
-  derived from the Hall measurements and applied rates. Train or evaluate
-  a learned controller offline first, then run it in shadow mode before
-  allowing it to command supervised motion.
-- Run each controller with the same setpoint, firmware limits and
-  disturbance trials. Record tracking error, overshoot, settling time,
-  time near travel limits, command saturation, and deadline misses.
-  Choose the loop rate and command lease from measured plant response
-  and end-to-end timing. If host latency tails or sample gaps prevent
-  repeatable control, move the fast loop onto the SKR and keep USB for
-  logging, setpoints and experiment setup.
+- Give the controller a timestamped Hall sample and setpoint in ADC counts.
+  Compute signed STEP pulses per second by multiplying the position error
+  by a bounded proportional gain. Run the update once per fresh conversion.
+  Keep pulse generation and rate, acceleration, duration, and travel
+  enforcement in the supervised stepper layer.
+- Start with a small gain and test the direction at a setpoint near 800.
+  Raise the gain in bounded trials. Log counts, error, requested and applied
+  rate, output limits and timing. Verify that stale or invalid input,
+  local stop, remote stop, and loss of remote authority release motion.
+- Record the P baseline and pass the motion and sensor fault bench checks
+  before enabling PID.
+
+## 5. Onboard PID
+
+- Extend the same controller interface. Use the measured interval between
+  fresh conversions for integral and derivative terms. Add integral
+  anti-windup at rate or acceleration saturation, and filter the derivative
+  of the measured position to limit sensitivity to conversion noise.
+  Reset accumulated state on disarm, stale input, and mode changes.
+- Verify P behavior with integral and derivative gains set to zero. Tune
+  integral action first and then derivative action in supervised trials.
+  Use the P fixture, setpoint, disturbances and motion limits for comparison.
+
+## 6. Onboard LQR
+
+- Collect bounded input-output data around the setpoint near 800. Fit a
+  discrete plant model offline and validate it against separate runs.
+  Document the model states, the estimator inputs from the Hall sensor
+  and applied STEP rate, the update interval, and the state and effort
+  weights.
+- Run the estimator and controller on the SKR in shadow mode before
+  granting motion authority. Compare its predicted state and requested
+  rate to measured behavior and verify the same limits and fault handling.
+  Enable supervised LQR trials only after that check.
+- Compare P, PID and LQR using tracking error, overshoot, settling time,
+  saturation, time near travel limits and local timing deadline misses.
+  Keep the plant fit and analysis offline. Use USB for logs, configuration
+  and explicit commands during all trials.
 
 Record actual wiring, measurements and motion results in
 [Bench tests](../BENCH_TESTS.md). Update the README with build, USB and host

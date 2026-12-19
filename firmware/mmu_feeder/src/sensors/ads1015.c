@@ -1,6 +1,7 @@
 /* The ADS1015 is an external 12-bit analog-to-digital converter with four
  * selectable inputs. It is configured over I2C and returns signed counts,
- * which this driver caches for display diagnostics. The input mapping and
+ * which this driver caches for display diagnostics and USB timing. A Hall
+ * sensor voltage changes as the magnet on the spring shuttle moves. The input mapping and
  * the use of these counts for filament sensing require bench verification.
  */
 
@@ -81,6 +82,9 @@ static struct {
    * gain.
    */
   int16_t counts;
+  uint32_t sequence; /* Wrapping count of successful reads for this input. */
+  uint32_t acquired_ms; /* Firmware tick of the most recent successful read. */
+  bool measured; /* True after the first successful read, including after sequence wrap. */
   /* Wrapping millisecond tick of the last attempt completion. Used to
    * delay retries after an error.
    */
@@ -183,7 +187,13 @@ void ads1015_service(void) {
                    (conversion[1] >> ADC_RESULT_NIBBLE_BITS);
     samples[channel].counts =
         (int16_t)((int32_t)raw - ((raw & ADC_RESULT_SIGN) ? ADC_RESULT_WRAP : 0));
-    finish_sample(ADS1015_READY, now);
+    /* Publish the identity and time only for a completed conversion. Errors
+     * change health but never make a cached result look like a new reading.
+     */
+    samples[channel].acquired_ms = hal_milliseconds();
+    ++samples[channel].sequence;
+    samples[channel].measured = true;
+    finish_sample(ADS1015_READY, samples[channel].acquired_ms);
   }
 }
 
@@ -196,6 +206,29 @@ ads1015_status_t ads1015_feeder_sample(uint8_t feeder_index, int16_t *counts) {
   }
   if (samples[feeder_index].status == ADS1015_READY) {
     *counts = samples[feeder_index].counts;
+  }
+  return samples[feeder_index].status;
+}
+
+ads1015_status_t ads1015_snapshot(uint8_t feeder_index, uint32_t now_ms,
+                                  ads1015_sample_t *sample) {
+  /* Give an invalid index the same empty snapshot as an unmeasured input. */
+  if (feeder_index >= FEEDER_CHANNEL_COUNT) {
+    sample->sequence = 0u;
+    sample->acquired_ms = 0u;
+    sample->counts = 0;
+    sample->age_ms = UINT32_MAX;
+    return ADS1015_ERROR;
+  }
+
+  /* The foreground owns both the writer and reader, so the result and its
+   * metadata come from the same acquisition without masking interrupts.
+   */
+  sample->sequence = samples[feeder_index].sequence;
+  sample->acquired_ms = samples[feeder_index].acquired_ms;
+  sample->counts = samples[feeder_index].counts;
+  if (samples[feeder_index].measured) {
+    sample->age_ms = now_ms - sample->acquired_ms;
   }
   return samples[feeder_index].status;
 }

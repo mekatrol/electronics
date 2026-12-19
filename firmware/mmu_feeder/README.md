@@ -9,16 +9,16 @@ from FAT16 or FAT32 when a settings file is present.
 The project owner reported a working display, menu, and Hall-effect sensor
 readings. The next priority is to get all five stepper motors working.
 The ADS1015 readings are available as diagnostics. Sensor-driven motor control,
-preload and MMU interaction remain unimplemented. Native USB CDC has a bench
-echo path awaiting board verification. See [BENCH_TESTS.md](BENCH_TESTS.md)
+preload and MMU interaction remain unimplemented. Native USB CDC supports
+Feeder 2 timing experiments. See [BENCH_TESTS.md](BENCH_TESTS.md)
 for reported observations and outstanding verification.
 
-The [Feeder 2 host control plan](docs/feeder-2-control-plan.md) covers USB CDC
-bring-up, Hall sensor streaming, supervised motion and controller experiments.
+The [Feeder 2 host control plan](docs/feeder-2-control-plan.md) covers USB diagnostics,
+supervised motion and onboard P, PID, then LQR control.
 
 ## Native USB host connectivity
 
-With motor power disconnected, install the standard `firmware.bin` and
+With motor power disconnected, install the standard timing firmware and
 connect the SKR's native USB port with a data cable. The firmware exposes a
 USB Communications Device Class virtual serial port called **MMU Feeder**.
 Look for a `COM` port on Windows 10/11 or a `/dev/ttyACM*` port on Linux.
@@ -40,28 +40,56 @@ On Windows, use `py -m venv .venv` and run the last two commands with
 `.venv\Scripts\python.exe`.
 
 Open the project directory in VS Code and install the recommended **Python**
-and **Python Debugger** extensions. Select **USB host connectivity** in
-**Run and Debug** and press **F5**. The launcher uses the project interpreter
-directly. On Linux it opens `/dev/ttyACM0`. If Linux assigns a different port,
-update `args` in `.vscode/launch.json`. On Windows the launcher prompts for
-the COM port. Set breakpoints in `check_echo` or `exchange`, which are also
-callable independently of the CLI for future host experiments.
+and **Python Debugger** extensions. Select **USB host connectivity** and run
+it with **Ctrl+F5**. Enter the port shown by `--list`. The launch records a
+one-minute diagnostic session and puts the CSV under `build/`. The terminal
+shows the result, including any port or protocol error. Use **F5** to
+debug the same workflow. Expected connection failures appear as a `FAIL`
+line in the integrated terminal.
 [VS Code Python debugging](https://code.visualstudio.com/docs/python/debugging)
 
-To run from the terminal, pass `--port /dev/ttyACM0` or `--port COM5` in place
-of `--list`. The checker sends binary data across several packet sizes and
-compares the echo byte for byte. It exits with status 1 on a port error,
-timeout, or mismatch. The 115200 baud setting is virtual serial metadata.
-USB traffic does not issue feeder commands.
+To check connectivity from the terminal, use `--port /dev/ttyACM0 --status`
+or `--port COM5 --status` in place of `--list`. The host checks for a
+read-only status acknowledgment from the current firmware. The 115200 baud
+setting is virtual serial metadata.
 
 The LPC1769 uses its dedicated USB PLL for a 48 MHz USB clock, with the core
 still clocked by PLL0. The USB interrupt runs below Timer 0 and Timer 1, and
-the echo mailbox is serviced by the foreground scheduler. The USB device
+the USB protocol is serviced by the foreground scheduler. The USB device
 register sequence follows UM10360, chapters 4 and 11.
 [NXP LPC176x/5x User Manual](https://pessina.mib.infn.it/CROSS/html/File_pdf/LPC1768_UM10360.pdf)
 
 TODO: verify on hardware the crystal, pull-up, enumeration, reconnect and
 backpressure checks in [Bench Tests](BENCH_TESTS.md#native-usb-cdc).
+
+## Feeder 2 USB diagnostics
+
+Build and install `firmware.bin` with motor power disconnected. The
+**USB host connectivity** launch requests status and records telemetry.
+The host logs one sample row per observed conversion and a status row when
+fault or actuator state changes without a new conversion. The CSV also
+records command acknowledgments, sequence gaps and link events. The tool
+retries the same serial port during `--seconds`.
+
+```sh
+.venv/bin/python tools/usb_connectivity.py --port /dev/ttyACM0 --csv diagnostics.csv
+```
+
+```powershell
+.venv\Scripts\python.exe tools/usb_connectivity.py --port COM5 --csv diagnostics.csv
+```
+
+Use `--timing --hz 50` for the optional motor-disabled command timing test.
+The test sends zero rate by default. `--rate -100` exercises a signed
+dry-run rate of −100 STEP pulses/s. The physical STEP rate for these USB
+commands is zero. The terminal reports rate latency and missed host slots
+for this bench mode. The LCD still has its existing bench jog controls.
+
+Future onboard controllers will use the Hall sensor directly on the SKR.
+USB remains available for diagnostics and defined remote commands. UART0
+retains its existing diagnostics. See the
+[control plan](docs/feeder-2-control-plan.md#version-1-wire-format) and
+[bench procedure](BENCH_TESTS.md#feeder-2-usb-timing).
 
 ## SKR 1.4 Turbo
 

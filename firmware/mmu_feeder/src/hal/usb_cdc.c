@@ -3,7 +3,7 @@
  * clock and the Serial Interface Engine (SIE) register handshake.
  *
  * Endpoint zero handles enumeration and virtual serial settings. Bulk
- * endpoints share a one-packet foreground mailbox. The controller NAKs
+ * endpoints use independent one-packet foreground mailboxes. The controller NAKs
  * (asks the host to retry) when its receive buffers fill. No interrupt
  * waits for a transaction from the host or has access to feeder controls.
  */
@@ -132,7 +132,7 @@ enum {
   EP_DATA_IN = 5u,
   CONTROL_ENDPOINTS = BIT(EP_CONTROL_OUT) | BIT(EP_CONTROL_IN),
   DATA_ENDPOINTS = BIT(EP_NOTIFY_IN) | BIT(EP_DATA_OUT) | BIT(EP_DATA_IN),
-  PACKET_BYTES = 64u,           /* Maximum full-speed bulk and EP0 packet bytes. */
+  PACKET_BYTES = USB_CDC_PACKET_BYTES,           /* Maximum full-speed bulk and EP0 packet bytes. */
   NOTIFY_BYTES = 16u,           /* Notification endpoint maximum packet bytes. */
   SETUP_BYTES = 8u,             /* USB setup packet has two bytes and three LE words. */
   LINE_CODING_BYTES = 7u,       /* CDC baud rate (4), stop, parity, data bits. */
@@ -264,7 +264,6 @@ static const uint8_t default_line_coding[LINE_CODING_BYTES] = {
 typedef enum {
   MAILBOX_EMPTY,    /* IRQ can receive one OUT packet into the mailbox. */
   MAILBOX_RECEIVED, /* Foreground owns the pending receive packet. */
-  MAILBOX_REPLY,    /* IRQ can transmit the foreground's reply. */
 } mailbox_state_t;
 
 typedef enum {
@@ -280,6 +279,10 @@ static volatile bool usb_running;
 static volatile mailbox_state_t mailbox;
 static uint8_t bulk_packet[PACKET_BYTES];
 static uint8_t bulk_length;
+static uint8_t transmit_packet[PACKET_BYTES];
+static volatile uint8_t transmit_length; /* Zero frees the foreground IN mailbox. */
+static volatile uint32_t connection_epoch; /* Changes whenever the stream closes. */
+static bool terminal_open; /* Tracks host DTR (Data Terminal Ready) for close detection. */
 static bool bulk_in_busy;
 static bool bulk_needs_terminator;
 static uint32_t halted_endpoints;
@@ -464,7 +467,7 @@ static void reset_line_coding(void) {
 
 static bool configure_data(uint8_t value) {
   /* Close old pipes first so reset and reconfiguration discard any pending
-   * echo, endpoint stalls and data toggles from the previous session.
+   * stream bytes, endpoint stalls and data toggles from the previous session.
    */
   ENDPOINT_ENABLE = CONTROL_ENDPOINTS;
   if (!sie_write(CMD_CONFIGURE, 0u)) {
@@ -475,6 +478,9 @@ static bool configure_data(uint8_t value) {
   configuration = 0u;
   halted_endpoints = 0u;
   mailbox = MAILBOX_EMPTY;
+  transmit_length = 0u;
+  terminal_open = false;
+  ++connection_epoch;
   bulk_in_busy = false;
   bulk_needs_terminator = false;
 
@@ -581,6 +587,7 @@ enum {
   SET_INTERFACE = 11u,
   CDC_SET_LINE_CODING = 0x20u,
   CDC_GET_LINE_CODING = 0x21u,
+  CDC_DTR = BIT(0), /* Host opens the terminal by asserting Data Terminal Ready. */
   CDC_SET_CONTROL_LINE_STATE = 0x22u,
   REQ_DEVICE_OUT = 0x00u,    /* Standard host-to-device, device recipient. */
   REQ_DEVICE_IN = 0x80u,     /* Standard device-to-host, device recipient. */
@@ -727,7 +734,7 @@ static bool handle_setup(const uint8_t *data) {
   }
 
   /* CDC requests exercised by the host virtual serial driver. DTR (data
-   * terminal ready) and RTS (request to send) are accepted as metadata.
+   * terminal ready) tracks terminal close. RTS (request to send) is metadata.
    */
   if (configuration != 0u && index == INTERFACE_CONTROL) {
     if (type == REQ_CDC_IN && request == CDC_GET_LINE_CODING && value == 0u && length == LINE_CODING_BYTES) {
@@ -738,6 +745,16 @@ static bool handle_setup(const uint8_t *data) {
       return true;
     }
     if (type == REQ_CDC_OUT && request == CDC_SET_CONTROL_LINE_STATE && value <= CDC_CONTROL_LINES && length == 0u) {
+      /* A port close can leave USB configured. Invalidate the stream and
+       * discard software mailboxes so reopening needs a fresh session.
+       */
+      bool open = (value & CDC_DTR) != 0u;
+      if (terminal_open && !open) {
+        ++connection_epoch;
+        mailbox = MAILBOX_EMPTY;
+        transmit_length = 0u;
+      }
+      terminal_open = open;
       return control_ack();
     }
   }
@@ -842,13 +859,13 @@ static bool service_bulk(void) {
       }
       bulk_needs_terminator = false;
       bulk_in_busy = true;
-    } else if (mailbox == MAILBOX_REPLY) {
-      if (!write_packet(EP_DATA_IN, bulk_packet, bulk_length)) {
+    } else if (transmit_length != 0u) {
+      if (!write_packet(EP_DATA_IN, transmit_packet, transmit_length)) {
         return false;
       }
-      bulk_needs_terminator = bulk_length == PACKET_BYTES;
+      bulk_needs_terminator = transmit_length == PACKET_BYTES;
       bulk_in_busy = true;
-      mailbox = MAILBOX_EMPTY;
+      transmit_length = 0u;
     }
   }
 
@@ -884,6 +901,7 @@ static void stop_usb(void) {
   NVIC_DISABLE = USB_IRQ_BIT;
   DEVICE_ENABLE = 0u;
   usb_running = false;
+  ++connection_epoch;
   (void)sie_write(CMD_DEVICE_STATUS, 0u);
 }
 
@@ -953,23 +971,61 @@ void usb_cdc_initialize(void) {
   NVIC_ENABLE = USB_IRQ_BIT;
 }
 
-void usb_cdc_service(void) {
-  /* A fast check avoids masking USB when there is no foreground work. */
-  if (mailbox != MAILBOX_RECEIVED || !usb_running) {
-    return;
-  }
+uint32_t usb_cdc_epoch(void) {
+  /* The ISR publishes one aligned word that the foreground can read atomically. */
+  return connection_epoch;
+}
 
-  /* Mask only USB while transferring mailbox ownership. Synchronize the
-   * interrupt mask and recheck because a bus reset may have discarded the
-   * packet since the fast check. The reply uses the input bytes verbatim.
+static void lock_stream(void) {
+  /* Mask only USB while copying a mailbox. The barrier ensures the IRQ
+   * cannot change mailbox ownership after the foreground starts copying.
    */
   NVIC_DISABLE = USB_IRQ_BIT;
   __asm volatile("dsb\n\tisb" ::: "memory");
+}
+
+static void unlock_stream(void) {
+  /* A transport fault disables USB independently of the foreground. */
   if (usb_running) {
-    if (mailbox == MAILBOX_RECEIVED) {
-      mailbox = MAILBOX_REPLY;
-      NVIC_PEND = USB_IRQ_BIT;
-    }
     NVIC_ENABLE = USB_IRQ_BIT;
   }
+}
+
+uint8_t usb_cdc_receive(uint32_t epoch, uint8_t bytes[USB_CDC_PACKET_BYTES]) {
+  uint8_t length = 0u;
+
+  /* Copy at most one packet. Recheck the epoch under the mask so bytes
+   * arriving after a reset cannot join the previous stream's partial line.
+   */
+  lock_stream();
+  if (usb_running && epoch == connection_epoch && mailbox == MAILBOX_RECEIVED) {
+    length = bulk_length;
+    for (uint8_t offset = 0u; offset < length; ++offset) {
+      bytes[offset] = bulk_packet[offset];
+    }
+    mailbox = MAILBOX_EMPTY;
+    NVIC_PEND = USB_IRQ_BIT;
+  }
+  unlock_stream();
+  return length;
+}
+
+bool usb_cdc_transmit(uint32_t epoch, const uint8_t *bytes, uint8_t length) {
+  bool queued = false;
+
+  /* If a prior packet is still waiting, return immediately. The application
+   * decides whether to retain an acknowledgment or replace old telemetry.
+   */
+  lock_stream();
+  if (usb_running && epoch == connection_epoch && configuration != 0u &&
+      transmit_length == 0u && length != 0u && length <= PACKET_BYTES) {
+    for (uint8_t offset = 0u; offset < length; ++offset) {
+      transmit_packet[offset] = bytes[offset];
+    }
+    transmit_length = length;
+    queued = true;
+    NVIC_PEND = USB_IRQ_BIT;
+  }
+  unlock_stream();
+  return queued;
 }
