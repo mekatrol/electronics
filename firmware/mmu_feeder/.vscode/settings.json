@@ -8,5 +8,7 @@
     // Discover the Make configuration when the workspace opens.
     "makefile.configureOnOpen": true,
     // Let clangd provide language indexing without a second IntelliSense engine.
-    "C_Cpp.intelliSenseEngine": "disabled"
+    "C_Cpp.intelliSenseEngine": "disabled",
+    // Use the project environment for Python tooling in this workspace.
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv"
 }

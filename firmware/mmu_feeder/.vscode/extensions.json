@@ -4,6 +4,9 @@
         // clangd reads the compilation database to index and check the C project.
         "llvm-vs-code-extensions.vscode-clangd",
         // Makefile Tools discovers and runs the project Make targets.
-        "ms-vscode.makefile-tools"
+        "ms-vscode.makefile-tools",
+        // Select the interpreter and step through the feeder host application.
+        "ms-python.python",
+        "ms-python.debugpy"
     ]
 }

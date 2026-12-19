@@ -14,6 +14,15 @@
  */
 #define LPC_PIN(port, bit) (((port) * 32u) + (bit))
 
+/* Native USB full-speed differential pair and pull-up control.
+ * TODO: verify P2.9 connection and pull-up behavior on the fitted board.
+ */
+enum {
+  BOARD_USB_DP_PIN = LPC_PIN(0u, 29u),
+  BOARD_USB_DM_PIN = LPC_PIN(0u, 30u),
+  BOARD_USB_CONNECT_PIN = LPC_PIN(2u, 9u),
+};
+
 enum {
   /* EXP display signal assignments include clock, controller commands and
    * encoder inputs.

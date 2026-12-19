@@ -49,27 +49,22 @@ stops motion. Update comments alongside behavior changes.
 
 ## 1. Bring up USB with motion disabled
 
-- Start with the USB device and CDC class code in
-  `~/repos/pcb-mill/firmware/pcb-mill/src/drivers/{usb,usb_cdc}` and compare
-  it with the newer `~/repos/pcb-cnc-mill/firmware/drivers` version. The
-  `pcb-mill` SKR 1.4 Turbo USB HAL is a stub. Use the checked-out
-  `~/repos/grblHAL/LPC176x/src/{usb_serial.c,cdc_vcom.c,cdc_desc.c}`
-  as the LPC17xx reference when choosing the device backend. Check source
-  and library licenses and retain applicable notices before importing code.
-- Implement the board backend for the USB clock, pins, device connection
-  and interrupts. Verify the USB-specific clock source and accuracy against
-  the board oscillator and existing application clock setup. Install the USB
-  handler in external IRQ slot 24 in `src/startup.s`, preserving the
-  bootloader offset and Timer 0/Timer 1 vectors. Confirm board wiring and
-  connect behavior. TODO: verify on hardware.
-- Use bounded receive and transmit buffers. Service endpoint events in short
-  interrupts and parse application messages in the foreground. Prioritize
-  STEP timing over USB and make telemetry replaceable under backpressure.
-  Leave the existing UART diagnostic entry point available.
-- Build the standard firmware image, then test enumeration, bidirectional
-  transfer, reset, reconnect and a host that stops reading. Check a COM port
-  on Windows and a ttyACM port on Linux. Record results with motor power
-  disconnected.
+Firmware and the VS Code host check are implemented. Hardware results are
+pending. The PCB mill USB code and grblHAL LPC176x configuration were
+consulted as references. The feeder backend follows the LPC1769 register
+sequence in NXP UM10360 and uses no imported USB driver source.
+
+- The 12 MHz board crystal feeds a dedicated 48 MHz USB PLL. IRQ 24 handles
+  device events below the two stepper timers. TODO: verify on hardware the
+  USB clock accuracy, wiring and pull-up behavior.
+- A one-packet foreground mailbox echoes the CDC byte stream. Hardware
+  backpressure limits queuing when the host stops reading. The existing UART
+  diagnostics remain available. Later telemetry should be replaceable under
+  backpressure.
+- Run the [host connectivity check](../README.md#native-usb-host-connectivity)
+  on Windows and Linux with motor power disconnected. Record enumeration,
+  transfers, reset, reconnect and backpressure in
+  [Bench Tests](../BENCH_TESTS.md#native-usb-cdc).
 
 ## 2. Stream actual conversions and measure turnaround
 

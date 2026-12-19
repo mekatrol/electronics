@@ -17,12 +17,13 @@
 #include "stepper.h"
 #include "temperature.h"
 #include "uart.h"
+#include "usb_cdc.h"
 
 /* Periods are measured in milliseconds. Priorities are ordered from most
  * urgent to least urgent because the scheduler dispatches lower values first.
  */
 enum {
-  BRINGUP_INPUT_PERIOD_MS = 1u, /* Poll UART, encoder and I2C each tick. */
+  BRINGUP_INPUT_PERIOD_MS = 1u, /* Poll serial, encoder and I2C each tick. */
   BRINGUP_SERVICE_PERIOD_MS = 10u, /* Spread analog, SD and LCD work out. */
   WATCHDOG_SERVICE_PERIOD_MS = 100u, /* Check health well before expiry. */
 };
@@ -30,7 +31,8 @@ enum {
 enum {
   PRIORITY_WATCHDOG, /* Check the fault latch before foreground services. */
   PRIORITY_CONTROL,  /* Run the board analog diagnostics. */
-  PRIORITY_UART,     /* Advance diagnostic loopback. */
+  PRIORITY_UART,     /* Advance UART diagnostics. */
+  PRIORITY_USB,      /* Hand one USB packet back to the transport. */
   PRIORITY_ENCODER,  /* Apply input changes before refreshing the display. */
   PRIORITY_SENSOR,   /* Advance the external analog converter. */
   PRIORITY_STORAGE,  /* Advance storage and update the panel's SD status. */
@@ -112,6 +114,7 @@ int main(void) {
   static runtime_task_t tasks[] = {
       {service_control, BRINGUP_SERVICE_PERIOD_MS, 0u, PRIORITY_CONTROL, true},
       {service_communication, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_UART, true},
+      {usb_cdc_service, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_USB, true},
       {ads1015_service, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_SENSOR, true},
       {service_storage, BRINGUP_SERVICE_PERIOD_MS, 0u, PRIORITY_STORAGE, true},
       {feeder_panel_input, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_ENCODER, true},
@@ -135,6 +138,7 @@ int main(void) {
   sd_card_initialize();
   display_module_initialize_hardware();
   feeder_panel_initialize(&feeder);
+  usb_cdc_initialize();
   /* Give tasks their first deadlines before starting the watchdog and
    * enabling interrupts.
    */

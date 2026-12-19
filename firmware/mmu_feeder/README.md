@@ -8,13 +8,60 @@ from FAT16 or FAT32 when a settings file is present.
 
 The project owner reported a working display, menu, and Hall-effect sensor
 readings. The next priority is to get all five stepper motors working.
-The ADS1015 readings are available as diagnostics. Sensor-driven motor control, preload, MMU
-interaction, and USB CDC remain unimplemented. See
-[BENCH_TESTS.md](BENCH_TESTS.md) for reported observations and outstanding
-verification.
+The ADS1015 readings are available as diagnostics. Sensor-driven motor control,
+preload and MMU interaction remain unimplemented. Native USB CDC has a bench
+echo path awaiting board verification. See [BENCH_TESTS.md](BENCH_TESTS.md)
+for reported observations and outstanding verification.
 
 The [Feeder 2 host control plan](docs/feeder-2-control-plan.md) covers USB CDC
 bring-up, Hall sensor streaming, supervised motion and controller experiments.
+
+## Native USB host connectivity
+
+With motor power disconnected, install the standard `firmware.bin` and
+connect the SKR's native USB port with a data cable. The firmware exposes a
+USB Communications Device Class virtual serial port called **MMU Feeder**.
+Look for a `COM` port on Windows 10/11 or a `/dev/ttyACM*` port on Linux.
+On Linux, the account running VS Code or Python needs access to that device.
+The bench firmware uses the NXP example USB identity `1fc9:0083`. Use the
+port that appeared when you connected the feeder, especially if another
+development board uses the same identity.
+
+The host checker runs in the workspace's `.venv`. To recreate the environment
+on Linux, run these commands from the project root.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r tools/requirements.txt
+.venv/bin/python tools/usb_connectivity.py --list
+```
+
+On Windows, use `py -m venv .venv` and run the last two commands with
+`.venv\Scripts\python.exe`.
+
+Open the project directory in VS Code and install the recommended **Python**
+and **Python Debugger** extensions. Select **USB host connectivity** in
+**Run and Debug** and press **F5**. The launcher uses the project interpreter
+directly. On Linux it opens `/dev/ttyACM0`. If Linux assigns a different port,
+update `args` in `.vscode/launch.json`. On Windows the launcher prompts for
+the COM port. Set breakpoints in `check_echo` or `exchange`, which are also
+callable independently of the CLI for future host experiments.
+[VS Code Python debugging](https://code.visualstudio.com/docs/python/debugging)
+
+To run from the terminal, pass `--port /dev/ttyACM0` or `--port COM5` in place
+of `--list`. The checker sends binary data across several packet sizes and
+compares the echo byte for byte. It exits with status 1 on a port error,
+timeout, or mismatch. The 115200 baud setting is virtual serial metadata.
+USB traffic does not issue feeder commands.
+
+The LPC1769 uses its dedicated USB PLL for a 48 MHz USB clock, with the core
+still clocked by PLL0. The USB interrupt runs below Timer 0 and Timer 1, and
+the echo mailbox is serviced by the foreground scheduler. The USB device
+register sequence follows UM10360, chapters 4 and 11.
+[NXP LPC176x/5x User Manual](https://pessina.mib.infn.it/CROSS/html/File_pdf/LPC1768_UM10360.pdf)
+
+TODO: verify on hardware the crystal, pull-up, enumeration, reconnect and
+backpressure checks in [Bench Tests](BENCH_TESTS.md#native-usb-cdc).
 
 ## SKR 1.4 Turbo
 

@@ -4,3 +4,5 @@ build/
 # checkout.
 /compile_commands.json
 
+# Each checkout creates its own Python environment for the USB host app.
+/.venv/

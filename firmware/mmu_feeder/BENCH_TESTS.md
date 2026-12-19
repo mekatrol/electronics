@@ -14,7 +14,8 @@ supplied with this report.
 The bench log still lacks measurements for clock and tick timing, watchdog
 and fault recovery, UART and SD operation, all five driver connections and
 inactive output levels, and the ADS1015 response to known inputs on all five
-channels. USB CDC remains unimplemented. Display contrast and orientation,
+channels. Native USB CDC is implemented and awaiting bench verification.
+Display contrast and orientation,
 encoder and button behavior, RGB feedback, sounder if fitted, and SPI timing
 have no separate pass/fail results in this log.
 
@@ -25,6 +26,26 @@ records measurements and observations from the actual board. Record the
 firmware commit and setup with each observation so later runs can reproduce
 the same conditions.
 
+## Native USB CDC
+
+Keep motor power disconnected during these checks and record the board
+revision, firmware commit, host OS and observed result. On 19 December 2026,
+the supplied Linux USB listing showed `1fc9:0083 MMU Feeder`. The board
+opened as `/dev/ttyACM0` and passed all 18 echo probes with 4,419 bytes
+returned in 0.149 s. Board revision, flashed commit and motor power state
+were not recorded for this run.
+
+| Check | Expected result | Observed |
+| --- | --- | --- |
+| Enumerate after power-on | Windows assigns a COM port and Linux assigns a ttyACM device. Product string is MMU Feeder. | Linux enumeration observed. Windows and the power-on sequence remain pending. |
+| Run the [connectivity script](README.md#native-usb-host-connectivity) | All binary echo probes pass, including 64-byte and multi-packet transfers. | Pass on Linux. Windows pending. |
+| Reset with the port open, then close and reopen it | The device enumerates again and a fresh echo test passes. | Pending |
+| Unplug and reconnect the data cable, then list ports again | The device returns, possibly under another port name, and a fresh echo test passes. | Pending |
+| Stop host reads during sustained transfer | Once host and board queues fill, writes back up or time out. The LCD and UART remain responsive, and echo works after draining the stream or reconnecting. | Pending |
+
+TODO: verify on hardware the 12 MHz main oscillator, USB clock accuracy,
+and P2.9 pull-up assertion and release during enumeration and reconnect.
+
 ## Programming attempt
 
 On 14 December 2026, the supplied OpenOCD 0.12.0 log showed an ST-Link
@@ -33,6 +54,12 @@ and detected and halted the Cortex-M3 at `0x1fff0080`. OpenOCD then reported
 `Error setting register r12` and shut down. Programming and image verification
 were not confirmed. The board revision, firmware commit and wiring were not
 provided.
+
+On 19 December 2026, the VS Code build produced the USB-enabled
+`firmware.bin`. OpenOCD 0.12.0 reported `Error: open failed` while opening
+the ST-Link at the start of `make flash`. No target connection, flash write,
+or image verification was logged for that attempt. The later Linux enumeration
+and echo results are recorded above.
 
 ## Stepper signal and motion checks
 

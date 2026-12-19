@@ -1,0 +1,30 @@
+{
+    // Launch the host application with the project's .venv interpreter.
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "USB host connectivity",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/usb_connectivity.py",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "python": "${workspaceFolder}/.venv/bin/python",
+            // Linux bench setup uses the feeder's detected native USB port.
+            "args": ["--port", "/dev/ttyACM0"],
+            "windows": {
+                // Windows uses a different virtual environment layout and COM ports.
+                "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+                "args": ["--port", "${input:feederUsbPort}"]
+            }
+        }
+    ],
+    "inputs": [
+        {
+            // The OS assigns the port when the board enumerates.
+            "id": "feederUsbPort",
+            "type": "promptString",
+            "description": "Feeder USB serial port (for example, COM5)"
+        }
+    ]
+}

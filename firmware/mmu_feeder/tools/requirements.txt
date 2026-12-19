@@ -1,0 +1,2 @@
+# Provides serial port enumeration and timed reads and writes on Linux and Windows.
+pyserial==3.5

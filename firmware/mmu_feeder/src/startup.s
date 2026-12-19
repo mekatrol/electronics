@@ -42,13 +42,17 @@ g_pfnVectors:
   .word PendSV_Handler
   .word SysTick_Handler
   /* External IRQ 0 is the watchdog. Timer 0 (IRQ 1) generates stepper
-   * edges and Timer 1 (IRQ 2) clocks the driver UART. Route the remaining
-   * 32 peripheral slots to the fault handler.
+   * edges and Timer 1 (IRQ 2) clocks the driver UART. Native USB device
+   * events use IRQ 24. Unused slots go to the fault handler.
    */
   .word Default_Handler
   .word TIMER0_IRQHandler
   .word TIMER1_IRQHandler
-  .rept 32
+  .rept 21
+  .word Default_Handler
+  .endr
+  .word USB_IRQHandler
+  .rept 10
   .word Default_Handler
   .endr
 
