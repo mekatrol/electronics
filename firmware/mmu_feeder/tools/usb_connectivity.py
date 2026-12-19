@@ -46,6 +46,16 @@ HALF = rb" ([0-9a-f]{4})"  # Signed raw ADC counts or rate.
 FLAG = rb" ([0-9a-f])"  # Validity, state, fault or result.
 TELEMETRY = re.compile(b"T1" + WORD * 2 + HALF + FLAG + WORD + FLAG + HALF * 2 + FLAG)
 ACK = re.compile(b"A1" + WORD * 2 + FLAG + WORD * 2 + HALF)
+MONITOR_QUERY = b"C1 00000000 00000001 00000000 M 0000\n"  # Read-only F1 subscription.
+PROPORTIONAL = re.compile(b"F1 ([1-5])" + WORD * 3 + HALF * 6 + FLAG)
+PROPORTIONAL_FAULTS = {
+    0: "OK",
+    1: "waiting",
+    2: "ADC error",
+    3: "stale",
+    4: "board fault",
+}  # F1 controller health codes.
+NO_SAMPLE_AGE = WORD_MASK  # F1 sentinel before the first successful conversion.
 CSV_FIELDS = (
     "utc", "elapsed_s", "event", "session", "command", "operation",
     "sample", "acquired_ms", "counts", "valid", "age_ms", "armed",
@@ -126,6 +136,61 @@ def records(port):
             elif not discard:
                 line.append(byte)
         yield None
+
+
+def run_proportional(port, seconds, timeout):
+    """Subscribe and display each feeder snapshot as it arrives."""
+    # Keep the runtime bounded even if USB is idle. A dedicated sequence
+    # distinguishes the subscription result from the preceding status probe.
+    port.timeout = min(timeout, READ_TIMEOUT)
+    if port.write(MONITOR_QUERY) != len(MONITOR_QUERY):
+        raise OSError("Short write during proportional feedback subscription")
+
+    start = time.monotonic()
+    # The first snapshot must arrive within the connection timeout. Once
+    # streaming, the debugger can keep the monitor open until manually stopped.
+    end = start + seconds if seconds is not None else math.inf
+    deadline = min(start + timeout, end)
+    subscribed = False
+    received = False
+    for line in records(port):
+        # Poll the deadline even when the record iterator has no bytes.
+        if time.monotonic() >= deadline:
+            break
+        if line is None:
+            continue
+
+        # On older firmware an ACK can reject the monitor opcode explicitly.
+        ack = ACK.fullmatch(line)
+        if ack and tuple(int(field, 16) for field in ack.groups()[:2]) == (0, 1):
+            if int(ack[3], 16):
+                raise OSError("Firmware rejected the proportional feedback subscription")
+            if not subscribed:
+                subscribed = True
+                print("Live feeder feedback | Req and Out in STEP pulses/s", flush=True)
+            continue
+
+        # Keep the first three firmware clock/counter fields unsigned and
+        # decode counts, error, and both rates as signed wire halfwords.
+        match = PROPORTIONAL.fullmatch(line)
+        if not subscribed or not match:
+            continue
+        feeder, sample, tick, age, counts, target, error, gain, request, applied, fault = (
+            int(field, 16) for field in match.groups()
+        )
+        # Flush each line so the Debug Console displays feedback as it arrives.
+        age_text = "n/a" if age == NO_SAMPLE_AGE else f"{age} ms"
+        health = PROPORTIONAL_FAULTS.get(fault, f"fault {fault}")
+        print(f"Feeder {feeder} | sample {sample} @ {tick} ms | age {age_text} | {health} | "
+              f"ADC {signed(counts)} | SP {signed(target)} | Err {signed(error):+d} | "
+              f"Kp {gain / 100:.2f} Ki 0 Kd 0 | Req {signed(request):+d} | Out {signed(applied):+d}",
+              flush=True)
+        received = True
+        deadline = end
+
+    # Surface a missing subscription or an empty run as a transport failure.
+    if not received:
+        raise OSError("No proportional feedback received")
 
 
 def percentile(values, fraction):
@@ -393,20 +458,28 @@ def main():
     target.add_argument("--port", help="feeder port, e.g. COM5 or /dev/ttyACM0")
     parser.add_argument("--timeout", type=float, default=TIMEOUT_SECONDS,
                         help="per-read and per-write timeout in seconds")
-    parser.add_argument("--status", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--status", action="store_true",
                         help="check the current firmware without running the timing experiment")
-    parser.add_argument("--timing", action="store_true",
+    mode.add_argument("--timing", action="store_true",
                         help="explicitly run the motor-disabled rate timing test")
-    parser.add_argument("--csv", help="new diagnostic CSV path (defaults to a file under build/)")
+    mode.add_argument("--proportional", action="store_true",
+                      help="show live P feedback for all five feeders until stopped")
+    parser.add_argument("--csv", help="new CSV path for Feeder 2 diagnostics or timing")
     parser.add_argument("--hz", type=int, choices=(50, 100), default=DEFAULT_HZ)
-    parser.add_argument("--seconds", type=float, default=DEFAULT_SECONDS)
+    parser.add_argument("--seconds", type=float,
+                        help="run duration (diagnostics default to 60 seconds)")
     parser.add_argument("--rate", type=int, default=0, help="dry-run signed STEP pulses/s")
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout must be positive and finite")
 
-    if not math.isfinite(args.seconds) or args.seconds <= 0 or abs(args.rate) > RATE_LIMIT:
+    if ((args.seconds is not None and (not math.isfinite(args.seconds) or args.seconds <= 0))
+            or abs(args.rate) > RATE_LIMIT):
         parser.error("Use positive finite seconds and a rate from -2000 to 2000")
+
+    if args.proportional and args.csv:
+        parser.error("--csv is for Feeder 2 diagnostics or timing")
 
     if args.rate and not args.timing:
         parser.error("--rate requires --timing")
@@ -450,18 +523,24 @@ def main():
     try:
         with port:
             check_status(port)
+            if args.proportional:
+                run_proportional(port, args.seconds, args.timeout)
+                return 0
         print(f"PASS {port_name}: timing firmware acknowledged the USB status query")
         if args.status:
             return 0
-        return run_diagnostics(port_name, args.csv, args.hz, args.rate, args.seconds, serial,
-                               args.timing)
+        return run_diagnostics(port_name, args.csv, args.hz, args.rate,
+                               args.seconds or DEFAULT_SECONDS, serial, args.timing)
+    except KeyboardInterrupt:
+        # Closing the port exits the subscription when a terminal user presses Ctrl+C.
+        return 0
     except OSError as error:
         print(f"FAIL {port_name}: {error}", file=sys.stderr)
         return 1
 
 
 if __name__ == "__main__":
-    # The VS Code launch reports expected USB failures in its terminal.
+    # The VS Code launch reports expected USB failures in the Debug Console.
     # Returning normally there keeps debugpy from pausing on SystemExit.
     # Direct CLI calls still expose the status to shells and automation.
     result = main()

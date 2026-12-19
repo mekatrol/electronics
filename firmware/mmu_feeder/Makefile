@@ -39,9 +39,10 @@ HOST_RUNTIME_CFLAGS := -std=c11 -Wall -Wextra -Werror -Isrc/include
 # host test supplies an in-memory substitute for the card driver.
 HOST_FEEDER_TEST := build/feeder-tests
 HOST_FEEDER_TEST_SRC := tests/test_feeder.c
-# Link the timing protocol against mock USB, ADC and clock functions.
+# Link the timing protocol and shadow controller against mock USB, ADC and clock functions.
 HOST_TIMING_TEST := build/feeder-timing-tests
-HOST_TIMING_SRCS := tests/test_feeder_timing.c src/feeder/feeder_timing.c
+FEEDER_P_SRC := src/feeder/feeder_proportional.c
+HOST_TIMING_SRCS := tests/test_feeder_timing.c src/feeder/feeder_timing.c $(FEEDER_P_SRC)
 FEEDER_STORAGE_SRCS := src/storage/fat_volume.c src/storage/feeder_settings.c
 # Build the home compositor and its artwork on the host for pixel tests.
 FEEDER_SRCS := src/feeder/feeder_state.c src/menu/feeder_menu.c src/menu/feeder_home.c src/display/feeder_icons.c src/menu/feeder_ui.c src/menu/status_message.c src/menu/encoder.c
@@ -61,6 +62,7 @@ MMU_FEEDER_SRCS_C := src/main.c $(FEEDER_SRCS) \
                     src/hal/i2c.c \
                     src/sensors/ads1015.c \
                     src/feeder/feeder_timing.c \
+                    $(FEEDER_P_SRC) \
                     src/hal/uart.c \
                     src/hal/usb_cdc.c \
                     src/hal/temperature.c \
@@ -143,7 +145,7 @@ test: $(HOST_RUNTIME_TEST) $(HOST_FEEDER_TEST) $(HOST_TIMING_TEST)
 	$(HOST_TIMING_TEST)
 
 # Rebuild the mock protocol test when its sources or hardware interfaces change.
-$(HOST_TIMING_TEST): $(HOST_TIMING_SRCS) src/include/feeder_timing.h src/include/usb_cdc.h src/include/ads1015.h src/include/hal.h
+$(HOST_TIMING_TEST): $(HOST_TIMING_SRCS) src/include/feeder_timing.h src/include/feeder_proportional.h src/include/usb_cdc.h src/include/ads1015.h src/include/hal.h
 	$(call make_output_dir)
 	$(HOST_CC) $(HOST_RUNTIME_CFLAGS) $(HOST_TIMING_SRCS) -o $@
 

@@ -185,6 +185,48 @@ space becomes available.
 - Record the P baseline and pass the motion and sensor fault bench checks
   before enabling PID.
 
+The current build implements shadow P for all five feeders. Immediately
+after servicing the ADS1015, the firmware checks the latest conversion
+sequence for each channel. On a fresh valid result it computes
+`error = 800 - counts` and `request = clamp(trunc(error × 25 / 100), -100, 100)`.
+Requests are signed STEP pulses/s, with positive meaning the trial
+controller wants counts to increase. TODO: verify on hardware the physical
+direction for each feeder. An ADC error, board fault or age above 250 ms
+clears the request and error. The existing T1 dry-run command protocol
+retains its 100 ms sample-reference limit. The shadow P cutoff allows for
+the measured 169 ms round-robin conversion interval and still needs to be
+qualified under load before powered control.
+
+The LCD updates each feeder's Sensor view from a snapshot captured at the
+start of its refresh. The same controller state feeds background USB
+reporting. P currently has no motion authority. Stage 3 and sign and
+travel verification are prerequisites for an applied STEP rate.
+
+### Proportional feedback wire format
+
+Send `C1 00000000 00000001 00000000 M 0000` followed by LF to subscribe.
+`M` is read-only and requires a zero rate. The normal A1 acknowledgment
+echoes its supplied session and command sequence. A subscription begins
+with one snapshot per feeder, then publishes new sample sequences and
+fault transitions. F1 replaces automatic T1 records for that stream.
+Explicit status and dry-run state changes can still produce T1 records.
+A USB stream reset clears the subscription.
+
+| Record | Fields in order |
+| --- | --- |
+| `F1` feedback (64 bytes including LF) | One-based feeder flag, sample sequence u32, acquired tick u32, age u32, counts i16, setpoint i16, error i16, Kp in hundredths u16, requested rate i16, applied rate i16, fault flag |
+
+The hexadecimal widths and signed encoding match T1, with u16 occupying
+four digits. Age is in milliseconds at the most recent control pass and
+is `ffffffff` before an acquisition. The fault codes have the same values
+as T1, with stale defined by the P cutoff. Invalid feedback preserves the
+last counts, clears error and request, and sets a nonzero fault code.
+Ki and Kd are zero throughout this stage. Applied rate is zero because the
+controller is in shadow mode. A rate limit is observable when the
+unclamped proportional calculation exceeds the documented ±100 pulses/s
+bound. Under USB backpressure, pending feedback is rebuilt from the latest
+snapshot. Per-feeder sequence gaps show superseded conversions.
+
 ## 5. Onboard PID
 
 - Extend the same controller interface. Use the measured interval between

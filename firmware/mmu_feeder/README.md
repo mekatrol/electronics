@@ -40,12 +40,11 @@ On Windows, use `py -m venv .venv` and run the last two commands with
 `.venv\Scripts\python.exe`.
 
 Open the project directory in VS Code and install the recommended **Python**
-and **Python Debugger** extensions. Select **USB host connectivity** and run
-it with **Ctrl+F5**. Enter the port shown by `--list`. The launch records a
-one-minute diagnostic session and puts the CSV under `build/`. The terminal
-shows the result, including any port or protocol error. Use **F5** to
-debug the same workflow. Expected connection failures appear as a `FAIL`
-line in the integrated terminal.
+and **Python Debugger** extensions. Select **USB live feeder feedback**, press
+**F5**, and enter the port shown by `--list`. The **Debug Console** opens and
+shows an updated line for each feeder snapshot as it arrives. The monitor
+runs until you stop the debugger. Connection or protocol errors appear in
+the same console.
 [VS Code Python debugging](https://code.visualstudio.com/docs/python/debugging)
 
 To check connectivity from the terminal, use `--port /dev/ttyACM0 --status`
@@ -62,11 +61,45 @@ register sequence follows UM10360, chapters 4 and 11.
 TODO: verify on hardware the crystal, pull-up, enumeration, reconnect and
 backpressure checks in [Bench Tests](BENCH_TESTS.md#native-usb-cdc).
 
+## Live feeder feedback
+
+Open **Feeder 1–5 → Sensor** on the Mini 12864 to see feedback health, raw
+Hall counts, position error, setpoint, proportional gain, integral and
+derivative gains, and requested and applied STEP rates. `Kp x100 25` means
+0.25 STEP pulses/s per ADC count. `Req` and `Out` are in STEP pulses/s.
+The setpoint and gains are firmware constants. Press the encoder to return.
+
+The onboard proportional controller updates once per fresh conversion on
+each feeder. It starts at 800 counts and clamps the signed request to
+±100 STEP pulses/s. Invalid feedback clears the error and requested rate.
+A sample older than 250 ms clears the request even if no new result
+arrives. The cutoff gives margin over the 169 ms Feeder 2 scan interval
+observed on Linux. Ki and Kd are zero in this stage.
+
+The P controller runs in shadow mode, with an applied rate of zero.
+Powered P trials depend on the supervised signed-rate stepper backend and
+verified driver setup, motor direction and shuttle travel.
+
+From a terminal, run the same live monitor with pySerial. Press Ctrl+C to
+stop, or pass `--seconds` for a timed run.
+
+```sh
+python tools/usb_connectivity.py --port /dev/ttyACM0 --proportional
+python tools/usb_connectivity.py --port COM5 --proportional
+```
+
+USB sends feedback in the foreground with command acknowledgments taking
+priority. The stream includes sample sequence, acquisition tick and age so
+the host can identify skipped conversions and timing gaps. Fault changes
+can produce another row for the same sample. If the host stops reading,
+the firmware keeps the latest snapshot for each feeder and continues
+running P. See the [F1 wire format](docs/feeder-2-control-plan.md#proportional-feedback-wire-format)
+and [bench procedure](BENCH_TESTS.md#proportional-feedback).
+
 ## Feeder 2 USB diagnostics
 
-Build and install `firmware.bin` with motor power disconnected. The
-**USB host connectivity** launch requests status and records telemetry.
-The host logs one sample row per observed conversion and a status row when
+Build and install `firmware.bin` with motor power disconnected. In the
+command-line diagnostic mode below, the host requests status and logs one sample row per observed conversion and a status row when
 fault or actuator state changes without a new conversion. The CSV also
 records command acknowledgments, sequence gaps and link events. The tool
 retries the same serial port during `--seconds`.

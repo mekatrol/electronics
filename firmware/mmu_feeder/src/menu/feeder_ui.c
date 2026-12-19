@@ -66,6 +66,7 @@ enum {
   UI_VALUE_PAGE = 2u,
   /* Leave a blank row after an editor value before the button hint. */
   UI_HINT_PAGE = 4u,
+  UI_SENSOR_EXIT_PAGE = 6u, /* Last compact row, below live control values. */
   UI_STALL_SPEED_PAGE = 3u, /* Rate below the two raw load values. */
   UI_STALL_EXIT_PAGE = 5u, /* Dedicated click hint when the knob adjusts speed. */
   UI_STALL_THRESHOLD_PAGE = 6u, /* Show the configured trip point beside live readings. */
@@ -623,7 +624,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
   /* The compact live readout has an extra text row. Return a blank beyond
    * the final logical row so the renderer can still draw a bottom rule.
    */
-  uint8_t const row_count = ui->screen == FEEDER_UI_STALL_TEST
+  uint8_t const row_count = ui->screen == FEEDER_UI_STALL_TEST || ui->screen == FEEDER_UI_SENSOR
                                 ? DISPLAY_READOUT_ROW_COUNT : DISPLAY_MENU_ROW_COUNT;
   if (page >= row_count) {
     line[0] = '\0';
@@ -664,7 +665,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
   } else if (ui->screen == FEEDER_UI_SENSOR) {
     switch (page) {
       case UI_FIRST_CONTENT_PAGE: label = options[CHANNEL_SENSOR]; break;
-      case UI_HINT_PAGE: label = return_hint; break;
+      case UI_SENSOR_EXIT_PAGE: label = return_hint; break;
       default: return false;
     }
   } else if (ui->screen == FEEDER_UI_SETUP) {
@@ -944,7 +945,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
 
 display_menu_arrow_t feeder_ui_arrow(const feeder_ui_t *ui, uint8_t page) {
   /* Home tiles, titles and empty rows have no text arrows. */
-  uint8_t const row_count = ui->screen == FEEDER_UI_STALL_TEST
+  uint8_t const row_count = ui->screen == FEEDER_UI_STALL_TEST || ui->screen == FEEDER_UI_SENSOR
                                 ? DISPLAY_READOUT_ROW_COUNT : DISPLAY_MENU_ROW_COUNT;
   if (ui->screen == FEEDER_UI_HOME || page == UI_TITLE_PAGE || page >= row_count) {
     return DISPLAY_ARROW_NONE;
@@ -984,7 +985,7 @@ display_menu_arrow_t feeder_ui_arrow(const feeder_ui_t *ui, uint8_t page) {
                  ? DISPLAY_ARROW_NEXT : DISPLAY_ARROW_NONE;
     }
     case FEEDER_UI_SENSOR:
-      return page == UI_HINT_PAGE ? DISPLAY_ARROW_BACK : DISPLAY_ARROW_NONE;
+      return page == UI_SENSOR_EXIT_PAGE ? DISPLAY_ARROW_BACK : DISPLAY_ARROW_NONE;
     case FEEDER_UI_STALL_TEST:
       return page == UI_STALL_EXIT_PAGE ? DISPLAY_ARROW_BACK : DISPLAY_ARROW_NONE;
     default:

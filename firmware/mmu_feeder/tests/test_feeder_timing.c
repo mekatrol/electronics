@@ -5,6 +5,8 @@
 
 #include "ads1015.h"
 #include "feeder_timing.h"
+#include "feeder_proportional.h"
+#include "feeder_state.h"
 #include "hal.h"
 #include "usb_cdc.h"
 
@@ -24,6 +26,11 @@ static uint32_t tick = INITIAL_MS;
 static uint32_t epoch = BOOT_EPOCH;
 static const char *incoming; /* One pending fake OUT packet, or NULL. */
 static char outgoing[USB_CDC_PACKET_BYTES + 1u]; /* Last IN packet with C string terminator. */
+static uint32_t acquisition = INITIAL_MS; /* Clock tick stamped on the current mock conversion. */
+static uint32_t sequence = 1u; /* Incremented by scenarios that publish a new conversion. */
+static int16_t hall_counts[FEEDER_CHANNEL_COUNT] = {800, 800, 800, 800, 800};
+static ads1015_status_t adc_status = ADS1015_READY; /* Set to ERROR to simulate a failed ADC read. */
+static bool board_fault; /* Emulates the board-wide fault latch. */
 static bool blocked; /* Simulate USB backpressure by declining IN packets. */
 
 uint32_t hal_milliseconds(void) {
@@ -32,8 +39,8 @@ uint32_t hal_milliseconds(void) {
 }
 
 bool hal_fault_latched(void) {
-  /* Keep the board healthy so the stale scenario isolates sensor age. */
-  return false;
+  /* Read the latch independently of ADC and USB health. */
+  return board_fault;
 }
 
 ads1015_status_t ads1015_snapshot(uint8_t feeder_index, uint32_t now_ms,
@@ -41,9 +48,9 @@ ads1015_status_t ads1015_snapshot(uint8_t feeder_index, uint32_t now_ms,
   /* Return one real-conversion-shaped snapshot whose age can increase
    * without changing counts, sequence or the original acquisition time.
    */
-  assert(feeder_index == 1u);
-  *sample = (ads1015_sample_t){1u, INITIAL_MS, now_ms - INITIAL_MS, 800};
-  return ADS1015_READY;
+  assert(feeder_index < FEEDER_CHANNEL_COUNT);
+  *sample = (ads1015_sample_t){sequence, acquisition, now_ms - acquisition, hall_counts[feeder_index]};
+  return adc_status;
 }
 
 uint32_t usb_cdc_epoch(void) {
@@ -81,7 +88,73 @@ static void pass(const char *packet) {
   assert(incoming == NULL);
   incoming = packet;
   outgoing[0] = '\0';
+  feeder_proportional_service();
   feeder_timing_service();
+}
+
+static void test_proportional_monitor(void) {
+  /* Subscribe without arming. With USB blocked, P still updates each
+   * independent channel, including both ends of its symmetric rate limit. */
+  pass("C1 00000000 00000001 00000000 M 0000\n");
+  blocked = true;
+  hall_counts[0] = 600;
+  hall_counts[1] = 1000;
+  hall_counts[2] = 0;
+  hall_counts[3] = 1500;
+  ++sequence;
+  pass(NULL);
+  assert(outgoing[0] == '\0');
+  assert(feeder_proportional_snapshot(0)->requested_pps == 50);
+  assert(feeder_proportional_snapshot(1)->requested_pps == -50);
+  assert(feeder_proportional_snapshot(2)->requested_pps == FEEDER_P_LIMIT_PPS);
+  assert(feeder_proportional_snapshot(3)->requested_pps == -FEEDER_P_LIMIT_PPS);
+  assert(feeder_proportional_snapshot(4)->requested_pps == 0);
+
+  /* A newer conversion replaces the one held back by USB. An unchanged
+   * sequence cannot recompute a rate, even if the mock changes its count. */
+  hall_counts[0] = 500;
+  pass(NULL);
+  assert(feeder_proportional_snapshot(0)->requested_pps == 50);
+  ++sequence;
+  blocked = false;
+  pass(NULL);
+  assert(strcmp(outgoing, "A1 00000000 00000001 0 00000064 00000064 0000\n") == 0);
+  pass(NULL);
+  assert(strcmp(outgoing,
+                "F1 1 00000003 00000064 00000000 01f4 0320 012c 0019 004b 0000 0\n") == 0);
+  for (uint8_t index = 1u; index < FEEDER_CHANNEL_COUNT; ++index) {
+    /* The other four feeders get exactly one record initially. */
+    pass(NULL);
+    assert(outgoing[0] == 'F' && outgoing[3] == '1' + index);
+  }
+  pass(NULL);
+  assert(outgoing[0] == '\0');
+
+  /* Aging without a conversion produces a fault event and clears the
+   * request. Board faults take precedence over an ADC transaction failure. */
+  tick = acquisition + FEEDER_P_MAX_AGE_MS + 1u;
+  pass(NULL);
+  assert(strcmp(outgoing,
+                "F1 1 00000003 00000064 000000fb 01f4 0320 0000 0019 0000 0000 3\n") == 0);
+  adc_status = ADS1015_ERROR;
+  pass(NULL);
+  assert(feeder_proportional_snapshot(0)->fault == FEEDER_P_ADC_ERROR);
+  board_fault = true;
+  pass(NULL);
+  assert(feeder_proportional_snapshot(0)->fault == FEEDER_P_BOARD_FAULT);
+
+  /* Recover on a new valid conversion. Resetting the USB epoch drops the
+   * monitor subscription while local control calculation keeps running. */
+  board_fault = false;
+  adc_status = ADS1015_READY;
+  acquisition = tick;
+  ++sequence;
+  ++epoch;
+  pass(NULL);
+  assert(outgoing[0] == 'T');
+  assert(feeder_proportional_snapshot(0)->requested_pps == 75);
+  pass(NULL);
+  assert(outgoing[0] == '\0');
 }
 
 int main(void) {
@@ -153,5 +226,6 @@ int main(void) {
   pass("C1 00000002 00000002 00000001 R 0001\n");
   pass(NULL);
   assert(strncmp(outgoing, "A1 00000002 00000002 1 ", 23u) == 0);
+  test_proportional_monitor();
   return 0;
 }

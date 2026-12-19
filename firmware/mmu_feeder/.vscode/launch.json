@@ -1,18 +1,20 @@
 {
-    // Keep one launch for the feeder host. The script runs the current
-    // firmware workflow after opening the USB port.
+    // Start the live feeder monitor on the selected USB port.
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "USB host connectivity",
+            "name": "USB live feeder feedback",
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/tools/usb_connectivity.py",
             "cwd": "${workspaceFolder}",
-            "console": "integratedTerminal",
+            "console": "internalConsole",
+            // Route Python output into the Debug Console as each record arrives.
+            "redirectOutput": true,
+            "internalConsoleOptions": "openOnSessionStart",
             "python": "${workspaceFolder}/.venv/bin/python",
-            "args": ["--port", "${input:feederUsbPort}"],
-            // Report expected USB errors in the terminal without raising SystemExit.
+            "args": ["--port", "${input:feederUsbPort}", "--proportional"],
+            // Report expected USB errors in the Debug Console without raising SystemExit.
             "env": {"MMU_FEEDER_VSCODE": "1"},
             "windows": {
                 // Windows uses a different virtual environment layout.

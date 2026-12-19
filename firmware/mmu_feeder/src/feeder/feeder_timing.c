@@ -7,6 +7,8 @@
 #include "feeder_timing.h"
 
 #include "ads1015.h"
+#include "feeder_proportional.h"
+#include "feeder_state.h"
 #include "hal.h"
 #include "usb_cdc.h"
 
@@ -28,6 +30,7 @@ enum {
   ASCII_COMMAND = 'C', /* Host command record. */
   ASCII_VERSION = '1', /* Version digit shared by all records. */
   OP_STATUS = 'Q', /* Query timing status without changing session state. */
+  OP_MONITOR = 'M', /* Subscribe to all five shadow controller snapshots. */
   OP_ARM = 'A', /* Start a fresh dry-run session. */
   OP_RATE = 'R', /* Apply a signed rate to the dry-run backend. */
   OP_STOP = 'S', /* Clear requested rate and release dry-run authority. */
@@ -86,10 +89,18 @@ static record_t reply;
 static bool publish_status = true;
 static uint32_t published_sample;
 static sample_fault_t published_fault;
+static bool monitor_enabled; /* F1 replaces automatic T1 telemetry for this USB stream. */
+static uint8_t monitor_next; /* First feeder index to inspect on the next transmit pass. */
+static struct {
+  bool sent; /* At least one record for this feeder entered the USB mailbox. */
+  uint32_t sequence; /* Successful conversion counter last queued. */
+  feeder_p_fault_t fault; /* Feedback fault last queued. */
+} monitor_sent[FEEDER_CHANNEL_COUNT];
 
 static const char hexadecimal[] = "0123456789abcdef";
 static const char ack_prefix[] = "A1";
 static const char telemetry_prefix[] = "T1";
+static const char monitor_prefix[] = "F1";
 
 /* Prefix, fields and LF must all fit in one USB packet. The same field
  * widths are used by the host decoder to reject truncated records.
@@ -100,6 +111,10 @@ _Static_assert(2u + 3u * (1u + HEX_WORD) + 3u * (1u + HEX_HALF) +
 _Static_assert(2u + 4u * (1u + HEX_WORD) + (1u + HEX_FLAG) +
                (1u + HEX_HALF) + 1u <= USB_CDC_PACKET_BYTES,
                "Acknowledgment exceeds the bulk packet capacity");
+
+_Static_assert(2u + 3u * (1u + HEX_WORD) + 6u * (1u + HEX_HALF) +
+               2u * (1u + HEX_FLAG) + 1u <= USB_CDC_PACKET_BYTES,
+               "Proportional feedback exceeds the bulk packet capacity");
 
 static void start_record(record_t *record, const char *prefix) {
   /* Every device record starts with its kind and version without a separator. */
@@ -198,6 +213,7 @@ static command_result_t validate(const command_t *command, uint32_t now) {
   /* Check the opcode and encoding before considering session authority. */
   switch (command->operation) {
   case OP_STATUS:
+  case OP_MONITOR:
   case OP_ARM:
   case OP_STOP:
   case OP_DISARM:
@@ -217,7 +233,7 @@ static command_result_t validate(const command_t *command, uint32_t now) {
   /* Status is available without a session. Arming starts a new session.
    * Control commands must follow the last accepted sequence for that owner.
    */
-  if (command->operation == OP_STATUS) {
+  if (command->operation == OP_STATUS || command->operation == OP_MONITOR) {
     return RESULT_OK;
   }
   if (command->session == 0u) {
@@ -259,9 +275,17 @@ static void accept_command(void) {
   }
   uint32_t now = hal_milliseconds();
   command_result_t result = validate(&command, now);
-  if (result != RESULT_OK || command.operation == OP_STATUS) {
-    if (result == RESULT_OK) {
+  if (result != RESULT_OK || command.operation == OP_STATUS || command.operation == OP_MONITOR) {
+    if (result == RESULT_OK && command.operation == OP_STATUS) {
       publish_status = true;
+    } else if (result == RESULT_OK) {
+      /* An explicit subscription starts with one snapshot per feeder. The
+       * ACK takes priority, and subscribing never grants motion authority. */
+      monitor_enabled = true;
+      monitor_next = 0u;
+      for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT; ++index) {
+        monitor_sent[index].sent = false;
+      }
     }
     acknowledge(&command, result, now, now);
     return;
@@ -361,6 +385,43 @@ static void service_telemetry(void) {
   }
 }
 
+static void service_monitor(void) {
+  /* Round-robin keeps a busy channel from starving its neighbors. Inspect
+   * at most five snapshots and attempt at most one USB packet per pass. */
+  for (uint8_t offset = 0u; offset < FEEDER_CHANNEL_COUNT; ++offset) {
+    uint8_t const index = (monitor_next + offset) % FEEDER_CHANNEL_COUNT;
+    const feeder_p_snapshot_t *const state = feeder_proportional_snapshot(index);
+    if (monitor_sent[index].sent && monitor_sent[index].sequence == state->sample.sequence &&
+        monitor_sent[index].fault == state->fault) {
+      continue;
+    }
+
+    /* Capture the latest state when USB has room. If the host is slow,
+     * skip obsolete conversions rather than queuing them in the control path. */
+    record_t record;
+    start_record(&record, monitor_prefix);
+    append_hex(&record, index + 1u, HEX_FLAG);
+    append_hex(&record, state->sample.sequence, HEX_WORD);
+    append_hex(&record, state->sample.acquired_ms, HEX_WORD);
+    append_hex(&record, state->sample.age_ms, HEX_WORD);
+    append_hex(&record, (uint16_t)state->sample.counts, HEX_HALF);
+    append_hex(&record, FEEDER_P_SETPOINT_COUNTS, HEX_HALF);
+    append_hex(&record, (uint16_t)state->error_counts, HEX_HALF);
+    append_hex(&record, FEEDER_P_GAIN, HEX_HALF);
+    append_hex(&record, (uint16_t)state->requested_pps, HEX_HALF);
+    append_hex(&record, FEEDER_P_APPLIED_PPS, HEX_HALF);
+    append_hex(&record, state->fault, HEX_FLAG);
+    record.bytes[record.length++] = ASCII_LF;
+    if (usb_cdc_transmit(epoch, record.bytes, record.length)) {
+      monitor_sent[index].sent = true;
+      monitor_sent[index].sequence = state->sample.sequence;
+      monitor_sent[index].fault = state->fault;
+      monitor_next = (index + 1u) % FEEDER_CHANNEL_COUNT;
+    }
+    return;
+  }
+}
+
 void feeder_timing_service(void) {
   /* USB reset, detach or terminal close clears both the partial stream
    * record and all timing authority. Do this before applying pending work.
@@ -379,6 +440,7 @@ void feeder_timing_service(void) {
     discard_line = false;
     apply_pending = false;
     reply.length = 0u;
+    monitor_enabled = false;
     publish_status = true;
   }
 
@@ -394,6 +456,12 @@ void feeder_timing_service(void) {
   }
   service_input();
   if (!apply_pending && reply.length == 0u) {
-    service_telemetry();
+    /* Preserve explicit timing status responses. Unsubscribed clients
+     * continue receiving the original conversion and fault stream. */
+    if (monitor_enabled && !publish_status) {
+      service_monitor();
+    } else {
+      service_telemetry();
+    }
   }
 }

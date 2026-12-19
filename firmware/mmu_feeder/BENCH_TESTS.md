@@ -86,6 +86,18 @@ and cable recovery separately.
    Compare the signed requested rate with the ACK shadow rate. Keep powered
    motion checks in the [stepper procedure](#stepper-signal-and-motion-checks).
 
+## Proportional feedback
+
+TODO: verify on hardware with motor power disconnected. Record the firmware
+revision, USB port, ADC wiring, LCD activity and SD activity. Use the
+[host P monitor](README.md#live-feeder-feedback) while viewing each
+feeder's Sensor screen. Move the connected shuttles by hand and compare
+LCD and console counts, error sign, requested rate and the ±100 STEP pulses/s
+limit. Check that applied rate stays zero. Record conversion intervals,
+fault codes, and how quickly the requested rate clears after loss of
+sensor feedback. Pause host reads and reconnect USB during a run. Compare
+the resumed snapshots with the live LCD and record any sequence gaps.
+
 ## Programming attempt
 
 On 14 December 2026, the supplied OpenOCD 0.12.0 log showed an ST-Link

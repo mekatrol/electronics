@@ -9,6 +9,7 @@
 #include "clock.h"
 #include "display.h"
 #include "feeder_panel.h"
+#include "feeder_proportional.h"
 #include "feeder_settings.h"
 #include "feeder_timing.h"
 #include "hal.h"
@@ -32,10 +33,10 @@ enum {
 enum {
   PRIORITY_WATCHDOG, /* Check the fault latch before foreground services. */
   PRIORITY_CONTROL,  /* Run the board analog diagnostics. */
+  PRIORITY_SENSOR,   /* Acquire feedback and update P before foreground telemetry. */
   PRIORITY_UART,     /* Advance UART diagnostics. */
   PRIORITY_USB,      /* Advance the USB experiment protocol. */
   PRIORITY_ENCODER,  /* Apply input changes before refreshing the display. */
-  PRIORITY_SENSOR,   /* Advance the external analog converter. */
   PRIORITY_STORAGE,  /* Advance storage and update the panel's SD status. */
   PRIORITY_DISPLAY,  /* Draw one page using the latest state. */
 };
@@ -48,6 +49,13 @@ static feeder_controller_t feeder;
 /* Service the diagnostic analog inputs during bring-up.
  */
 static void service_control(void) { temperature_service(); }
+
+/* Advance the non-blocking ADC state machine and let P consume any result
+ * immediately. USB and display only read the control snapshot later. */
+static void service_feedback(void) {
+  ads1015_service();
+  feeder_proportional_service();
+}
 
 /* UART stop and reply bytes use ASCII. The LCD starts powered movement. */
 enum {
@@ -117,7 +125,7 @@ int main(void) {
       {service_communication, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_UART, true},
       /* The USB timing backend runs in the foreground without stepper GPIO access. */
       {feeder_timing_service, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_USB, true},
-      {ads1015_service, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_SENSOR, true},
+      {service_feedback, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_SENSOR, true},
       {service_storage, BRINGUP_SERVICE_PERIOD_MS, 0u, PRIORITY_STORAGE, true},
       {feeder_panel_input, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_ENCODER, true},
       {feeder_panel_display, BRINGUP_SERVICE_PERIOD_MS, 0u, PRIORITY_DISPLAY, true},

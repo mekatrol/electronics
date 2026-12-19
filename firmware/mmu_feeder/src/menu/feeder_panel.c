@@ -4,11 +4,11 @@
  * driver UART for raw StallGuard load during the continuous bench test.
  */
 
-#include "ads1015.h"
 #include "board_pins.h"
 #include "display.h"
 #include "encoder.h"
 #include "feeder_panel.h"
+#include "feeder_proportional.h"
 #include "feeder_settings.h"
 #include "feeder_ui.h"
 #include "gpio.h"
@@ -26,6 +26,7 @@ static encoder_t encoder;
 static feeder_ui_t ui = {.stall_threshold = FEEDER_UI_STALL_THRESHOLD_DEFAULT};
 static uint8_t page; /* Next eight-pixel LCD strip to refresh. */
 static uint8_t home_arrow_frame; /* Quarter-turn sampled once per full Home refresh. */
+static feeder_p_snapshot_t sensor_frame; /* One control snapshot for every strip in a sensor refresh. */
 static bool dialog_drawn; /* True while the last refresh used the modal layout. */
 
 static bool jog_rate_changed; /* Queue one save after the current jog ends. */
@@ -35,7 +36,13 @@ static bool stall_first_poll; /* True until the initial read at the requested sp
 enum {
   PANEL_TITLE_PAGE = 0u, /* First refresh strip and top of each text menu title. */
   PANEL_HOME_FRAME_MS = 400u, /* Hold each quarter-turn for 400 ms so it is readable on the LCD. */
-  PANEL_SENSOR_PAGE = 2u, /* ADC counts sit below the sensor caption. */
+  PANEL_SENSOR_STATUS = 1u, /* Shadow mode and feedback health. */
+  PANEL_SENSOR_COUNTS = 2u, /* Latest ADC counts and current error. */
+  PANEL_SENSOR_GAIN = 3u, /* Target counts and Kp in hundredths. */
+  PANEL_SENSOR_UNUSED_GAINS = 4u, /* Zero Ki and Kd for this stage. */
+  PANEL_SENSOR_RATE = 5u, /* Requested and applied STEP pulses/s. */
+  PANEL_DECIMAL_RADIX = 10, /* Render values in base ten. */
+  PANEL_DECIMAL_START = 1000, /* Highest decimal place for signed Hall error. */
   PANEL_DIALOG_TEXT_PAGE = 3u, /* Put the dialog text near the vertical center. */
   BACKLIGHT_ROUNDING = FEEDER_BRIGHTNESS_MAX / 2u, /* Round to the nearest LED code. */
   STALL_SETTLE_MS = 250u, /* Allow several full steps at the target before sampling. */
@@ -310,44 +317,71 @@ void feeder_panel_input(void) {
   service_motor_driver();
 }
 
-static const char *adc_line(char *line) {
-  int16_t counts;
-  /* Show a diagnostic status until the chosen channel has a usable raw ADC
-   * sample.
-   */
-  switch (ads1015_feeder_sample(ui.channel, &counts)) {
-    case ADS1015_WAITING:
-      return "ADC: waiting";
-    case ADS1015_ERROR:
-      return "Sensor unavailable";
-    case ADS1015_READY:
-      break;
+/* Write a short label and a signed value without pulling stdio into the
+ * LCD path. The sensor fields fit up to four decimal digits plus a sign. */
+static char *sensor_value(char *out, const char *label, int16_t value) {
+  /* Copy the label and give negative values a leading sign. */
+  while (*label != '\0') {
+    *out++ = *label++;
+  }
+  if (value < 0) {
+    *out++ = '-';
+    value = -value;
   }
 
-  /* Build the short ADC label directly, including a minus sign for signed
-   * counts.
-   */
-  char *out = line;
-  *out++ = 'A';
-  *out++ = 'D';
-  *out++ = 'C';
-  *out++ = ':';
-  *out++ = ' ';
-  if (counts < 0) {
-    *out++ = '-';
-    counts = -counts;
-  }
-  /* Print decimal digits without leading zeroes, retaining the units digit
-   * so zero still appears as 0.
-   */
-  char *first_digit = out;
-  for (int16_t place = 1000; place > 0; place /= 10) {
-    if (counts >= place || place == 1 || out != first_digit) {
-      *out++ = (char)('0' + counts / place);
-      counts %= place;
+  /* Skip leading zeros while retaining the units digit for a zero value. */
+  char *const first = out;
+  for (int16_t place = PANEL_DECIMAL_START; place != 0; place /= PANEL_DECIMAL_RADIX) {
+    if (value >= place || place == 1 || out != first) {
+      *out++ = (char)('0' + value / place);
+      value %= place;
     }
   }
   *out = '\0';
+  return out;
+}
+
+static const char *sensor_line(uint8_t row, char *line) {
+  static const char statuses[][FEEDER_HOME_COLUMNS + 1u] = {
+      [FEEDER_P_VALID] = "P shadow: OK",
+      [FEEDER_P_WAITING] = "P shadow: waiting",
+      [FEEDER_P_ADC_ERROR] = "P shadow: ADC error",
+      [FEEDER_P_STALE] = "P shadow: stale",
+      [FEEDER_P_BOARD_FAULT] = "P shadow: board fault",
+  };
+  static const char adc[] = "ADC ";
+  static const char error[] = " Err ";
+  static const char target[] = "SP ";
+  static const char gain[] = " Kp x100 ";
+  static const char integral[] = "Ki ";
+  static const char derivative[] = " Kd ";
+  static const char requested[] = "Req ";
+  static const char applied[] = " Out ";
+
+  /* Override the readout rows only. The UI still owns the title and Back.
+   * Every line fits 21 characters, including signed counts and errors. */
+  switch (row) {
+    case PANEL_SENSOR_STATUS:
+      return statuses[sensor_frame.fault];
+    case PANEL_SENSOR_COUNTS:
+      (void)sensor_value(sensor_value(line, adc, sensor_frame.sample.counts),
+                         error, sensor_frame.error_counts);
+      break;
+    case PANEL_SENSOR_GAIN:
+      (void)sensor_value(sensor_value(line, target, FEEDER_P_SETPOINT_COUNTS),
+                         gain, FEEDER_P_GAIN);
+      break;
+    case PANEL_SENSOR_UNUSED_GAINS:
+      (void)sensor_value(sensor_value(line, integral, FEEDER_P_UNUSED_GAIN),
+                         derivative, FEEDER_P_UNUSED_GAIN);
+      break;
+    case PANEL_SENSOR_RATE:
+      (void)sensor_value(sensor_value(line, requested, sensor_frame.requested_pps),
+                         applied, FEEDER_P_APPLIED_PPS);
+      break;
+    default:
+      break;
+  }
   return line;
 }
 
@@ -389,10 +423,13 @@ void feeder_panel_display(void) {
     feeder_home_page(ui.controller, ui.channel, ui.emulate_icons, home_arrow_frame, page, pixels);
     display_module_write_pixel_page(page, pixels);
   } else {
-    /* Menus use fixed ten-pixel rows. The selection-free stall readout
-     * keeps its seven diagnostic rows in a fixed nine-pixel layout.
-     */
-    uint8_t const height = ui.screen == FEEDER_UI_STALL_TEST
+    /* Use compact rows for both live readouts. Capture sensor data at the
+     * first strip so a conversion halfway through cannot split its fields. */
+    bool const sensor = ui.screen == FEEDER_UI_SENSOR;
+    if (sensor && page == PANEL_TITLE_PAGE) {
+      sensor_frame = *feeder_proportional_snapshot(ui.channel);
+    }
+    uint8_t const height = sensor || ui.screen == FEEDER_UI_STALL_TEST
                                ? DISPLAY_READOUT_ROW_HEIGHT : DISPLAY_MENU_ROW_HEIGHT;
     uint8_t const y = page * DISPLAY_PAGE_HEIGHT;
     uint8_t const first = y / height;
@@ -412,15 +449,10 @@ void feeder_panel_display(void) {
         {lower, feeder_ui_arrow(&ui, first + 1u), false, upper_selected || lower_selected},
     };
 
-    /* The sensor view substitutes the latest ADC reading on its data row,
-     * whichever part of the hardware page contains that row.
-     */
-    if (ui.screen == FEEDER_UI_SENSOR) {
-      if (first == PANEL_SENSOR_PAGE) {
-        rows[0].text = adc_line(upper);
-      } else if (first + 1u == PANEL_SENSOR_PAGE) {
-        rows[1].text = adc_line(lower);
-      }
+    /* Apply sensor data to either text row that intersects this strip. */
+    if (sensor) {
+      rows[0].text = sensor_line(first, upper);
+      rows[1].text = sensor_line(first + 1u, lower);
     }
     display_module_write_menu_page(page, offset, height, rows);
   }
