@@ -1,7 +1,7 @@
 /* The feedback service converts fresh magnetic Hall sensor readings from
  * the ADS1015 analog-to-digital converter into stepper pulse rates. It
- * supports proportional–integral–derivative (PID) control for the local
- * Feeder 2 servo. The panel owns motion and publishes the active STEP rate.
+ * supports proportional–integral–derivative (PID) control for each active
+ * feeder. The panel owns motion and publishes the active STEP rate.
  */
 #ifndef FEEDER_PROPORTIONAL_H
 #define FEEDER_PROPORTIONAL_H
@@ -16,16 +16,15 @@ enum {
   FEEDER_P_GAIN_SCALE = 100,           /* Gain is stored in hundredths of pulses/s per count. */
   FEEDER_P_GAIN = 25,                  /* Small initial trial gain of 0.25 pulses/s per count. */
   FEEDER_P_LIMIT_PPS = 100,            /* Symmetric baseline P request limit. */
-  FEEDER_P_FEEDER_2 = 1,               /* Zero-based Feeder 2, the only powered P channel. */
-  FEEDER_P_FEEDER_2_DEADBAND_COUNTS = 20, /* Half-width in Hall counts, with zero restoring the original response. */
-  FEEDER_P_FAST_FEED_LIMIT_PPS = 2000, /* Symmetric request limit for Feeder 2 trials. */
-  FEEDER_P_FEEDER_2_BASE_CAP_PPS = FEEDER_P_FAST_FEED_LIMIT_PPS, /* Entry and recovery cap for both directions in pulses/s. */
+  FEEDER_PID_DEADBAND_COUNTS = 20, /* Half-width in Hall counts, with zero restoring the original response. */
+  FEEDER_P_FAST_FEED_LIMIT_PPS = 2000, /* Symmetric request limit for active feedback. */
+  FEEDER_PID_BASE_CAP_PPS = FEEDER_P_FAST_FEED_LIMIT_PPS, /* Entry and recovery cap for both directions in pulses/s. */
   FEEDER_P_FEED_CAP_INACTIVE = 0,      /* Restore shadow gain while the Sensor servo is inactive. */
-  FEEDER_P_FEEDER_2_TRIAL_COUNTS = 585, /* Reference count for reaching the selected trial cap. */
+  FEEDER_PID_TRIAL_COUNTS = 585, /* Reference count for reaching the selected trial cap. */
   FEEDER_P_MAX_AGE_MS = 250,            /* Feedback cutoff above the measured 169 ms scan interval. */
-  FEEDER_PID_FEEDER_2_KI = 0,           /* Hundredths of pulses/s per count-second. TODO: verify on hardware before enabling. */
-  FEEDER_PID_FEEDER_2_KD = 0,           /* Hundredths of pulses/s per count/s. TODO: verify on hardware before enabling. */
-  FEEDER_PID_RETRACT_GUARD_COUNTS = 578, /* Inclusive low limit for retract on Feeder 2. */
+  FEEDER_PID_DEFAULT_KI = 0,           /* Hundredths of pulses/s per count-second. TODO: verify on hardware before enabling. */
+  FEEDER_PID_DEFAULT_KD = 0,           /* Hundredths of pulses/s per count/s. TODO: verify on hardware before enabling. */
+  FEEDER_PID_RETRACT_GUARD_COUNTS = 578, /* Inclusive low limit for retract on the qualified Hall fixture. */
   FEEDER_PID_FEED_GUARD_COUNTS = 950,    /* Inclusive high limit for feed on the rising Hall branch. */
 };
 
@@ -51,17 +50,17 @@ typedef struct {
  */
 void feeder_proportional_service(void);
 
-/* Set Feeder 2's bidirectional trial gain and select the local deadband
+/* Set the indexed feeder's bidirectional trial gain and select the local deadband
  * for the next fresh conversion.
  * The panel owns the cap and enforces it independently of this gain.
  * Changing the cap clears PID history. Pass FEEDER_P_FEED_CAP_INACTIVE
  * after releasing the servo to clear history and resume shadow P. */
-void feeder_proportional_set_feed_cap(uint16_t cap_pps);
+void feeder_proportional_set_feed_cap(uint8_t index, uint16_t cap_pps);
 
-/* Configure the Feeder 2 local PID terms in hundredths, using the units of
- * FEEDER_PID_FEEDER_2_KI and FEEDER_PID_FEEDER_2_KD. Applies on the next
+/* Configure the indexed feeder’s PID terms in hundredths, using the units of
+ * FEEDER_PID_DEFAULT_KI and FEEDER_PID_DEFAULT_KD. Applies on the next
  * conversion and clears history when either gain changes. */
-void feeder_proportional_set_pid_gains(uint16_t ki, uint16_t kd);
+void feeder_proportional_set_pid_gains(uint8_t index, uint16_t ki, uint16_t kd);
 
 /* Publish the local executor's rate or zero after release, in STEP pulses/s.
  * The caller supplies a zero-based feeder index below FEEDER_CHANNEL_COUNT.

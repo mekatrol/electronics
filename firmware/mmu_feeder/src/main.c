@@ -86,8 +86,8 @@ static void service_communication(void) {
     value = UART_STEPPER_REJECTED;
     break;
   case UART_STOP_STEPPER:
-    /* Inhibit local feedback before releasing the timer so the next sample
-     * cannot undo a serial stop on the current Sensor screen visit.
+    /* Revoke all feedback requests before releasing Timer 0 so fresh
+     * samples cannot restart any stream after a serial stop.
      */
     feeder_panel_stop_servo();
     stepper_stop();

@@ -23,6 +23,9 @@ enum {
   STALE_MS = 201u, /* One millisecond past the protocol freshness limit. */
 };
 
+/* Zero-based Feeder 2 index for existing single-channel regression cases. */
+enum { TEST_FEEDER = 1 };
+
 static uint32_t tick = INITIAL_MS; /* Mock wrapping millisecond clock. */
 static uint32_t epoch = BOOT_EPOCH; /* Current mock USB session identity. */
 static const char *incoming; /* One pending fake OUT packet, or NULL. */
@@ -31,6 +34,9 @@ static uint32_t acquisition = INITIAL_MS; /* Clock tick stamped on the current m
 static uint32_t sequence = 1u; /* Incremented by scenarios that publish a new conversion. */
 static int16_t hall_counts[FEEDER_CHANNEL_COUNT] = {800, 800, 800, 800, 800}; /* Per-channel mock ADC counts. */
 static ads1015_status_t adc_status = ADS1015_READY; /* Set to ERROR to simulate a failed ADC read. */
+/* Override the ADC result for one feeder to exercise isolated recovery. */
+enum { NO_ADC_ERROR_FEEDER = FEEDER_CHANNEL_COUNT };
+static uint8_t adc_error_feeder = NO_ADC_ERROR_FEEDER; /* Zero-based failing input or the no-error sentinel. */
 static bool board_fault; /* Emulates the board-wide fault latch. */
 static bool blocked; /* Simulate USB backpressure by declining IN packets. */
 
@@ -51,7 +57,7 @@ ads1015_status_t ads1015_snapshot(uint8_t feeder_index, uint32_t now_ms,
    */
   assert(feeder_index < FEEDER_CHANNEL_COUNT);
   *sample = (ads1015_sample_t){sequence, acquisition, now_ms - acquisition, hall_counts[feeder_index]};
-  return adc_status;
+  return feeder_index == adc_error_feeder ? ADS1015_ERROR : adc_status;
 }
 
 uint32_t usb_cdc_epoch(void) {
@@ -176,11 +182,11 @@ static void test_proportional_monitor(void) {
 
 static void test_fast_proportional_servo(void) {
   enum {
-    REFERENCE_COUNTS = FEEDER_P_FEEDER_2_TRIAL_COUNTS, /* Establish a 215-count feed error. */
+    REFERENCE_COUNTS = FEEDER_PID_TRIAL_COUNTS, /* Establish a 215-count feed error. */
     RETRACT_TEST_COUNTS = 1061, /* Reported high endpoint on the rising Hall branch. */
     BASELINE_REQUEST_PPS = 53, /* 215 counts times 0.25, truncated. */
     FAST_GAIN = 931, /* Rounded-up hundredths needed for 2000 pulses/s at the reference. */
-    BAND = FEEDER_P_FEEDER_2_DEADBAND_COUNTS, /* Configured symmetric half-width in Hall counts. */
+    BAND = FEEDER_PID_DEADBAND_COUNTS, /* Configured symmetric half-width in Hall counts. */
     REFERENCE_SCALED_PPS = ((FEEDER_P_SETPOINT_COUNTS - REFERENCE_COUNTS - BAND) *
         FAST_GAIN) / FEEDER_P_GAIN_SCALE, /* Unclamped rate for error beyond the band. */
     REFERENCE_REQUEST_PPS = REFERENCE_SCALED_PPS > FEEDER_P_FAST_FEED_LIMIT_PPS ?
@@ -192,12 +198,12 @@ static void test_fast_proportional_servo(void) {
   /* Establish a valid baseline sample, then raise the cap. The same
    * conversion must retain its original request and reported gain. */
   acquisition = tick;
-  hall_counts[FEEDER_P_FEEDER_2] = REFERENCE_COUNTS;
+  hall_counts[TEST_FEEDER] = REFERENCE_COUNTS;
   ++sequence;
   feeder_proportional_service();
-  const feeder_p_snapshot_t *const state = feeder_proportional_snapshot(FEEDER_P_FEEDER_2);
+  const feeder_p_snapshot_t *const state = feeder_proportional_snapshot(TEST_FEEDER);
   assert(state->requested_pps == BASELINE_REQUEST_PPS);
-  feeder_proportional_set_feed_cap(FEEDER_P_FAST_FEED_LIMIT_PPS);
+  feeder_proportional_set_feed_cap(TEST_FEEDER, FEEDER_P_FAST_FEED_LIMIT_PPS);
   feeder_proportional_service();
   assert(state->requested_pps == BASELINE_REQUEST_PPS);
 
@@ -207,11 +213,11 @@ static void test_fast_proportional_servo(void) {
   ++sequence;
   feeder_proportional_service();
   assert(state->gain == FAST_GAIN && state->requested_pps == REFERENCE_REQUEST_PPS);
-  hall_counts[FEEDER_P_FEEDER_2] = MATCHED_RETRACT_COUNTS;
+  hall_counts[TEST_FEEDER] = MATCHED_RETRACT_COUNTS;
   ++sequence;
   feeder_proportional_service();
   assert(state->gain == FAST_GAIN && state->requested_pps == -REFERENCE_REQUEST_PPS);
-  hall_counts[FEEDER_P_FEEDER_2] = RETRACT_TEST_COUNTS;
+  hall_counts[TEST_FEEDER] = RETRACT_TEST_COUNTS;
   ++sequence;
   feeder_proportional_service();
   assert(state->fault == FEEDER_P_VALID);
@@ -225,7 +231,7 @@ static void test_fast_proportional_servo(void) {
   for (size_t point = 0; point < sizeof errors / sizeof errors[0]; ++point) {
     /* Publish a fresh conversion and check the command and raw error
      * separately so the band cannot hide displacement in telemetry. */
-    hall_counts[FEEDER_P_FEEDER_2] = FEEDER_P_SETPOINT_COUNTS - errors[point];
+    hall_counts[TEST_FEEDER] = FEEDER_P_SETPOINT_COUNTS - errors[point];
     ++sequence;
     feeder_proportional_service();
     assert(state->error_counts == errors[point]);
@@ -233,8 +239,8 @@ static void test_fast_proportional_servo(void) {
   }
 
   /* Releasing the servo restores shadow gain even with a fast entry cap. */
-  feeder_proportional_set_feed_cap(FEEDER_P_FEED_CAP_INACTIVE);
-  hall_counts[FEEDER_P_FEEDER_2] = REFERENCE_COUNTS;
+  feeder_proportional_set_feed_cap(TEST_FEEDER, FEEDER_P_FEED_CAP_INACTIVE);
+  hall_counts[TEST_FEEDER] = REFERENCE_COUNTS;
   ++sequence;
   feeder_proportional_service();
   assert(state->gain == FEEDER_P_GAIN && state->requested_pps == BASELINE_REQUEST_PPS);
@@ -245,10 +251,10 @@ static int16_t pid_sample(int32_t error, uint32_t elapsed_ms) {
    * Convert signed midpoint error back to Hall counts as the ADC would. */
   tick += elapsed_ms;
   acquisition = tick;
-  hall_counts[FEEDER_P_FEEDER_2] = FEEDER_P_SETPOINT_COUNTS - error;
+  hall_counts[TEST_FEEDER] = FEEDER_P_SETPOINT_COUNTS - error;
   ++sequence;
   feeder_proportional_service();
-  return feeder_proportional_snapshot(FEEDER_P_FEEDER_2)->requested_pps;
+  return feeder_proportional_snapshot(TEST_FEEDER)->requested_pps;
 }
 
 static void test_local_pid(void) {
@@ -258,9 +264,9 @@ static void test_local_pid(void) {
     DISABLED_GAIN = 0, /* Selectively isolate a term for its expected rate. */
     SHORT_MS = 100, /* Short conversion interval before and across wrap. */
     LONG_MS = 200, /* Longer interval to exercise time weighting. */
-    SMALL_ERROR = FEEDER_P_FEEDER_2_DEADBAND_COUNTS + 20, /* 20 counts of effective error. */
+    SMALL_ERROR = FEEDER_PID_DEADBAND_COUNTS + 20, /* 20 counts of effective error. */
     STEP_ERROR = SMALL_ERROR + 10, /* 30 effective counts after a 10-count position change. */
-    LARGE_ERROR = FEEDER_P_FEEDER_2_DEADBAND_COUNTS + 200, /* P alone requests 50 pulses/s, above the local cap. */
+    LARGE_ERROR = FEEDER_PID_DEADBAND_COUNTS + 200, /* P alone requests 50 pulses/s, above the local cap. */
     P_ONLY_RATE = 5, /* 20 counts times 0.25 pulses/s per count. */
     SHORT_I_RATE = 7, /* P plus 20 count * 0.100 s at unit Ki. */
     LONG_I_RATE = 11, /* P plus 20 count * 0.300 s of cumulative integral time. */
@@ -275,31 +281,31 @@ static void test_local_pid(void) {
   /* Feed constant error across the millisecond wrap, then vary the
    * interval. A foreground pass without a conversion cannot add effort. */
   tick = UINT32_MAX - SHORT_MS / 2u;
-  feeder_proportional_set_pid_gains(UNIT_GAIN, DISABLED_GAIN);
-  feeder_proportional_set_feed_cap(CAP);
+  feeder_proportional_set_pid_gains(TEST_FEEDER, UNIT_GAIN, DISABLED_GAIN);
+  feeder_proportional_set_feed_cap(TEST_FEEDER, CAP);
   assert(pid_sample(SMALL_ERROR, 0u) == P_ONLY_RATE);
   assert(pid_sample(SMALL_ERROR, SHORT_MS) == SHORT_I_RATE);
   feeder_proportional_service();
-  assert(feeder_proportional_snapshot(FEEDER_P_FEEDER_2)->requested_pps == SHORT_I_RATE);
+  assert(feeder_proportional_snapshot(TEST_FEEDER)->requested_pps == SHORT_I_RATE);
   assert(pid_sample(SMALL_ERROR, LONG_MS) == LONG_I_RATE);
 
   /* At either deadband edge, even accumulated effort must drop to zero.
    * Exiting on the opposite side cannot reuse the previous integral. */
-  assert(pid_sample(FEEDER_P_FEEDER_2_DEADBAND_COUNTS, SHORT_MS) == 0);
+  assert(pid_sample(FEEDER_PID_DEADBAND_COUNTS, SHORT_MS) == 0);
   assert(pid_sample(-SMALL_ERROR, SHORT_MS) == -P_ONLY_RATE);
   assert(pid_sample(-SMALL_ERROR, SHORT_MS) == -SHORT_I_RATE);
-  assert(pid_sample(-FEEDER_P_FEEDER_2_DEADBAND_COUNTS, SHORT_MS) == 0);
+  assert(pid_sample(-FEEDER_PID_DEADBAND_COUNTS, SHORT_MS) == 0);
 
   /* Compare P plus both time-dependent terms against the fixed-point sum.
    * Changing gains discards the history from the previous tuning. */
-  feeder_proportional_set_pid_gains(UNIT_GAIN, COMBINED_KD);
+  feeder_proportional_set_pid_gains(TEST_FEEDER, UNIT_GAIN, COMBINED_KD);
   assert(pid_sample(SMALL_ERROR, SHORT_MS) == P_ONLY_RATE);
   assert(pid_sample(STEP_ERROR, SHORT_MS) == COMBINED_RATE);
 
   /* Isolate D. Movement toward the target subtracts effort, and its
    * contribution decays on a stationary reading. A duplicate timestamp
    * re-seeds P so no division by zero or stale derivative is possible. */
-  feeder_proportional_set_pid_gains(DISABLED_GAIN, UNIT_GAIN);
+  feeder_proportional_set_pid_gains(TEST_FEEDER, DISABLED_GAIN, UNIT_GAIN);
   assert(pid_sample(STEP_ERROR, SHORT_MS) == STEP_P_RATE);
   assert(pid_sample(SMALL_ERROR, SHORT_MS) == D_RATE);
   assert(pid_sample(SMALL_ERROR, LONG_MS) == DECAY_RATE);
@@ -307,7 +313,7 @@ static void test_local_pid(void) {
 
   /* Hold a request beyond the panel cap in each direction. Once the
    * displacement drops, only one small integral increment may appear. */
-  feeder_proportional_set_pid_gains(UNIT_GAIN, DISABLED_GAIN);
+  feeder_proportional_set_pid_gains(TEST_FEEDER, UNIT_GAIN, DISABLED_GAIN);
   assert(pid_sample(LARGE_ERROR, SHORT_MS) == SATURATED_P_RATE);
   assert(pid_sample(LARGE_ERROR, LONG_MS) == SATURATED_P_RATE);
   assert(pid_sample(SMALL_ERROR, SHORT_MS) == SHORT_I_RATE);
@@ -320,17 +326,62 @@ static void test_local_pid(void) {
    * the fault, or after stopping and restarting locally, must seed P. */
   tick += FEEDER_P_MAX_AGE_MS + 1u;
   feeder_proportional_service();
-  assert(feeder_proportional_snapshot(FEEDER_P_FEEDER_2)->fault == FEEDER_P_STALE);
-  assert(feeder_proportional_snapshot(FEEDER_P_FEEDER_2)->requested_pps == 0);
+  assert(feeder_proportional_snapshot(TEST_FEEDER)->fault == FEEDER_P_STALE);
+  assert(feeder_proportional_snapshot(TEST_FEEDER)->requested_pps == 0);
   assert(pid_sample(SMALL_ERROR, SHORT_MS) == P_ONLY_RATE);
   assert(pid_sample(SMALL_ERROR, SHORT_MS) == SHORT_I_RATE);
-  feeder_proportional_set_feed_cap(FEEDER_P_FEED_CAP_INACTIVE);
-  feeder_proportional_set_feed_cap(CAP);
+  feeder_proportional_set_feed_cap(TEST_FEEDER, FEEDER_P_FEED_CAP_INACTIVE);
+  feeder_proportional_set_feed_cap(TEST_FEEDER, CAP);
   assert(pid_sample(SMALL_ERROR, SHORT_MS) == P_ONLY_RATE);
 
   /* Restore the inactive configuration for any later scenarios. */
-  feeder_proportional_set_feed_cap(FEEDER_P_FEED_CAP_INACTIVE);
-  feeder_proportional_set_pid_gains(DISABLED_GAIN, DISABLED_GAIN);
+  feeder_proportional_set_feed_cap(TEST_FEEDER, FEEDER_P_FEED_CAP_INACTIVE);
+  feeder_proportional_set_pid_gains(TEST_FEEDER, DISABLED_GAIN, DISABLED_GAIN);
+}
+
+static void test_concurrent_pid(void) {
+  enum {
+    CAP_PPS = 47, /* Preserve Kp at 0.25 for a simple expected integral. */
+    UNIT_KI = 100, /* One pulse/s per count-second, in hundredths. */
+    NO_KD = 0, /* Keep derivative disabled to isolate integral history. */
+    CONVERSION_MS = 100, /* Time between mock conversions on each input. */
+    ERROR_COUNTS = FEEDER_PID_DEADBAND_COUNTS + 20, /* Twenty counts of effective error. */
+    SEED_RATE_PPS = 5, /* First sample contributes only the proportional term. */
+    SECOND_RATE_PPS = 7, /* One integration interval adds two pulses/s. */
+    THIRD_RATE_PPS = 9, /* Two integration intervals add four pulses/s. */
+  };
+
+  /* Activate all five controllers with alternating correction signs. This
+   * exercises simultaneous feed and retract and independent history slots.
+   */
+  for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT; ++index) {
+    int const sign = index % 2u == 0u ? 1 : -1;
+    hall_counts[index] = FEEDER_P_SETPOINT_COUNTS - sign * ERROR_COUNTS;
+    feeder_proportional_set_pid_gains(index, UNIT_KI, NO_KD);
+    feeder_proportional_set_feed_cap(index, CAP_PPS);
+  }
+  (void)pid_sample(-ERROR_COUNTS, CONVERSION_MS);
+  for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT; ++index) {
+    assert(feeder_proportional_snapshot(index)->requested_pps ==
+           (index % 2u == 0u ? SEED_RATE_PPS : -SEED_RATE_PPS));
+  }
+
+  /* Fail one ADC input while its neighbors keep integrating. Restore it
+   * on the next conversion and check that it alone restarts from P.
+   */
+  adc_error_feeder = TEST_FEEDER;
+  (void)pid_sample(-ERROR_COUNTS, CONVERSION_MS);
+  assert(feeder_proportional_snapshot(TEST_FEEDER)->fault == FEEDER_P_ADC_ERROR);
+  assert(feeder_proportional_snapshot(TEST_FEEDER)->requested_pps == 0);
+  assert(feeder_proportional_snapshot(0)->requested_pps == SECOND_RATE_PPS);
+
+  adc_error_feeder = NO_ADC_ERROR_FEEDER;
+  (void)pid_sample(-ERROR_COUNTS, CONVERSION_MS);
+  for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT; ++index) {
+    int const expected = index == TEST_FEEDER ? -SEED_RATE_PPS :
+        index % 2u == 0u ? THIRD_RATE_PPS : -THIRD_RATE_PPS;
+    assert(feeder_proportional_snapshot(index)->requested_pps == expected);
+  }
 }
 
 int main(void) {
@@ -405,5 +456,6 @@ int main(void) {
   test_proportional_monitor();
   test_fast_proportional_servo();
   test_local_pid();
+  test_concurrent_pid();
   return 0;
 }

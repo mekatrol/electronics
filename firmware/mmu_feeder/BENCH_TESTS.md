@@ -411,3 +411,19 @@ and color. Check that SD initialization restores white at 25%. Verify that
 If the name changes without a lighting change, capture the NeoPixel data
 signal at the panel and check the byte order, pulse widths, and low latch interval.
 TODO: verify on hardware.
+
+
+## Concurrent feedback verification
+
+The project owner reports that all five feeder assemblies match Feeder 2.
+They use the same DIR mapping, Hall setpoint, travel guards and rate limits.
+
+TODO: verify on hardware. Start with motors disconnected and capture STEP,
+DIR and ENABLE on two sockets. Request one feed correction and one retract correction
+from separate Hall readings. Measure the rates, STEP high and low times,
+and DIR-to-first-STEP setup while the other socket is already running.
+Check that a stale reading or manual release disables only its socket,
+that a direction reversal leaves the peer stepping, and that UART0 `!`
+releases both. Repeat with the other socket combinations and with driver
+UART setup active while another socket steps. Record socket names, sample
+ages, measured pulse timings and stop results before powered overlap tests.

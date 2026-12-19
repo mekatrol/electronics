@@ -16,10 +16,12 @@
 
 /* The Feeder 2 bench test confirmed that on the Y socket DIR low retracts
  * and DIR high feeds, increasing Hall counts over the measured useful travel.
+ * All five feeders use this mapping because the owner reports matching
+ * assemblies. TODO: verify on hardware during concurrent motion tests.
  */
 enum {
-  BOARD_FEEDER_2_DIR_RETRACT_HIGH = 0, /* Drive DIR low to retract. */
-  BOARD_FEEDER_2_DIR_FEED_HIGH = 1, /* Drive DIR high to feed. */
+  BOARD_FEEDER_DIR_RETRACT_HIGH = 0, /* Drive DIR low to retract. */
+  BOARD_FEEDER_DIR_FEED_HIGH = 1, /* Drive DIR high to feed. */
 };
 
 /* Native USB full-speed differential pair and pull-up control.

@@ -60,8 +60,8 @@ backpressure checks in [Bench Tests](BENCH_TESTS.md#native-usb-cdc).
 ## Live feeder feedback
 
 Open **Feeder 1–5 → Sensor** on the Mini 12864 to see feedback health, raw
-Hall counts, position error, setpoint, gains, and requested and applied
-STEP rates. Feeder 2 shows local servo status in place of Ki and Kd. `Kp x100 25` means
+Hall counts, position error, setpoint, proportional gain, servo status, and
+requested and applied STEP rates. `Kp x100 25` means
 0.25 STEP pulses/s per ADC count. `Req` and `Out` are in STEP pulses/s.
 The setpoint is fixed at 800 counts. Press the encoder to return.
 
@@ -70,14 +70,25 @@ each feeder. The baseline controller clamps the signed request to
 ±100 STEP pulses/s. Invalid feedback clears the error and requested rate.
 A sample older than 250 ms clears the request even if no new result
 arrives. The cutoff gives margin over the 169 ms Feeder 2 scan interval
-observed on Linux. The local Feeder 2 servo supports PID and defaults to
-the working proportional-only settings.
+observed on Linux. Each feeder has its own PID state and defaults to the
+working proportional-only gains when active.
 
-Open **Feeder 2 → Sensor** to start local Hall feedback automatically once
-the TMC2209 verifies the saved current. Press the encoder to exit and
-release the driver. UART0 `!` also stops the current visit. Entering Sensor
-requires no separate unlock. Other feeder
-Sensor screens show diagnostics only.
+Opening **Sensor** requests feedback on the selected feeder.
+The TMC2209 must verify the saved current before STEP starts. Press the
+encoder to exit and release that feeder. UART0 `!` revokes all feedback
+requests and releases all drivers. All five feeders use the Feeder 2
+DIR mapping, Hall setpoint, travel guards and rate limits.
+
+Foreground MMU code can call `feeder_panel_request_servo(index, true)`
+for each required feeder, using zero-based indices. For an overlapping
+load and unload, request both feeders and release either independently
+with `feeder_panel_request_servo(index, false)`. Requests persist across
+foreground passes. The LCD controls its selected feeder and releases that
+feeder on exit. Each stream uses the correction direction requested by its
+own Hall loop. The shared driver UART verifies one socket at a time, and
+already-running streams continue during another socket's setup. Timer 0
+supports feedback on all five sockets and bench jogs and stall tests use
+it exclusively.
 
 ### Feeder 2 direction and speed
 
@@ -93,9 +104,9 @@ if the magnet passes the sensor.
 | 780 through 820, inclusive | Release the driver | STEP idle | 0 |
 | Above 820, toward the reported 1061-count feed end | Retract | Low | −1,815 pulses/s at 1015 |
 
-The local Feeder 2 loop uses the signed distance beyond the nearest
+Each feeder loop uses the signed distance beyond the nearest
 deadband edge and reports raw error from 800 on the LCD and USB.
-`FEEDER_P_FEEDER_2_DEADBAND_COUNTS` sets the 20-count half-width at build
+`FEEDER_PID_DEADBAND_COUNTS` sets the 20-count half-width at build
 time. A value of zero disables the deadband.
 [Controller settings header](src/include/feeder_proportional.h)
 
@@ -109,19 +120,19 @@ or another external system feeds or retracts filament.
 [current entry and recovery setting](src/include/feeder_proportional.h)
 is **2,000 pulses/s**, up from the original 47 pulses/s baseline. When
 the servo is ready, the encoder adjusts the cap in 50 pulses/s steps
-between `FEEDER_P_FEEDER_2_BASE_CAP_PPS` and
-`SERVO_QUALIFIED_FEED_PPS` in
+between `FEEDER_PID_BASE_CAP_PPS` and
+`SERVO_MAX_FEED_PPS` in
 [src/menu/feeder_panel.c](src/menu/feeder_panel.c). With both set to 2,000,
 the cap is fixed at 2,000. The cap also selects a symmetric P gain.
 At 2,000 the display shows `Kp x100 931`, or 9.31 pulses/s per Hall count
 of error. `Req` is the controller's signed request. `Out` shows the
 signed rate applied by Timer 0 and is zero when idle.
 
-### Feeder 2 controller settings
+### Controller settings
 
 The working configuration uses proportional control. The optional PID
-terms are set at build time by `FEEDER_PID_FEEDER_2_KI` and
-`FEEDER_PID_FEEDER_2_KD` in
+terms are set at build time by `FEEDER_PID_DEFAULT_KI` and
+`FEEDER_PID_DEFAULT_KD` in
 [feeder_proportional.h](src/include/feeder_proportional.h). Both default
 to zero. Ki is in hundredths of
 (STEP pulses/s) per count-second and Kd is in hundredths of (STEP
@@ -137,15 +148,16 @@ terms. Servo stop, loss of feedback and changes to the cap or gains also
 clear their history. Each restart begins with a proportional-only sample.
 
 The LCD and USB F1 stream report Kp and the combined signed request.
-Feeder 2's Ki and Kd values come from the build settings.
+Each active feeder starts with the build-default Ki and Kd and maintains
+its own measurement slope and integral.
 
-### Feeder 2 timing and stops
+### Feedback timing and stops
 
 Timer 0 generates a continuous STEP stream between Hall conversions.
 At 2,000 pulses/s the nominal period is 500 µs and STEP stays high for
 20 µs. A same-direction update preserves phase and ENABLE. A reversal
 stops STEP before changing DIR. A zero request releases the driver.
-The timer also releases ENABLE at 250 ms of sample age. After feedback
+The timer also releases each socket’s ENABLE at 250 ms of its own sample age. After feedback
 loss, the servo waits for two fresh valid readings, verifies driver
 configuration again and waits for another fresh reading before stepping.
 Driver UART or timer failures add a 500 ms retry delay. A pause restores
@@ -530,7 +542,7 @@ TODO: verify on hardware, including the levels while the bootloader or reset
 controls the pins. [SKR 1.4 pin reference](https://github.com/MarlinFirmware/Marlin/blob/bugfix-2.1.x/Marlin/src/pins/lpc1768/pins_BTT_SKR_V1_4.h)
 [NXP LPC1769 timer reference](https://media.digikey.com/pdf/Data%20Sheets/NXP%20PDFs/LPC176x%2C5x_UM.pdf#page=501)
 
-On UART0 at 115200 8N1, send `!` to stop and disable the active motor.
+On UART0 at 115200 8N1, send `!` to stop and disable all active motors.
 The firmware replies `+` once the stop is processed. Legacy `x` and `X`
 commands reply `-` and other bytes echo. Use a 3.3 V logic adapter.
 

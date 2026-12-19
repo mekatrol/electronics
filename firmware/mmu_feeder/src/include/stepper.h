@@ -39,15 +39,19 @@ void stepper_bench_disable(stepper_channel_t channel);
 bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulses,
                         uint16_t pulses_per_second);
 
-/* Maximum rate magnitude for the local feedback stream, in STEP pulses/s. */
+/* Maximum rate magnitude per feedback stream, in STEP pulses/s. */
 enum { STEPPER_SENSOR_MAX_PPS = 2000u };
 
 /* Start or update an active Sensor stream. The caller verifies driver
  * current and supplies a nonzero rate and absolute millisecond expiry.
  * A same-direction update keeps STEP phase. Stop before changing DIR.
+ * Other Sensor sockets can run in parallel. Bench holds are exclusive.
  */
 bool stepper_sensor_set_rate(stepper_channel_t channel, bool dir_high,
                              uint16_t pulses_per_second, uint32_t deadline_ms);
+
+/* Release only this Sensor stream without canceling peer streams or UART. */
+void stepper_sensor_stop(stepper_channel_t channel);
 
 /* Report whether the selected socket owns an active Sensor waveform. */
 bool stepper_sensor_running(stepper_channel_t channel);
@@ -82,7 +86,7 @@ void stepper_stall_set_speed(stepper_channel_t channel, uint16_t pulses_per_seco
 /* Report whether this stall test has reached the requested STEP period. */
 bool stepper_stall_at_speed(stepper_channel_t channel);
 
-/* Cancel the active waveform, pending driver configuration and any hold. Call
+/* Cancel all active waveforms, pending driver configuration and any hold. Call
  * from the foreground or the board fault handler.
  */
 void stepper_stop(void);
