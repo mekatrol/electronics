@@ -35,8 +35,8 @@ enum {
   PRIORITY_CONTROL,  /* Run the board analog diagnostics. */
   PRIORITY_SENSOR,   /* Acquire feedback and update P before foreground telemetry. */
   PRIORITY_UART,     /* Advance UART diagnostics. */
+  PRIORITY_ENCODER,  /* Apply input and local servo changes before telemetry. */
   PRIORITY_USB,      /* Advance the USB experiment protocol. */
-  PRIORITY_ENCODER,  /* Apply input changes before refreshing the display. */
   PRIORITY_STORAGE,  /* Advance storage and update the panel's SD status. */
   PRIORITY_DISPLAY,  /* Draw one page using the latest state. */
 };
@@ -61,7 +61,7 @@ static void service_feedback(void) {
 enum {
   UART_JOG_X_LOW = 'x', /* Legacy X command, rejected on UART. */
   UART_JOG_X_HIGH = 'X', /* Legacy X command, rejected on UART. */
-  UART_STOP_STEPPER = '!', /* Cancel an active jog, stall test, or hold. */
+  UART_STOP_STEPPER = '!', /* Cancel an active jog, stall test, hold or servo. */
   UART_STEPPER_ACCEPTED = '+', /* Stop processed. */
   UART_STEPPER_REJECTED = '-', /* Legacy serial start rejected. */
 };
@@ -86,7 +86,10 @@ static void service_communication(void) {
     value = UART_STEPPER_REJECTED;
     break;
   case UART_STOP_STEPPER:
-    /* Cancel Timer 0 and return the current socket to its idle state. */
+    /* Inhibit local feedback before releasing the timer so the next sample
+     * cannot undo a serial stop on the current Sensor screen visit.
+     */
+    feeder_panel_stop_servo();
     stepper_stop();
     value = UART_STEPPER_ACCEPTED;
     break;

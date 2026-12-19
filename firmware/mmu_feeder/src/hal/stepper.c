@@ -1,7 +1,7 @@
-/* LPC1769 STEP/DIR backend for finite motor jogs and continuous stall
- * tests. Timer 0 uses one-shot matches to schedule each STEP edge without
- * shortening a pulse when an interrupt is delayed. A single socket can
- * hold ENABLE at a time and its idle timeout uses the same timer.
+/* LPC1769 STEP/DIR backend for finite jogs, stall tests and continuous
+ * Sensor-screen feedback. Timer 0 uses one-shot matches to schedule pulses
+ * without shortening STEP when an interrupt is delayed. A single socket
+ * owns the timer and ENABLE at a time.
  */
 #include "stepper.h"
 
@@ -43,6 +43,8 @@ enum {
   STEP_SETUP_US = 1000u, /* Allow DIR and ENABLE to settle before stepping. */
   MIN_STEP_PERIOD_US = 500u, /* Limit CPU interrupt rate to 4000 edges/sec. */
   MAX_STEP_PERIOD_US = 20000u, /* Bound the time between steps to 20 ms. */
+  SENSOR_TICK_US = 1000u, /* Evaluate rate and feedback expiry once per millisecond. */
+  SENSOR_TICKS_PER_SECOND = MICROSECONDS_PER_SECOND / SENSOR_TICK_US, /* Phase units per STEP. */
   STALL_SETTLE_US = 20000u, /* Give StealthChop time to regulate at standstill. */
   STEP_RAMP_DIVISOR = 32u, /* Change the period by at most about 3% per pulse. */
   JOG_MAX_PULSES = FEEDER_JOG_MAX * FEEDER_JOG_PULSES_PER_UNIT, /* Maximum finite edge count. */
@@ -80,6 +82,13 @@ static volatile uint32_t step_target_us;
 static volatile uint32_t hold_idle_us;
 static volatile uint32_t remaining; /* Rising edges left in a finite burst. */
 static volatile bool continuous_motion; /* True for a waveform without a finite edge count. */
+/* Sensor waveform state is valid while active has no bench hold. Foreground
+ * sets direction and publishes the rate and deadline with interrupts masked.
+ */
+static volatile uint32_t sensor_deadline_ms; /* Wrapping tick at which motion authority expires. */
+static volatile uint16_t sensor_pps; /* Current unsigned rate in STEP pulses per second. */
+static volatile uint16_t sensor_phase; /* Fractional STEP in 1/1000 units, updated by Timer 0. */
+static bool sensor_dir_high; /* Electrical DIR for the active stream. Read only in foreground. */
 static volatile bool step_high; /* Whether the next edge must end a pulse. */
 
 /* Start a fresh interval after each output transition. Reset is explicit so
@@ -103,7 +112,7 @@ static void cancel_match(void) {
 /* Finish with interrupts already masked or from the Timer 0 handler.
  * The idle check also permits a fault before timer initialization.
  */
-static void finish_burst(void) {
+static void finish_waveform(void) {
   if (active == STEPPER_CHANNEL_COUNT) {
     return;
   }
@@ -112,8 +121,8 @@ static void finish_burst(void) {
    * On normal completion the final falling edge has already occurred.
    */
   cancel_match();
-  /* Completed jogs retain the commanded hold. Global cancellation
-   * clears that hold before finishing the waveform.
+  /* Completed jogs retain the commanded hold. Sensor streaming has no
+   * bench hold, so expiry releases its driver just like global cancellation.
    */
   if (active != held) {
     gpio_write(pins[active].enable, true);
@@ -155,15 +164,14 @@ void stepper_initialize(void) {
   NVIC_ISER0 = TIMER0_IRQ;
 }
 
-/* Both bench move types require an existing hold on the selected socket.
- * Finite jogs count pulses; continuous stall tests run until cancelled.
- */
+/* Bench jog and stall waveforms require an existing hold on the socket. */
 static bool start_waveform(stepper_channel_t channel, bool dir_high,
                            uint32_t count, uint32_t period_us, bool continuous) {
   /* Validate the socket, rate and finite edge count independently.
    */
   if ((uint32_t)channel >= STEPPER_CHANNEL_COUNT ||
-      period_us < MIN_STEP_PERIOD_US || period_us > MAX_STEP_PERIOD_US ||
+      period_us < MIN_STEP_PERIOD_US ||
+      period_us > MAX_STEP_PERIOD_US ||
       (!continuous && (count == 0u || count > JOG_MAX_PULSES))) {
     return false;
   }
@@ -174,7 +182,8 @@ static bool start_waveform(stepper_channel_t channel, bool dir_high,
   uint32_t interrupt_mask;
   __asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(interrupt_mask) :: "memory");
   bool const accepted = active == STEPPER_CHANNEL_COUNT &&
-                        held == channel && !hal_fault_latched();
+                        held == channel &&
+                        !hal_fault_latched();
   if (accepted) {
     /* Replace the idle deadline with the first edge. Clear a queued idle
      * match so it cannot be mistaken for the first step interrupt.
@@ -252,6 +261,52 @@ bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulse
   return start_waveform(channel, dir_high, pulses, speed_period(pulses_per_second), false);
 }
 
+bool stepper_sensor_running(stepper_channel_t channel) {
+  /* Only the Sensor stream can own STEP without a bench hold. */
+  return channel < STEPPER_CHANNEL_COUNT && active == channel &&
+         held == STEPPER_CHANNEL_COUNT;
+}
+
+bool stepper_sensor_set_rate(stepper_channel_t channel, bool dir_high,
+                             uint16_t pulses_per_second, uint32_t deadline_ms) {
+  /* Keep Sensor streaming within the independently enforced timer rate cap.
+   * Zero is handled by releasing the motor through stepper_stop().
+   */
+  if (pulses_per_second == 0u || pulses_per_second > STEPPER_SENSOR_MAX_PPS ||
+      !tmc2209_supported(channel)) {
+    return false;
+  }
+
+  /* Publish the rate and its expiry atomically. A same-direction update
+   * preserves fractional phase and the current STEP edge or pending tick.
+   */
+  uint32_t interrupt_mask;
+  __asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(interrupt_mask) :: "memory");
+  bool const starting = active == STEPPER_CHANNEL_COUNT && held == STEPPER_CHANNEL_COUNT;
+  bool const accepted = !hal_fault_latched() &&
+      (int32_t)(hal_milliseconds() - deadline_ms) < 0 &&
+      (starting || (stepper_sensor_running(channel) && dir_high == sensor_dir_high));
+  if (accepted) {
+    sensor_pps = pulses_per_second;
+    sensor_deadline_ms = deadline_ms;
+    if (starting) {
+      /* Establish DIR, then energize the UART-verified socket. Starting from
+       * zero phase allows at least 10 ms at the maximum 100 pulses/s before STEP.
+       */
+      cancel_match();
+      sensor_dir_high = dir_high;
+      sensor_phase = 0u;
+      step_high = false;
+      gpio_write(pins[channel].dir, dir_high);
+      gpio_write(pins[channel].enable, false);
+      active = channel;
+      arm_edge(SENSOR_TICK_US);
+    }
+  }
+  __asm volatile("msr primask, %0" :: "r"(interrupt_mask) : "memory");
+  return accepted;
+}
+
 bool stepper_set_speed(stepper_channel_t channel, uint16_t pulses_per_second) {
   /* Publish a new target only while this socket still owns the timer.
    * Leave the in-flight edge armed so a live update cannot truncate a pulse.
@@ -308,8 +363,48 @@ void stepper_stop(void) {
     gpio_write(pins[held].enable, true);
   }
   held = STEPPER_CHANNEL_COUNT;
-  finish_burst();
+  finish_waveform();
   __asm volatile("msr primask, %0" :: "r"(interrupt_mask) : "memory");
+}
+
+/* Advance one millisecond of Sensor motion, or end the short STEP pulse
+ * between ticks. The phase accumulator supports whole rates down to one
+ * pulse/s without blocking timely rate updates or feedback expiry.
+ */
+static void service_sensor_tick(void) {
+  /* Finish an in-flight pulse before considering expiry. Its falling edge
+   * uses part of the current millisecond and does not advance the phase.
+   */
+  bool const ending_pulse = step_high;
+  if (ending_pulse) {
+    gpio_write(pins[active].step, false);
+    step_high = false;
+  }
+
+  /* Stop within one timer tick of stale feedback even if foreground stalls.
+   * Signed subtraction handles the wrapping board tick for short deadlines.
+   */
+  if ((int32_t)(hal_milliseconds() - sensor_deadline_ms) >= 0) {
+    finish_waveform();
+    return;
+  }
+  if (ending_pulse) {
+    arm_edge(SENSOR_TICK_US - STEP_HIGH_US);
+    return;
+  }
+
+  /* Add the current rate once per tick. Crossing one whole pulse emits
+   * exactly one rising edge, keeping ISR work bounded even after a delay.
+   */
+  sensor_phase += sensor_pps;
+  if (sensor_phase >= SENSOR_TICKS_PER_SECOND) {
+    sensor_phase -= SENSOR_TICKS_PER_SECOND;
+    step_high = true;
+    gpio_write(pins[active].step, true);
+    arm_edge(STEP_HIGH_US);
+    return;
+  }
+  arm_edge(SENSOR_TICK_US);
 }
 
 void TIMER0_IRQHandler(void) {
@@ -332,6 +427,14 @@ void TIMER0_IRQHandler(void) {
     return;
   }
 
+  /* The Sensor stream has no bench hold and uses its own timed phase.
+   * Leave the finite jog and stall-test edge logic on the bench path.
+   */
+  if (held == STEPPER_CHANNEL_COUNT) {
+    service_sensor_tick();
+    return;
+  }
+
   /* Emit at most one edge per match to bound interrupt work. */
   step_high = !step_high;
   gpio_write(pins[active].step, step_high);
@@ -347,7 +450,7 @@ void TIMER0_IRQHandler(void) {
     return;
   }
   if (!continuous_motion && remaining == 0u) {
-    finish_burst();
+    finish_waveform();
     return;
   }
 

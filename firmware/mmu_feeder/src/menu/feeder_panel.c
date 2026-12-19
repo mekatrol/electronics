@@ -2,6 +2,7 @@
  * the SD settings service, the stepper timer and the display driver. It reads inputs and
  * translates menu events into requests for other modules and polls the
  * driver UART for raw StallGuard load during the continuous bench test.
+ * It also owns the local Feeder 2 Hall feedback session while Sensor is open.
  */
 
 #include "board_pins.h"
@@ -39,7 +40,7 @@ enum {
   PANEL_SENSOR_STATUS = 1u, /* Shadow mode and feedback health. */
   PANEL_SENSOR_COUNTS = 2u, /* Latest ADC counts and current error. */
   PANEL_SENSOR_GAIN = 3u, /* Target counts and Kp in hundredths. */
-  PANEL_SENSOR_UNUSED_GAINS = 4u, /* Zero Ki and Kd for this stage. */
+  PANEL_SENSOR_SERVO = 4u, /* Local servo status or zero Ki and Kd. */
   PANEL_SENSOR_RATE = 5u, /* Requested and applied STEP pulses/s. */
   PANEL_DECIMAL_RADIX = 10, /* Render values in base ten. */
   PANEL_DECIMAL_START = 1000, /* Highest decimal place for signed Hall error. */
@@ -48,6 +49,44 @@ enum {
   STALL_SETTLE_MS = 250u, /* Allow several full steps at the target before sampling. */
   STALL_SAMPLE_MS = 25u, /* Leave room for one UART read and bus gap per request. */
 };
+
+/* The initial motion envelope is local to Feeder 2. TODO: verify on hardware
+ * the per-pulse travel and coast distance with the fixture.
+ */
+enum {
+  SERVO_FEEDER = 1u, /* Zero-based Feeder 2, wired to the Y socket and ADC A1. */
+  SERVO_RETRACTED_COUNTS = 578, /* Measured full retract, inclusive for starting a feed. */
+  SERVO_FEED_GUARD_COUNTS = 950, /* Stop feeding 50 counts below the ceiling for sampling margin. */
+  SERVO_CEILING_COUNTS = 1000, /* Pause immediately at or above the requested feed ceiling. */
+  SERVO_RECOVERY_SAMPLES = 2u, /* Require two consecutive fresh readings in the calibrated range. */
+  SERVO_RETRY_DELAY_MS = 500u, /* Back off repeated driver setup or timer failures. */
+  SERVO_MAX_FEED_PPS = 47u, /* Keep feed at or below the former 8 pulses per 169 ms. */
+};
+
+typedef enum {
+  SERVO_IDLE, /* No driver setup requested for this attempt yet. */
+  SERVO_CONFIGURING, /* Driver UART verification is in progress with ENABLE inactive. */
+  SERVO_READY, /* Verified current allows updating the STEP stream from fresh feedback. */
+  SERVO_STOP_MANUAL, /* UART stop or screen exit. Latched until the visit ends. */
+  SERVO_RETRY_FEEDBACK, /* Feedback became invalid after setup began. */
+  SERVO_RETRY_LOW, /* Reading went below the measured retract endpoint. */
+  SERVO_RETRY_HIGH, /* Reading reached the feed ceiling. */
+  SERVO_RETRY_CURRENT, /* Saved current cannot energize the driver. */
+  SERVO_RETRY_DRIVER, /* Driver UART configuration was rejected or failed. */
+  SERVO_RETRY_TIMER, /* Timer 0 could not accept a Sensor rate. */
+} servo_state_t;
+
+static servo_state_t servo_state; /* Setup phase, manual stop or reason awaiting recovery. */
+static int16_t servo_stop_counts; /* ADC count that caused an out-of-range pause. */
+static uint8_t servo_recovery_samples; /* Consecutive fresh readings in the calibrated range. */
+static uint32_t servo_recovery_sequence; /* Latest conversion examined during recovery. */
+static uint32_t servo_retry_started_ms; /* Wrapping millisecond tick when the driver was released. */
+static uint32_t servo_sequence; /* Last conversion consumed for motion in this visit. */
+static int16_t servo_rate; /* Signed rate most recently sent to Timer 0, in STEP pulses/s. */
+
+/* Keep the executor's electrical rate cap in agreement with the P limit. */
+_Static_assert((int)FEEDER_P_LIMIT_PPS == (int)STEPPER_SENSOR_MAX_PPS,
+               "Feedback and stepper rate limits must agree");
 
 /* Feeder order follows the physical socket labels on the SKR board. Keep
  * the translation explicit so the UI never uses Setup as a socket index.
@@ -112,6 +151,176 @@ static void sample_stepper_state(void) {
   }
 }
 
+/* Only this screen and feeder may claim the local feedback executor. */
+static bool servo_screen(void) {
+  return ui.screen == FEEDER_UI_SENSOR && ui.channel == SERVO_FEEDER;
+}
+
+static void stop_servo(servo_state_t reason) {
+  /* Cancel configuration or release the active stream before changing state.
+   * The manual stop caller can override any pending retry.
+   */
+  if (servo_state == SERVO_CONFIGURING) {
+    tmc2209_cancel();
+  }
+  if (stepper_sensor_running(STEPPER_Y)) {
+    stepper_stop();
+  }
+
+  /* Start recovery from the next conversion and report the released stream. */
+  servo_state = reason;
+  servo_retry_started_ms = hal_milliseconds();
+  servo_recovery_sequence = feeder_proportional_snapshot(SERVO_FEEDER)->sample.sequence;
+  servo_recovery_samples = 0u;
+  feeder_proportional_set_applied(SERVO_FEEDER, 0);
+}
+
+void feeder_panel_stop_servo(void) {
+  /* Cancel only local Sensor motion. The UART stop caller also invokes
+   * stepper_stop() to cancel motion owned by the bench screens.
+   */
+  if (servo_screen()) {
+    stop_servo(SERVO_STOP_MANUAL);
+  }
+}
+
+static void service_servo(tmc2209_result_t result) {
+  const feeder_p_snapshot_t *const feedback = feeder_proportional_snapshot(SERVO_FEEDER);
+
+  /* A deliberate stop takes precedence over automatic retries. */
+  if (servo_state == SERVO_STOP_MANUAL) {
+    return;
+  }
+
+  /* Missing or out-of-range feedback immediately removes motion authority.
+   * During recovery another bad reading restarts qualification while the
+   * driver remains released.
+   */
+  int16_t const counts = feedback->sample.counts;
+  uint32_t const sequence = feedback->sample.sequence;
+  if (feedback->fault != FEEDER_P_VALID ||
+      counts < SERVO_RETRACTED_COUNTS || counts >= SERVO_CEILING_COUNTS) {
+    if (servo_state > SERVO_STOP_MANUAL) {
+      servo_recovery_samples = 0u;
+      servo_recovery_sequence = sequence;
+    } else if (feedback->fault != FEEDER_P_WAITING || servo_state != SERVO_IDLE) {
+      servo_stop_counts = counts;
+      if (feedback->fault != FEEDER_P_VALID) {
+        stop_servo(SERVO_RETRY_FEEDBACK);
+      } else {
+        stop_servo(counts < SERVO_RETRACTED_COUNTS ? SERVO_RETRY_LOW : SERVO_RETRY_HIGH);
+      }
+    }
+    return;
+  }
+
+  /* Recover with the motor released. Count fresh conversions only, and
+   * back off failed setup attempts and rejected timer requests.
+   */
+  if (servo_state > SERVO_STOP_MANUAL) {
+    uint32_t const elapsed = hal_milliseconds() - servo_retry_started_ms;
+    uint32_t const delay = servo_state >= SERVO_RETRY_CURRENT ? SERVO_RETRY_DELAY_MS : 0u;
+    if (elapsed < delay) {
+      servo_recovery_sequence = sequence;
+      return;
+    }
+    if (sequence == servo_recovery_sequence) {
+      return;
+    }
+    servo_recovery_sequence = sequence;
+    if (++servo_recovery_samples < SERVO_RECOVERY_SAMPLES) {
+      return;
+    }
+
+    /* Verify driver configuration again before restarting motion. */
+    servo_state = SERVO_IDLE;
+  }
+
+  /* Start UART verification automatically using the saved nonzero current.
+   * Wait for boot setup and settings restore so they cannot race this request.
+   */
+  if (servo_state == SERVO_IDLE) {
+    if (result != TMC2209_PENDING && !feeder_settings_loading()) {
+      /* Report zero current separately from a driver UART failure. */
+      uint8_t const current = ui.controller->stepper[SERVO_FEEDER].current;
+      if (current < FEEDER_CURRENT_HARDWARE_MIN || current > FEEDER_CURRENT_MAX) {
+        stop_servo(SERVO_RETRY_CURRENT);
+      } else if (tmc2209_configure(STEPPER_Y, current, false)) {
+        servo_state = SERVO_CONFIGURING;
+      } else {
+        stop_servo(SERVO_RETRY_DRIVER);
+      }
+    }
+    return;
+  }
+
+  /* A successful setup consumes the current sample. Demand a new sample
+   * before generating STEP so motion cannot start from pre-setup feedback.
+   */
+  if (servo_state == SERVO_CONFIGURING) {
+    if (result == TMC2209_CONFIGURED) {
+      servo_state = SERVO_READY;
+      servo_sequence = feedback->sample.sequence;
+      servo_rate = 0;
+    } else if (result != TMC2209_PENDING) {
+      /* Verification failed or the transaction ended without confirmation. */
+      stop_servo(SERVO_RETRY_DRIVER);
+    }
+    return;
+  }
+
+  /* An unchanged sample cannot renew the timer deadline. Report an
+   * expired stream as idle if Timer 0 released it since the last poll.
+   */
+  bool const running = stepper_sensor_running(STEPPER_Y);
+  if (servo_sequence == sequence) {
+    if (!running) {
+      feeder_proportional_set_applied(SERVO_FEEDER, 0);
+    }
+    return;
+  }
+
+  /* Enforce the travel guards independently of the setpoint, and retain
+   * the previous average feed speed cap with the continuous executor.
+   */
+  int16_t rate = feedback->requested_pps;
+  if ((rate > 0 && counts >= SERVO_FEED_GUARD_COUNTS) ||
+      (rate < 0 && counts <= SERVO_RETRACTED_COUNTS)) {
+    rate = 0;
+  } else if (rate > SERVO_MAX_FEED_PPS) {
+    rate = SERVO_MAX_FEED_PPS;
+  }
+
+  /* Zero releases the driver. On reversal, leave the conversion pending
+   * until the next poll so STEP is idle before changing electrical DIR.
+   */
+  if (running && (rate == 0 || (rate < 0) != (servo_rate < 0))) {
+    stepper_stop();
+    feeder_proportional_set_applied(SERVO_FEEDER, 0);
+    if (rate != 0) {
+      return;
+    }
+  }
+  servo_sequence = sequence;
+  if (rate == 0) {
+    feeder_proportional_set_applied(SERVO_FEEDER, 0);
+    return;
+  }
+
+  /* Refresh rate and absolute expiry together. Same-direction updates
+   * preserve Timer 0 phase and ENABLE across Hall conversions.
+   */
+  bool const dir_high = rate > 0 ? BOARD_FEEDER_2_DIR_FEED_HIGH : BOARD_FEEDER_2_DIR_RETRACT_HIGH;
+  uint16_t const magnitude = rate < 0 ? -rate : rate;
+  uint32_t const deadline_ms = feedback->sample.acquired_ms + FEEDER_P_MAX_AGE_MS;
+  if (stepper_sensor_set_rate(STEPPER_Y, dir_high, magnitude, deadline_ms)) {
+    servo_rate = rate;
+    feeder_proportional_set_applied(SERVO_FEEDER, rate);
+  } else {
+    stop_servo(SERVO_RETRY_TIMER);
+  }
+}
+
 /* Advance configuration and load reads without blocking panel input. A
  * verified setup is required before either motor screen can energize a socket.
  */
@@ -119,6 +328,13 @@ static void service_motor_driver(void) {
   /* Drain boot setup as well as requests made from either motor screen. */
   uint16_t load;
   tmc2209_result_t const result = tmc2209_service(&load);
+  /* Give the Sensor screen exclusive access to its driver result. Bench
+   * setup remains on the existing path and never starts a Sensor stream.
+   */
+  if (servo_screen()) {
+    service_servo(result);
+    return;
+  }
   if (result == TMC2209_PENDING) {
     return;
   }
@@ -224,6 +440,12 @@ void feeder_panel_input(void) {
     if (click) {
       status_message_dismiss(now_ms);
       page = PANEL_TITLE_PAGE;
+      /* A modal must not intercept the click that exits powered feedback. */
+      if (servo_screen()) {
+        feeder_panel_stop_servo();
+        (void)feeder_ui_press(&ui);
+        servo_state = SERVO_IDLE;
+      }
       /* Keep a stop available on the first press even when storage
        * feedback appeared during a bench move or pending motor setup.
        */
@@ -263,8 +485,14 @@ void feeder_panel_input(void) {
    * clicks during load or initialization so an edit does not race with
    * restored settings.
    */
-  if (click && (!feeder_settings_loading() || ui.screen == FEEDER_UI_STALL_TEST)) {
-    /* A click must always be able to leave an active stall test. */
+  if (click && (!feeder_settings_loading() || ui.screen == FEEDER_UI_STALL_TEST || servo_screen())) {
+    /* Release Sensor motion before applying the Back action, including
+     * when storage is busy. A later entry starts a fresh visit.
+     */
+    if (servo_screen()) {
+      feeder_panel_stop_servo();
+      servo_state = SERVO_IDLE;
+    }
     feeder_ui_action_t const action = feeder_ui_press(&ui);
     switch (action) {
       case FEEDER_UI_SAVE:
@@ -343,12 +571,24 @@ static char *sensor_value(char *out, const char *label, int16_t value) {
 
 static const char *sensor_line(uint8_t row, char *line) {
   static const char statuses[][FEEDER_HOME_COLUMNS + 1u] = {
-      [FEEDER_P_VALID] = "P shadow: OK",
-      [FEEDER_P_WAITING] = "P shadow: waiting",
-      [FEEDER_P_ADC_ERROR] = "P shadow: ADC error",
-      [FEEDER_P_STALE] = "P shadow: stale",
-      [FEEDER_P_BOARD_FAULT] = "P shadow: board fault",
+      [FEEDER_P_VALID] = "P: OK",
+      [FEEDER_P_WAITING] = "P: waiting",
+      [FEEDER_P_ADC_ERROR] = "P: ADC error",
+      [FEEDER_P_STALE] = "P: stale",
+      [FEEDER_P_BOARD_FAULT] = "P: board fault",
   };
+  static const char servo_status[][FEEDER_HOME_COLUMNS + 1u] = {
+      [SERVO_IDLE] = "Servo: waits for ADC",
+      [SERVO_CONFIGURING] = "Servo: driver setup",
+      [SERVO_READY] = "Servo: ready",
+      [SERVO_STOP_MANUAL] = "Stop: requested",
+      [SERVO_RETRY_FEEDBACK] = "Retry: feedback",
+      [SERVO_RETRY_CURRENT] = "Wait: motor current",
+      [SERVO_RETRY_DRIVER] = "Retry: driver UART",
+      [SERVO_RETRY_TIMER] = "Retry: timer refused",
+  };
+  static const char stop_low[] = "Pause: ADC low ";
+  static const char pause_high[] = "Pause: ADC high ";
   static const char adc[] = "ADC ";
   static const char error[] = " Err ";
   static const char target[] = "SP ";
@@ -371,13 +611,24 @@ static const char *sensor_line(uint8_t row, char *line) {
       (void)sensor_value(sensor_value(line, target, FEEDER_P_SETPOINT_COUNTS),
                          gain, FEEDER_P_GAIN);
       break;
-    case PANEL_SENSOR_UNUSED_GAINS:
+    case PANEL_SENSOR_SERVO:
+      /* Keep the zero gains visible on read-only feeders. Feeder 2 shows
+       * why its output is idle or whether local control is ready.
+       */
+      if (servo_screen()) {
+        /* Show the triggering count even if the live sensor value changed. */
+        if (servo_state == SERVO_RETRY_LOW || servo_state == SERVO_RETRY_HIGH) {
+          (void)sensor_value(line, servo_state == SERVO_RETRY_HIGH ? pause_high : stop_low, servo_stop_counts);
+          return line;
+        }
+        return servo_status[servo_state];
+      }
       (void)sensor_value(sensor_value(line, integral, FEEDER_P_UNUSED_GAIN),
                          derivative, FEEDER_P_UNUSED_GAIN);
       break;
     case PANEL_SENSOR_RATE:
       (void)sensor_value(sensor_value(line, requested, sensor_frame.requested_pps),
-                         applied, FEEDER_P_APPLIED_PPS);
+                         applied, sensor_frame.applied_pps);
       break;
     default:
       break;

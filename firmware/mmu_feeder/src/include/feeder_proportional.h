@@ -1,5 +1,5 @@
-/* The proportional service turns fresh ADS1015 Hall readings into shadow
- * STEP rates. The panel and USB protocol read its foreground-owned state.
+/* The proportional service turns fresh ADS1015 Hall readings into requested
+ * STEP rates. The panel publishes the rate of any active local STEP stream. The panel and USB protocol read its foreground-owned state.
  */
 #ifndef FEEDER_PROPORTIONAL_H
 #define FEEDER_PROPORTIONAL_H
@@ -13,10 +13,9 @@ enum {
   FEEDER_P_SETPOINT_COUNTS = 800, /* Initial target in signed ADC counts. */
   FEEDER_P_GAIN_SCALE = 100, /* Gain is stored in hundredths of pulses/s per count. */
   FEEDER_P_GAIN = 25, /* Small initial trial gain of 0.25 pulses/s per count. */
-  FEEDER_P_LIMIT_PPS = 100, /* Symmetric shadow command limit for initial trials. */
-  FEEDER_P_MAX_AGE_MS = 250, /* Shadow cutoff above the measured 169 ms scan interval. */
+  FEEDER_P_LIMIT_PPS = 100, /* Symmetric command limit for initial trials. */
+  FEEDER_P_MAX_AGE_MS = 250, /* Feedback cutoff above the measured 169 ms scan interval. */
   FEEDER_P_UNUSED_GAIN = 0, /* Ki and Kd are zero in the proportional stage. */
-  FEEDER_P_APPLIED_PPS = 0, /* Shadow calculation has no motor backend. */
 };
 
 typedef enum {
@@ -30,7 +29,8 @@ typedef enum {
 typedef struct {
   ads1015_sample_t sample; /* Latest successful result and age at the control pass, even on fault. */
   int16_t error_counts; /* Setpoint minus reading, or zero while feedback is invalid. */
-  int16_t requested_pps; /* Signed, limited shadow request, or zero while invalid. */
+  int16_t requested_pps; /* Signed, limited P request, or zero while invalid. */
+  int16_t applied_pps; /* Signed Timer 0 stream rate, or zero while idle. */
   feeder_p_fault_t fault; /* Validity decision associated with these values. */
 } feeder_p_snapshot_t;
 
@@ -38,6 +38,11 @@ typedef struct {
  * conversion so stale data and faults can clear the request independently.
  */
 void feeder_proportional_service(void);
+
+/* Publish the local executor's rate or zero after release, in STEP pulses/s.
+ * The caller supplies a zero-based feeder index below FEEDER_CHANNEL_COUNT.
+ */
+void feeder_proportional_set_applied(uint8_t index, int16_t rate);
 
 /* The caller supplies a zero-based feeder index below FEEDER_CHANNEL_COUNT.
  * The returned storage belongs to the controller and changes on its next pass.

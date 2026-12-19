@@ -30,7 +30,7 @@ enum {
   ASCII_COMMAND = 'C', /* Host command record. */
   ASCII_VERSION = '1', /* Version digit shared by all records. */
   OP_STATUS = 'Q', /* Query timing status without changing session state. */
-  OP_MONITOR = 'M', /* Subscribe to all five shadow controller snapshots. */
+  OP_MONITOR = 'M', /* Subscribe to all five proportional controller snapshots. */
   OP_ARM = 'A', /* Start a fresh dry-run session. */
   OP_RATE = 'R', /* Apply a signed rate to the dry-run backend. */
   OP_STOP = 'S', /* Clear requested rate and release dry-run authority. */
@@ -95,6 +95,7 @@ static struct {
   bool sent; /* At least one record for this feeder entered the USB mailbox. */
   uint32_t sequence; /* Successful conversion counter last queued. */
   feeder_p_fault_t fault; /* Feedback fault last queued. */
+  int16_t applied_pps; /* Signed local STEP rate last queued, or zero while idle. */
 } monitor_sent[FEEDER_CHANNEL_COUNT];
 
 static const char hexadecimal[] = "0123456789abcdef";
@@ -392,7 +393,8 @@ static void service_monitor(void) {
     uint8_t const index = (monitor_next + offset) % FEEDER_CHANNEL_COUNT;
     const feeder_p_snapshot_t *const state = feeder_proportional_snapshot(index);
     if (monitor_sent[index].sent && monitor_sent[index].sequence == state->sample.sequence &&
-        monitor_sent[index].fault == state->fault) {
+        monitor_sent[index].fault == state->fault &&
+        monitor_sent[index].applied_pps == state->applied_pps) {
       continue;
     }
 
@@ -409,13 +411,14 @@ static void service_monitor(void) {
     append_hex(&record, (uint16_t)state->error_counts, HEX_HALF);
     append_hex(&record, FEEDER_P_GAIN, HEX_HALF);
     append_hex(&record, (uint16_t)state->requested_pps, HEX_HALF);
-    append_hex(&record, FEEDER_P_APPLIED_PPS, HEX_HALF);
+    append_hex(&record, (uint16_t)state->applied_pps, HEX_HALF);
     append_hex(&record, state->fault, HEX_FLAG);
     record.bytes[record.length++] = ASCII_LF;
     if (usb_cdc_transmit(epoch, record.bytes, record.length)) {
       monitor_sent[index].sent = true;
       monitor_sent[index].sequence = state->sample.sequence;
       monitor_sent[index].fault = state->fault;
+      monitor_sent[index].applied_pps = state->applied_pps;
       monitor_next = (index + 1u) % FEEDER_CHANNEL_COUNT;
     }
     return;

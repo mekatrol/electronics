@@ -130,9 +130,25 @@ static void test_proportional_monitor(void) {
   pass(NULL);
   assert(outgoing[0] == '\0');
 
+  /* A motor start or release on the same conversion is still observable.
+   * Use a negative rate to verify it keeps its signed wire encoding.
+   */
+  feeder_proportional_set_applied(1u, -50);
+  pass(NULL);
+  assert(strcmp(outgoing,
+                "F1 2 00000003 00000064 00000000 03e8 0320 ff38 0019 ffce ffce 0\n") == 0);
+  feeder_proportional_set_applied(1u, 0);
+  pass(NULL);
+  assert(strcmp(outgoing,
+                "F1 2 00000003 00000064 00000000 03e8 0320 ff38 0019 ffce 0000 0\n") == 0);
+
   /* Aging without a conversion produces a fault event and clears the
    * request. Board faults take precedence over an ADC transaction failure. */
   tick = acquisition + FEEDER_P_MAX_AGE_MS + 1u;
+  /* The round-robin publisher starts after the last emitted feeder. */
+  for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT - 2u; ++index) {
+    pass(NULL);
+  }
   pass(NULL);
   assert(strcmp(outgoing,
                 "F1 1 00000003 00000064 000000fb 01f4 0320 0000 0019 0000 0000 3\n") == 0);

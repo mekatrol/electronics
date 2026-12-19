@@ -64,8 +64,8 @@ backpressure checks in [Bench Tests](BENCH_TESTS.md#native-usb-cdc).
 ## Live feeder feedback
 
 Open **Feeder 1–5 → Sensor** on the Mini 12864 to see feedback health, raw
-Hall counts, position error, setpoint, proportional gain, integral and
-derivative gains, and requested and applied STEP rates. `Kp x100 25` means
+Hall counts, position error, setpoint, gains, and requested and applied
+STEP rates. Feeder 2 shows local servo status in place of Ki and Kd. `Kp x100 25` means
 0.25 STEP pulses/s per ADC count. `Req` and `Out` are in STEP pulses/s.
 The setpoint and gains are firmware constants. Press the encoder to return.
 
@@ -76,9 +76,33 @@ A sample older than 250 ms clears the request even if no new result
 arrives. The cutoff gives margin over the 169 ms Feeder 2 scan interval
 observed on Linux. Ki and Kd are zero in this stage.
 
-The P controller runs in shadow mode, with an applied rate of zero.
-Powered P trials depend on the supervised signed-rate stepper backend and
-verified driver setup, motor direction and shuttle travel.
+Open **Feeder 2 → Sensor** to start local Hall feedback automatically once
+the TMC2209 verifies the saved current. Press the encoder to exit and
+release the driver. UART0 `!` also stops the current visit. Other feeder
+Sensor screens show diagnostics only.
+
+Feeder 2 retracts with DIR low and feeds with DIR high. The reported endpoints
+are 578 counts fully retracted and 1061 fully fed. The setpoint remains 800.
+Firmware blocks new feed pulses at 950 counts to leave margin below the
+1000-count ceiling. Feedback loss and readings outside 578–999 release
+the driver immediately. The servo retries automatically after two fresh
+in-range readings, verifies driver current again, and waits for another
+fresh reading before issuing STEP. Driver UART or timer failures use a
+500 ms retry delay. Zero saved current keeps the motor off until the
+current setting is valid.
+
+Timer 0 maintains a continuous STEP stream between fresh Hall conversions.
+A same-direction rate update preserves pulse phase and keeps the driver
+enabled. Feeding is capped at 47 pulses/s and retracting at 100 pulses/s.
+A zero request releases the driver. A reversal stops STEP before changing
+DIR. The timer independently releases ENABLE when the last sample reaches
+250 ms of age. The LCD shows the retry reason and the triggering count for
+an out-of-range reading. `Out` reports the signed stream rate and zero while
+idle.
+
+The Hall reading can drop again if the magnet travels beyond the sensor.
+Check peak travel on the fixture before relying on the software margin.
+[Feeder 2 servo bench procedure](BENCH_TESTS.md#feeder-2-sensor-servo).
 
 From a terminal, run the same live monitor with pySerial. Press Ctrl+C to
 stop, or pass `--seconds` for a timed run.
@@ -90,7 +114,7 @@ python tools/usb_connectivity.py --port COM5 --proportional
 
 USB sends feedback in the foreground with command acknowledgments taking
 priority. The stream includes sample sequence, acquisition tick and age so
-the host can identify skipped conversions and timing gaps. Fault changes
+the host can identify skipped conversions and timing gaps. Fault or applied-rate changes
 can produce another row for the same sample. If the host stops reading,
 the firmware keeps the latest snapshot for each feeder and continues
 running P. See the [F1 wire format](docs/feeder-2-control-plan.md#proportional-feedback-wire-format)
@@ -118,7 +142,6 @@ dry-run rate of −100 STEP pulses/s. The physical STEP rate for these USB
 commands is zero. The terminal reports rate latency and missed host slots
 for this bench mode. The LCD still has its existing bench jog controls.
 
-Future onboard controllers will use the Hall sensor directly on the SKR.
 USB remains available for diagnostics and defined remote commands. UART0
 retains its existing diagnostics. See the
 [control plan](docs/feeder-2-control-plan.md#version-1-wire-format) and

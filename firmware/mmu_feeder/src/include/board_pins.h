@@ -14,6 +14,14 @@
  */
 #define LPC_PIN(port, bit) (((port) * 32u) + (bit))
 
+/* The Feeder 2 bench test confirmed that on the Y socket DIR low retracts
+ * and DIR high feeds, increasing Hall counts over the measured useful travel.
+ */
+enum {
+  BOARD_FEEDER_2_DIR_RETRACT_HIGH = 0, /* Drive DIR low to retract. */
+  BOARD_FEEDER_2_DIR_FEED_HIGH = 1, /* Drive DIR high to feed. */
+};
+
 /* Native USB full-speed differential pair and pull-up control.
  * TODO: verify P2.9 connection and pull-up behavior on the fitted board.
  */

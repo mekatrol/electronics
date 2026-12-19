@@ -93,10 +93,51 @@ revision, USB port, ADC wiring, LCD activity and SD activity. Use the
 [host P monitor](README.md#live-feeder-feedback) while viewing each
 feeder's Sensor screen. Move the connected shuttles by hand and compare
 LCD and console counts, error sign, requested rate and the ±100 STEP pulses/s
-limit. Check that applied rate stays zero. Record conversion intervals,
+limit. On read-only feeders, check that applied rate stays zero. Record conversion intervals,
 fault codes, and how quickly the requested rate clears after loss of
 sensor feedback. Pause host reads and reconnect USB during a run. Compare
 the resumed snapshots with the live LCD and record any sequence gaps.
+
+## Feeder 2 Sensor servo
+
+The project owner tested Feeder 2 and reported that Y DIR low retracts and
+DIR high feeds. The Hall ADC read 578 counts fully retracted and 1061 counts
+fully fed. Feeding farther makes the reading fall again as the magnet
+moves beyond the sensor. Motor current, travel per STEP pulse and coast
+distance were unrecorded.
+
+In a subsequent Sensor-screen trial, the owner reported `Stop: ADC high
+1046` while the live reading had returned to 585. The shuttle did not
+visibly reach the high end of travel. The number of outlying conversions,
+their timing relative to STEP or ENABLE and the cause were unverified.
+With motor power off and the shuttle held near 585, use the USB P monitor
+to check whether Feeder 2 reports another excursion while the panel is
+outside Sensor. Record the feeder number, sequence and count immediately
+before and after any excursion.
+
+TODO: verify the firmware limits on hardware. Start with the
+[stepper signal and motion checks](#stepper-signal-and-motion-checks) for Y.
+
+1. With the motor disconnected, scope signals in **Feeder 2 → Sensor** while
+   varying the Hall reading. At 578, check that feeding is allowed with DIR
+   high. Between 800 and 950, check that a retract command uses DIR low.
+   Check with a simulated positive request that feeding is inhibited at 950.
+   At 1000, check that ENABLE releases and the panel shows the triggering
+   count. Return the input to 585 and check two fresh in-range conversions,
+   verified driver configuration and another fresh conversion precede the
+   next pulse. Repeat below 578 and check that another bad sample interrupts
+   recovery.
+2. Check automatic recovery after ADC disconnect and driver UART failure.
+   Verify the driver stays released until the fault clears, including the
+   retry delay for a driver failure. Sustain an in-range error while
+   scoping STEP and ENABLE. Verify regular pulses and continuous ENABLE
+   across Hall samples and beyond 200 pulses. Check zero request, reversal,
+   250 ms sample expiry, UART0 `!`, exit, and reset. Other Sensor screens
+   should remain read-only.
+3. After the signal checks pass, connect only the Y motor. Measure the peak
+   count, physical travel per feed pulse and coast after driver release.
+   Use the measurements to qualify the 50-count margin below the ceiling
+   and the continuous feed rate before relying on either.
 
 ## Programming attempt
 

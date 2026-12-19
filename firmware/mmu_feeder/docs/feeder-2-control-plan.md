@@ -5,9 +5,10 @@ consumes each fresh Hall sample and requests a signed STEP rate from the
 supervised stepper backend. Implement proportional control (P) first,
 proportional–integral–derivative control (PID) second, and a linear–quadratic
 regulator (LQR) third. Use the same fixture, sensing and motion limits for
-each stage. The reported shuttle rest position is 595 counts, with about
-1000 counts at maximum compression. Start with an 800-count setpoint and
-verify usable travel, noise and response on the bench.
+each stage. The reported Feeder 2 endpoints are 578 counts fully retracted and 1061
+fully fed. The reading drops if the magnet moves beyond the sensor. Start
+with an 800-count setpoint and verify usable travel, noise and response
+on the bench.
 
 Keep native USB CDC ACM as the virtual serial port for telemetry,
 diagnostics, and execution of defined firmware commands. Retain UART0 for
@@ -185,7 +186,7 @@ space becomes available.
 - Record the P baseline and pass the motion and sensor fault bench checks
   before enabling PID.
 
-The current build implements shadow P for all five feeders. Immediately
+The current build calculates P for all five feeders. Immediately
 after servicing the ADS1015, the firmware checks the latest conversion
 sequence for each channel. On a fresh valid result it computes
 `error = 800 - counts` and `request = clamp(trunc(error × 25 / 100), -100, 100)`.
@@ -193,14 +194,34 @@ Requests are signed STEP pulses/s, with positive meaning the trial
 controller wants counts to increase. TODO: verify on hardware the physical
 direction for each feeder. An ADC error, board fault or age above 250 ms
 clears the request and error. The existing T1 dry-run command protocol
-retains its 100 ms sample-reference limit. The shadow P cutoff allows for
+retains its 100 ms sample-reference limit. The P cutoff allows for
 the measured 169 ms round-robin conversion interval and still needs to be
 qualified under load before powered control.
 
 The LCD updates each feeder's Sensor view from a snapshot captured at the
 start of its refresh. The same controller state feeds background USB
-reporting. P currently has no motion authority. Stage 3 and sign and
-travel verification are prerequisites for an applied STEP rate.
+reporting. Feeder 2 has a local bench executor scoped to its Sensor view.
+It automatically verifies the saved TMC2209 current on entry with valid
+feedback. The measured Y socket polarity is DIR high to feed and DIR low
+to retract.
+See the [Feeder 2 servo procedure](../BENCH_TESTS.md#feeder-2-sensor-servo).
+
+Timer 0 accumulates the requested rate once per millisecond to produce a
+continuous STEP stream. Each fresh conversion refreshes the signed rate
+and sample expiry. A same-direction update leaves pulse phase and ENABLE
+intact, including at low rates. Feeding is capped at 47 pulses/s, the
+previous eight-pulse-per-169-ms average rounded down, and retracting at
+100 pulses/s. Zero releases the driver, and reversal stops STEP before
+changing DIR. Feed is inhibited at 950 counts to leave margin below the
+1000-count ceiling.
+
+The timer releases ENABLE at 250 ms of sample age even if foreground
+polling stalls. Feedback outside 578–999 or loss of feedback releases
+ENABLE and pauses the servo. Two fresh in-range readings, verified driver
+configuration and another fresh reading authorize restart. Driver or
+timer failures add a 500 ms retry delay. UART0 stop and Sensor exit end the
+current visit. TODO: verify on hardware peak travel between samples and
+after release. Stage 3 covers remotely supervised signed-rate motion.
 
 ### Proportional feedback wire format
 
@@ -208,7 +229,7 @@ Send `C1 00000000 00000001 00000000 M 0000` followed by LF to subscribe.
 `M` is read-only and requires a zero rate. The normal A1 acknowledgment
 echoes its supplied session and command sequence. A subscription begins
 with one snapshot per feeder, then publishes new sample sequences and
-fault transitions. F1 replaces automatic T1 records for that stream.
+fault and applied-rate transitions. F1 replaces automatic T1 records for that stream.
 Explicit status and dry-run state changes can still produce T1 records.
 A USB stream reset clears the subscription.
 
@@ -221,8 +242,8 @@ four digits. Age is in milliseconds at the most recent control pass and
 is `ffffffff` before an acquisition. The fault codes have the same values
 as T1, with stale defined by the P cutoff. Invalid feedback preserves the
 last counts, clears error and request, and sets a nonzero fault code.
-Ki and Kd are zero throughout this stage. Applied rate is zero because the
-controller is in shadow mode. A rate limit is observable when the
+Ki and Kd are zero throughout this stage. Applied rate reports the signed
+Feeder 2 stream rate while Timer 0 owns it, and zero while idle. A rate limit is observable when the
 unclamped proportional calculation exceeds the documented ±100 pulses/s
 bound. Under USB backpressure, pending feedback is rebuilt from the latest
 snapshot. Per-feeder sequence gaps show superseded conversions.

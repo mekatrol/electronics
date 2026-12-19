@@ -12,4 +12,7 @@ void feeder_panel_initialize(feeder_controller_t *controller);
 void feeder_panel_input(void);
 void feeder_panel_display(void);
 
+/* Cancel local feedback and inhibit it until the current Sensor visit ends. */
+void feeder_panel_stop_servo(void);
+
 #endif

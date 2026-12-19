@@ -1,9 +1,8 @@
 /* The onboard proportional (P) stage uses Hall counts from the ADS1015,
  * an external analog-to-digital converter scanned in feeder order. It
- * calculates a signed STEP pulse rate in shadow mode. STEP pulses advance
- * a driver and DIR selects direction. This service owns neither signal nor
- * ENABLE, which would energize the motor. TODO: verify on hardware which
- * motor direction increases counts before connecting a motion backend.
+ * calculates a signed STEP rate for the panel's local feedback executor.
+ * STEP pulses advance a driver, and DIR selects direction. The panel owns
+ * motion authority and publishes the applied rate for display and USB.
  */
 #include "feeder_proportional.h"
 
@@ -40,6 +39,7 @@ void feeder_proportional_service(void) {
     if (state->fault != FEEDER_P_VALID) {
       state->error_counts = 0;
       state->requested_pps = 0;
+      state->applied_pps = 0;
       continue;
     }
 
@@ -66,4 +66,9 @@ void feeder_proportional_service(void) {
 const feeder_p_snapshot_t *feeder_proportional_snapshot(uint8_t index) {
   /* Consumers run in the same cooperative foreground as the writer. */
   return &channels[index];
+}
+
+void feeder_proportional_set_applied(uint8_t index, int16_t rate) {
+  /* Store the panel's reported rate only while feedback remains valid. */
+  channels[index].applied_pps = channels[index].fault == FEEDER_P_VALID ? rate : 0;
 }
