@@ -13,6 +13,9 @@ interaction, and USB CDC remain unimplemented. See
 [BENCH_TESTS.md](BENCH_TESTS.md) for reported observations and outstanding
 verification.
 
+The [Feeder 2 host control plan](docs/feeder-2-control-plan.md) covers USB CDC
+bring-up, Hall sensor streaming, supervised motion and controller experiments.
+
 ## SKR 1.4 Turbo
 
 - LPC1769 with an Arm Cortex-M3 core and 512 KiB of internal flash.
