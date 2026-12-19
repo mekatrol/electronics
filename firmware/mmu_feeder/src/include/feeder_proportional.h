@@ -1,6 +1,7 @@
-/* The proportional service turns fresh ADS1015 Hall readings into requested
- * STEP rates. The panel publishes the rate of any active local STEP stream. The panel and USB protocol read its
- * foreground-owned state.
+/* The proportional service converts fresh magnetic Hall sensor readings from
+ * the ADS1015 analog-to-digital converter into stepper pulse rates. The panel
+ * publishes the active local STEP rate. The panel and USB diagnostics read
+ * the controller's foreground-owned state.
  */
 #ifndef FEEDER_PROPORTIONAL_H
 #define FEEDER_PROPORTIONAL_H
@@ -16,6 +17,7 @@ enum {
   FEEDER_P_GAIN = 25,                  /* Small initial trial gain of 0.25 pulses/s per count. */
   FEEDER_P_LIMIT_PPS = 100,            /* Symmetric baseline P request limit. */
   FEEDER_P_FEEDER_2 = 1,               /* Zero-based Feeder 2, the only powered P channel. */
+  FEEDER_P_FEEDER_2_DEADBAND_COUNTS = 20, /* Half-width in Hall counts, with zero restoring the original response. */
   FEEDER_P_FAST_FEED_LIMIT_PPS = 2000, /* Symmetric request limit for Feeder 2 trials. */
   FEEDER_P_FEEDER_2_BASE_CAP_PPS = FEEDER_P_FAST_FEED_LIMIT_PPS, /* Entry and recovery cap for both directions in pulses/s. */
   FEEDER_P_FEED_CAP_INACTIVE = 0,      /* Restore shadow gain while the Sensor servo is inactive. */
@@ -34,7 +36,7 @@ typedef enum {
 
 typedef struct {
   ads1015_sample_t sample; /* Latest successful result and age at the control pass, even on fault. */
-  int16_t error_counts;    /* Setpoint minus reading, or zero while feedback is invalid. */
+  int16_t error_counts;    /* Raw setpoint minus reading before deadband, or zero while invalid. */
   uint16_t gain;           /* Kp in hundredths used for this sample. */
   int16_t requested_pps;   /* Signed, limited P request, or zero while invalid. */
   int16_t applied_pps;     /* Signed Timer 0 stream rate, or zero while idle. */
@@ -46,7 +48,8 @@ typedef struct {
  */
 void feeder_proportional_service(void);
 
-/* Set Feeder 2's bidirectional trial gain for the next fresh conversion.
+/* Set Feeder 2's bidirectional trial gain and select the local deadband
+ * for the next fresh conversion.
  * The panel owns the cap and enforces it independently of this gain.
  * Pass FEEDER_P_FEED_CAP_INACTIVE after releasing the servo. */
 void feeder_proportional_set_feed_cap(uint16_t cap_pps);

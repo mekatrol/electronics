@@ -232,12 +232,25 @@ sample sequence gaps before interpreting peaks or settling.
 | Working P setting | Load and initial count unrecorded | 2,000 configured cap; Req, Out and scoped rate pending | Pending | Pending | Owner reported very good response; quantitative results pending | Pending |
 
 Use the recorded results to decide whether to stay with P. A persistent
-offset outside sensor noise and the ±3-count zero-rate band with actuator
+offset outside sensor noise and the configured zero-rate band with actuator
 headroom is evidence to investigate integral action. Repeatable overshoot
 or oscillation is evidence to investigate derivative action after checking
 coast, sample timing and lower Kp. A measured difference between Req and
 Out on the feed plateau identifies saturation. Keep Ki and Kd at zero for
 these trials.
+
+### Feeder 2 midpoint deadband qualification
+
+Hardware measurements are pending. Compare builds with
+`FEEDER_P_FEEDER_2_DEADBAND_COUNTS` set to 20 and zero. Keep Kp, cap,
+driver settings and each light or full spool setup fixed across the two
+runs. Move filament externally through both edges in both directions.
+With the 20-count setting, check that fresh readings of 780, 800 and
+820 request zero and release ENABLE. Verify feed at 779 and retract at
+821 at the working gain of 9.31, where each requests 9 pulses/s. Log raw
+error and Req over USB and correlate Out with scoped STEP and ENABLE.
+Record noise, repeated edge crossings, release drift, peak error and
+settling alongside the spool load and firmware setting.
 
 ## Programming attempt
 

@@ -94,9 +94,16 @@ if the magnet passes the sensor.
 
 | Fresh Hall reading | Servo correction toward 800 | Y DIR | Example request at the 2,000 pulses/s cap |
 | --- | --- | --- | --- |
-| Below 800, toward the nominal 578-count retract end | Feed | High | +2,000 pulses/s at 585 |
-| 800 | Release the driver | STEP idle | 0 |
-| Above 800, toward the reported 1061-count feed end | Retract | Low | −2,000 pulses/s at 1015 |
+| Below 780, toward the nominal 578-count retract end | Feed | High | +1,815 pulses/s at 585 |
+| 780 through 820, inclusive | Release the driver | STEP idle | 0 |
+| Above 820, toward the reported 1061-count feed end | Retract | Low | −1,815 pulses/s at 1015 |
+
+The local Feeder 2 P loop uses the signed distance beyond the nearest
+deadband edge and reports raw error from 800 on the LCD and USB. To
+compare with the original P response, set
+`FEEDER_P_FEEDER_2_DEADBAND_COUNTS` to zero in
+[src/include/feeder_proportional.h](src/include/feeder_proportional.h)
+and run `make clean all` before flashing the comparison build.
 
 A valid reading below 578 can still command feed. At or below 578 the
 retract guard inhibits retract. At or above 950 the feed guard inhibits

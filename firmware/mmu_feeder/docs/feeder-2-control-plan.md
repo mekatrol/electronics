@@ -235,19 +235,20 @@ A pause or exit clears the live trial setting.
 At baseline, a reading of 585 is a 215-count error. With Kp = 0.25 that
 requests 53 pulses/s, of which the cap applies 47. The gain in hundredths is
 `max(25, ceil(cap × 100 / 215))`. For example, a
-2,000 pulses/s cap gives Kp = 9.31 and a 2,000 pulses/s request at 585.
+2,000 pulses/s cap gives Kp = 9.31 and a 2,000 pulses/s request at 585
+with a zero-width deadband. The default 20-count half-width gives
+1,815 pulses/s at the same reading.
 The faster P request is independently bounded at ±2,000 and output is
 limited to the selected cap in both directions. Equal Hall errors on
 opposite sides of 800 produce equal speed requests with opposite signs.
-The baseline zero-rate band is ±3 counts. Higher gain narrows that band
-on both sides, so compare loaded settling and peak travel as well as the
-initial speed.
+At zero configured width, truncation at baseline gain gives a ±3-count
+zero-rate band. At higher gain the rounding effect shrinks.
 
 Zero releases the driver, and reversal stops STEP before changing DIR.
 The loop follows the 800-count midpoint as external systems feed or
 retract filament. Feed is independently inhibited at 950 counts.
 High valid readings, including 1000 and above, call for retract toward
-the target. The P request reaches zero at the target.
+the target. The P request reaches zero throughout the configured deadband.
 Peak travel after the last feed command still needs to be measured,
 and the fixture must keep Hall feedback on the rising response branch.
 
@@ -285,7 +286,9 @@ last counts, clears error and request, and sets a nonzero fault code.
 Ki and Kd are zero throughout this stage. Applied rate reports the signed
 Feeder 2 stream rate while Timer 0 owns it, and zero while idle. Kp records
 the bidirectional gain used for the sample. The unclamped request can be
-reconstructed from that gain and error. Compare it to Req for the P limit
+reconstructed from that gain and error, subtracting the half-width from the magnitude
+of the raw error down to a minimum of zero during local Feeder 2 control.
+Compare it to Req for the P limit
 and compare Req to Out during active motion for the selected rate cap. Under USB backpressure, pending feedback is rebuilt from the latest
 snapshot. Per-feeder sequence gaps show superseded conversions.
 
@@ -310,16 +313,17 @@ snapshot. Per-feeder sequence gaps show superseded conversions.
    subsequent feeder bring-up after verifying each channel's sensor
    mapping and direction.
 
-### Planned midpoint deadband
+### Midpoint deadband
 
-Add a configurable, symmetric deadband to the local Feeder 2 P loop.
+The local Feeder 2 P loop implements a configurable, symmetric deadband.
 The default half-width is **20 Hall ADC counts**. With the 800-count
 setpoint, valid readings from **780 through 820**, inclusive, request
 zero STEP pulses/s and release the driver through the existing zero-rate
 path. External filament movement can then move the shuttle through the
 band, with active correction resuming on the first valid conversion
-outside it. Allow a half-width of zero for comparison with the current
-P response.
+outside it. Set `FEEDER_P_FEEDER_2_DEADBAND_COUNTS` in
+[src/include/feeder_proportional.h](../src/include/feeder_proportional.h)
+to zero and rebuild to reproduce the original P response.
 
 For a smooth transition at the band edges, use the signed error beyond
 the deadband as the P input. Below 780, feed according to the difference
@@ -330,7 +334,9 @@ and manual stops. With the same Kp, subtracting the half-width also lowers
 the request for larger errors. Compare loaded response with the current
 P baseline before changing Kp or the cap.
 
-Check both edges under external filament movement in both directions.
+Host tests cover both edges and the raw diagnostic error. Hardware
+qualification is pending. Check both edges under external filament
+movement in both directions.
 At the default width, verify zero output at 780, 800 and 820, and the
 correct request direction at 779 and 821, subject to integer rate
 rounding. Record Hall noise, STEP and ENABLE activity, repeated boundary

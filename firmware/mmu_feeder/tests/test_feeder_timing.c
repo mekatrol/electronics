@@ -179,6 +179,12 @@ static void test_fast_proportional_servo(void) {
     RETRACT_TEST_COUNTS = 1061, /* Reported high endpoint on the rising Hall branch. */
     BASELINE_REQUEST_PPS = 53, /* 215 counts times 0.25, truncated. */
     FAST_GAIN = 931, /* Rounded-up hundredths needed for 2000 pulses/s at the reference. */
+    BAND = FEEDER_P_FEEDER_2_DEADBAND_COUNTS, /* Configured symmetric half-width in Hall counts. */
+    REFERENCE_SCALED_PPS = ((FEEDER_P_SETPOINT_COUNTS - REFERENCE_COUNTS - BAND) *
+        FAST_GAIN) / FEEDER_P_GAIN_SCALE, /* Unclamped rate for error beyond the band. */
+    REFERENCE_REQUEST_PPS = REFERENCE_SCALED_PPS > FEEDER_P_FAST_FEED_LIMIT_PPS ?
+        FEEDER_P_FAST_FEED_LIMIT_PPS : REFERENCE_SCALED_PPS, /* Zero width reaches the limit. */
+    EDGE_REQUEST_PPS = FAST_GAIN / FEEDER_P_GAIN_SCALE, /* Truncated request one count outside. */
     MATCHED_RETRACT_COUNTS = FEEDER_P_SETPOINT_COUNTS +
         (FEEDER_P_SETPOINT_COUNTS - REFERENCE_COUNTS), /* Same error magnitude with opposite sign. */
   };
@@ -194,21 +200,36 @@ static void test_fast_proportional_servo(void) {
   feeder_proportional_service();
   assert(state->requested_pps == BASELINE_REQUEST_PPS);
 
-  /* A fresh sample can now request the full normal feeder speed. Verify
-   * the reported gain. Then check equal speed at the opposite error and
-   * symmetric saturation at the reported high endpoint. */
+  /* A fresh sample uses the new gain and the distance past the edge.
+   * Matched raw errors give opposite rates. A reading far past the high
+   * edge still hits the symmetric request limit. */
   ++sequence;
   feeder_proportional_service();
-  assert(state->gain == FAST_GAIN && state->requested_pps == FEEDER_P_FAST_FEED_LIMIT_PPS);
+  assert(state->gain == FAST_GAIN && state->requested_pps == REFERENCE_REQUEST_PPS);
   hall_counts[FEEDER_P_FEEDER_2] = MATCHED_RETRACT_COUNTS;
   ++sequence;
   feeder_proportional_service();
-  assert(state->gain == FAST_GAIN && state->requested_pps == -FEEDER_P_FAST_FEED_LIMIT_PPS);
+  assert(state->gain == FAST_GAIN && state->requested_pps == -REFERENCE_REQUEST_PPS);
   hall_counts[FEEDER_P_FEEDER_2] = RETRACT_TEST_COUNTS;
   ++sequence;
   feeder_proportional_service();
   assert(state->fault == FEEDER_P_VALID);
   assert(state->gain == FAST_GAIN && state->requested_pps == -FEEDER_P_FAST_FEED_LIMIT_PPS);
+
+  /* Sweep through the band in conversion order. Zero at the midpoint
+   * and both edges lets the panel release the driver. One count beyond
+   * either edge resumes correction at the smallest nonzero error. */
+  static const int16_t errors[] = {BAND + 1, BAND, 0, -BAND, -BAND - 1};
+  static const int16_t requests[] = {EDGE_REQUEST_PPS, 0, 0, 0, -EDGE_REQUEST_PPS};
+  for (size_t point = 0; point < sizeof errors / sizeof errors[0]; ++point) {
+    /* Publish a fresh conversion and check the command and raw error
+     * separately so the band cannot hide displacement in telemetry. */
+    hall_counts[FEEDER_P_FEEDER_2] = FEEDER_P_SETPOINT_COUNTS - errors[point];
+    ++sequence;
+    feeder_proportional_service();
+    assert(state->error_counts == errors[point]);
+    assert(state->requested_pps == requests[point]);
+  }
 
   /* Releasing the servo restores shadow gain even with a fast entry cap. */
   feeder_proportional_set_feed_cap(FEEDER_P_FEED_CAP_INACTIVE);
