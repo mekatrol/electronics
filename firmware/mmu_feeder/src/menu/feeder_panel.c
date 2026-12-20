@@ -219,12 +219,21 @@ static void set_servo_request(uint8_t index, bool active) {
   }
 }
 
-bool feeder_panel_request_servo(uint8_t index, bool active) {
-  /* Releases remain available during faults. Reject new selections while
-   * the board is faulted; calibration and ADC checks gate physical motion.
+feeder_panel_selection_result_t feeder_panel_request_servo(uint8_t index, bool active) {
+  /* Validate the index before reading the channel or building its mask. */
+  if (index >= FEEDER_CHANNEL_COUNT) {
+    return FEEDER_PANEL_SELECTION_INVALID;
+  }
+
+  /* Releases bypass both gates. Report the feeder's recorded presence
+   * first so the operator knows when this channel still needs loading.
+   * Loaded feeders still require a clear board fault latch to activate.
    */
-  if (index >= FEEDER_CHANNEL_COUNT || (active && hal_fault_latched())) {
-    return false;
+  if (active && ui.controller->filament[index].presence != FEEDER_FILAMENT_LOADED) {
+    return FEEDER_PANEL_SELECTION_UNLOADED;
+  }
+  if (active && hal_fault_latched()) {
+    return FEEDER_PANEL_SELECTION_FAULT;
   }
 
   /* Record intent even during a menu override so exiting restores the
@@ -239,7 +248,7 @@ bool feeder_panel_request_servo(uint8_t index, bool active) {
       set_servo_request(index, false);
     }
   }
-  return true;
+  return FEEDER_PANEL_SELECTION_OK;
 }
 
 uint8_t feeder_panel_active_feeders(void) {

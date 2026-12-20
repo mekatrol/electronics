@@ -43,22 +43,27 @@ static bool blocked; /* Simulate USB backpressure by declining IN packets. */
 
 /* Capture selection requests at the panel boundary without linking hardware. */
 static uint8_t selected_feeders;
+static feeder_controller_t controller; /* Shared simulated filament and calibration state. */
 
-bool feeder_panel_request_servo(uint8_t index, bool active) {
-  /* Mirror the panel's range and board-fault gates so dispatch errors show
-   * up in the returned selection without starting motion.
+feeder_panel_selection_result_t feeder_panel_request_servo(uint8_t index, bool active) {
+  /* Simulate the panel's activation gates so the protocol tests can check
+   * the reply reason and selection mask without starting motion.
    */
   assert(index < FEEDER_CHANNEL_COUNT);
-  if (active && board_fault) {
-    return false;
+  if (active && controller.filament[index].presence != FEEDER_FILAMENT_LOADED) {
+    return FEEDER_PANEL_SELECTION_UNLOADED;
   }
+  if (active && board_fault) {
+    return FEEDER_PANEL_SELECTION_FAULT;
+  }
+  /* Apply accepted requests to the mock selection mask. */
   uint8_t const bit = (uint8_t)(1u << index);
   if (active) {
     selected_feeders |= bit;
   } else {
     selected_feeders &= (uint8_t)~bit;
   }
-  return true;
+  return FEEDER_PANEL_SELECTION_OK;
 }
 
 uint8_t feeder_panel_active_feeders(void) {
@@ -122,7 +127,6 @@ bool usb_cdc_transmit(uint32_t expected_epoch, const uint8_t *bytes, uint8_t len
 }
 
 /* The ADC and USB substitutes share the controller settings used by PID. */
-static feeder_controller_t controller;
 
 static void pass(const char *packet) {
   /* Each call represents a new scheduler pass and tracks new output only. */
@@ -502,9 +506,12 @@ static void test_usb_selection(void) {
   static const char bad_reset_reply[] = "V1 00000008 4 001b\n";
   static const char reset[] = "U1 00000009 R 0\n";
   static const char reset_reply[] = "V1 00000009 0 0000\n";
+  static const char retry_on[] = "U1 0000000a N 3\n";
+  static const char unloaded_reply[] = "V1 0000000a 6 001b\n";
 
   /* All five commands accumulate. Each ACK includes the unchanged peers. */
   for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT; ++index) {
+    controller.filament[index].presence = FEEDER_FILAMENT_LOADED;
     pass(requests[index]);
     pass(NULL);
     assert(strcmp(outgoing, replies[index]) == 0);
@@ -523,6 +530,17 @@ static void test_usb_selection(void) {
   pass(NULL);
   pass(NULL);
   assert(strcmp(outgoing, status_reply) == 0);
+
+  /* Try selecting Feeder 3 after unloading it while the board is faulted.
+   * The reply reports the missing filament and preserves the other four
+   * selections.
+   */
+  controller.filament[2].presence = FEEDER_FILAMENT_UNLOADED;
+  board_fault = true;
+  pass(retry_on);
+  pass(NULL);
+  assert(strcmp(outgoing, unloaded_reply) == 0);
+  board_fault = false;
 
   /* Reject an incorrectly addressed reset before applying a valid reset
    * to all the remaining feeders in one operation.

@@ -52,7 +52,16 @@ CONTROL_OPERATIONS = {
 CONTROL_GLOBAL = "0"  # Channel field reserved for status and reset.
 CONTROL_FEEDERS = "12345"  # LCD feeder numbers, also the wire digits.
 CONTROL_HELP = "Commands: status, reset, on 1–5, off 1–5, help, quit"
-CONTROL_RESULTS = {0: "Accepted", 4: "Invalid command", 5: "Board fault"}
+# V1 result digits match the firmware's command result enum. Earlier
+# firmware also used 5 for an unloaded feeder, with no way to distinguish
+# that case from a latched fault in the reply.
+CONTROL_RESULTS = {
+    0: "Accepted",
+    4: "Rejected: invalid command",
+    5: ("Rejected: board fault latch is set, or an earlier firmware build reported "
+        "an unloaded feeder using the same code. Check the feeder's LCD status"),
+    6: "Rejected: feeder is not marked loaded. Use Load on the feeder's LCD menu",
+}
 
 
 def run_control(port):
@@ -85,8 +94,10 @@ def run_control(port):
                     result, mask = (int(field, 16) for field in match.groups()[1:])
                     active = ", ".join(number for bit, number in enumerate(CONTROL_FEEDERS)
                                        if mask & (1 << bit))
-                    print(f"{CONTROL_RESULTS.get(result, f'Result {result}')}. "
-                          f"Selected feeders: {active or 'none'}")
+                    # Show the affected feeder and flush before prompting again.
+                    target = f"Feeder {feeder}: " if feeder != CONTROL_GLOBAL else ""
+                    print(f"{target}{CONTROL_RESULTS.get(result, f'Result {result}')}. "
+                          f"Selected feeders: {active or 'none'}", flush=True)
                     return
         finally:
             port.timeout = timeout

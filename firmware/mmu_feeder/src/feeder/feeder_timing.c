@@ -61,7 +61,8 @@ typedef enum {
   RESULT_SEQUENCE, /* Command repeated or arrived out of order. */
   RESULT_SAMPLE, /* Reference is invalid, stale or no longer current. */
   RESULT_VALUE, /* A command field is outside its allowed range. */
-  RESULT_FAULT, /* Board fault prevents accepting a new active selection. */
+  RESULT_FAULT, /* Board fault prevents activation. */
+  RESULT_UNLOADED, /* Wire digit 6 means the feeder has no confirmed loaded state. */
 } command_result_t;
 
 typedef struct {
@@ -312,9 +313,16 @@ static void accept_control(void) {
     case CONTROL_ON:
     case CONTROL_OFF:
       if (feeder >= CONTROL_FIRST_FEEDER && feeder <= FEEDER_CHANNEL_COUNT) {
-        result = feeder_panel_request_servo((uint8_t)(feeder - CONTROL_FIRST_FEEDER),
-                                           operation == CONTROL_ON)
-                     ? RESULT_OK : RESULT_FAULT;
+        /* Preserve the rejection reason so the serial client can explain
+         * why the requested feeder was left out of the selection.
+         */
+        switch (feeder_panel_request_servo((uint8_t)(feeder - CONTROL_FIRST_FEEDER),
+                                          operation == CONTROL_ON)) {
+          case FEEDER_PANEL_SELECTION_OK: result = RESULT_OK; break;
+          case FEEDER_PANEL_SELECTION_INVALID: result = RESULT_VALUE; break;
+          case FEEDER_PANEL_SELECTION_FAULT: result = RESULT_FAULT; break;
+          case FEEDER_PANEL_SELECTION_UNLOADED: result = RESULT_UNLOADED; break;
+        }
       }
       break;
     default:

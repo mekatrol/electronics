@@ -55,7 +55,7 @@ activated virtual environment, or substitute your Windows port such as `COM5`.
 
 | Terminal command | Effect |
 | --- | --- |
-| `on 3` | Select Feeder 3 for local PID feedback. Repeat with any of Feeders 1–5. |
+| `on 3` | Select Feeder 3 for local PID feedback if it is marked loaded. Use **Load** in the feeder's LCD menu to record that filament is present. |
 | `off 3` | Clear Feeder 3's USB selection. The other selections stay as they were. |
 | `reset` | Clear all five selections and stop all motor activity with one command. |
 | `status` | Show the selected feeders. |
@@ -242,11 +242,16 @@ on the SKR port. Send one command at a time and match the reply by sequence.
 Use `N` to select a feeder and `F` to clear it, with the LCD feeder number
 `1`–`5`. Use `R 0` for a global reset or `Q 0` to query the current
 selection. Results are `0` accepted, `4` invalid opcode or feeder, and
-`5` board fault preventing a new selection. Bit 0 maps to Feeder 1 and
+`5` board fault, and `6` feeder unloaded or filament presence unknown.
+An unloaded feeder returns `6` even if the board fault latch is set.
+An earlier build used `5` for both reasons, so the mock displays both
+possibilities for that reply. A rejected command leaves
+the selection mask intact. Bit 0 maps to Feeder 1 and
 bit 4 maps to Feeder 5. The sequence correlates replies. The firmware does
 not use it for session ownership or replay filtering.
 
-For example, send `U1 00000001 N 3` followed by LF. If only Feeder 3 is
+For example, with Feeder 3 marked loaded, send `U1 00000001 N 3`
+followed by LF. If only Feeder 3 is
 selected, the device replies `V1 00000001 0 0004` followed by LF. A USB
 stream reset drops partial requests and pending replies. A reconnecting
 client can query the current selection before deciding what to send next.
