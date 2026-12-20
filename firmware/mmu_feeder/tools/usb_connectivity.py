@@ -1,4 +1,4 @@
-"""Mock OctoPrint feeder selection over the SKR's native USB serial port."""
+"""Exercise feeder selection over the SKR's native USB serial port."""
 
 import argparse
 import math

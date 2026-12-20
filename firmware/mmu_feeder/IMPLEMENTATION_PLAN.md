@@ -5,7 +5,7 @@ This extends the feeder design documented in [README.md](README.md), following
 The existing servo is a Hall-feedback loop driving a stepper. Keep that loop,
 the five sockets, the Mini 12864 and the independent operation of the SKR 1.4
 Turbo. Bring up MMU monitoring in observation
-mode through the custom OctoPrint plugin before allowing it to influence the feeder.
+mode through an external controller before allowing it to influence the feeder.
 
 **Important** Critical Code & Documentation Rules
 
@@ -14,77 +14,60 @@ Strictly follow code rules defined in [Code Rules](docs/CODE_RULES.md)
 ## Direct feeder control for bench integration
 
 The interactive Python client exercises the SKR link before implementing
-the OctoPrint plugin. It uses [feeder selection records](README.md#feeder-selection-records)
+the external controller integration. It uses [feeder selection records](README.md#feeder-selection-records)
 to select or clear independent channels and to clear all five with one reset.
 The local Hall loops still own motor decisions and the LCD can temporarily
 override feedback for calibration and tests. The planned MMU monitor records
 below carry observations and have their own protocol and lifetime.
 
-## 1. Primary integration — custom OctoPrint plugin
+## 1. Primary integration with an external controller
 
-The OctoPrint host runs two independent serial sessions. OctoPrint owns the
-MK4S USB-C printer session and the plugin observes it through OctoPrint hooks.
-A plugin worker owns a separate USB CDC session to the SKR and sends MMU
-operational snapshots. The SKR retains real-time STEP generation, Hall
-feedback, channel ownership and local fail-safes. Either
-serial connection can fail without becoming a motor timing dependency.
+The external controller can run on a computer, a single-board computer or an
+embedded device. It obtains printer and MMU observations through an interface
+available to that deployment and sends versioned snapshots over a dedicated
+USB CDC connection to the SKR. The controller may manage the MK4S USB-C printer
+session or receive observations from the component that owns it. The SKR
+retains real-time STEP generation, Hall feedback, channel ownership and local
+fail-safes. Either link can fail independently of motor timing.
 
-### Plugin structure and hooks
+### Controller responsibilities
 
 | Component | Responsibility |
 | --- | --- |
-| `octoprint_mmu_feeder/__init__.py` | Plugin entry point, hook registration, OctoPrint lifecycle events, settings and read-only status reporting. |
-| `printer_parser.py` | Normalize and classify received text and sent commands into typed observations with monotonic timestamps. Separate released firmware profiles and test fixtures from inference rules. |
-| `mmu_state.py` | Pure state reducer for printer session, print lifecycle, MMU operation, slots, direction, confidence and errors. Use one worker as the state owner. |
-| `skr_protocol.py` and `skr_link.py` | Shared wire specification, bounded framing, serial worker, handshake, heartbeat, reconnection and SKR status. |
-| `templates/` and `static/` | Settings and monitor status for the two links and the most recent MMU evidence. |
-| `tests/` | Host unit tests, timestamped printer transcripts, fake OctoPrint hooks/events, serial transport simulation and shared wire vectors. |
+| Printer observation adapter | Collect available sent commands, received messages, connection changes and print lifecycle events. Timestamp observations with a monotonic clock and track their source. |
+| Printer parser | Normalize and classify sent commands and received text into typed observations. Separate released firmware profiles and test fixtures from inference rules. |
+| MMU state reducer | Track printer session, print lifecycle, MMU operation, slots, direction, confidence and errors. Use one worker or task as the state owner. |
+| SKR link | Implement the shared wire specification, bounded framing, handshake, heartbeat, reconnection and SKR status. |
+| Settings and diagnostics | Expose connection settings, monitor status and recent evidence through an interface appropriate for the controller. |
+| Validation fixtures | Cover timestamped printer transcripts, simulated observation inputs, serial transport failures and shared wire vectors. |
 
-Observe outgoing commands at `octoprint.comm.protocol.gcode.sent` with no
-replacement return value. Register
-`octoprint.comm.protocol.gcode.received` and return the original line
-unchanged on every path, including errors. Subscribe to printer connect and
-disconnect and to print lifecycle events through `EventHandlerPlugin`.
-Hook callbacks only enqueue bounded observations and record lost input
-without blocking. Perform parsing, serial I/O, logging and UI publication
-off the printer communication path. A queue gap invalidates correlation
-until fresh evidence establishes it again. The plugin does not rewrite,
-suppress, inject or delay printer G-code or reopen OctoPrint's printer port.
-[OctoPrint G-code hooks](https://docs.octoprint.org/en/main/plugins/hooks.html)
-[OctoPrint events](https://docs.octoprint.org/en/main/events/index.html)
+Where exposed by the deployment, observe commands actually sent to the printer,
+incoming messages, printer connect and disconnect, and print lifecycle events.
+Keep observation callbacks bounded and non-blocking. Run parsing, SKR serial
+I/O, logging and status publication outside the printer communication path.
+A queue gap invalidates correlation until fresh evidence establishes it again.
+Preserve printer traffic and leave the printer connection under its existing
+owner. Document which observations each integration provides and leave fields
+unknown when their evidence is unavailable.
 
-### Reference findings and licensing
+### Evidence sources and licensing
 
-The existing Prusa MMU plugin documents an incoming hook that detects
-MK4-family firmware and classifies human-readable phase/error lines. Its
-outgoing hook updates the displayed tool on `T#`. Its
-`plugin_prusammu_mmu_changed` event publishes a deduplicated state, tool,
-previousTool and response tuple, and `getmmu` returns a cached view with
-the last line. It distinguishes final unload internally. Its tool value is
-evidence of host intent when obtained from a sent command. Its documented
-G-code remapping and prompting are outside this project's scope. The Python
-source view was unavailable during review, so exact implementation details
-remain to be checked against a pinned release if needed.
-[OctoPrint Prusa MMU plugin](https://github.com/jukebox42/Octoprint-PrusaMMU)
-
-Implement independently from OctoPrint's public hooks, Prusa documentation
-and captured traffic. The reference repository declares AGPL-3.0. Track the
-origin and licence of dependencies and fixtures. If reuse of reference code
-or assets is ever proposed, review the applicable licence and source
-distribution obligations before adoption. There is no runtime dependency on
-the reference plugin.
+Use Prusa documentation, release-matched firmware references and captured
+traffic to validate each observation profile. Track the origin and licence
+of dependencies and fixtures. Review applicable licence and distribution
+obligations before adopting external code or assets.
 
 ### Configuration, status and diagnostics
 
 Provide an enable switch, SKR port selector with a stable device identifier
 where available, serial line coding, reconnect and heartbeat settings within
-validated bounds, and physical slot-to-feeder mapping. Use OctoPrint's existing
-printer connection settings for the MK4S. Validate settings before opening a
+validated bounds, and physical slot-to-feeder mapping. Use the printer connection settings supplied
+by the component that owns the MK4S session. Validate settings before opening a
 port, reject the printer's port even through a device alias, and keep SKR
 ownership exclusive while connected. Close the current SKR port cleanly before
 opening a replacement. Prefer explicit selection when more than one port
 matches. SKR diagnostics that require an exclusive host connection can run
-after releasing the plugin's port.
+after releasing the controller's SKR port.
 
 Display both connection states, negotiated protocol version, print and MMU
 state, requested/current/previous slots with validity and age, direction intent,
@@ -97,10 +80,10 @@ bounded. The UI offers monitoring and connection settings only.
 
 Parse exact tool tokens after removing only verified line-number/checksum
 envelopes and comments. Validate slot range and track command origin and resend
-identity where OctoPrint exposes them. A host-streamed `T0`–`T4` identifies a
+identity where the observation adapter exposes them. A host-streamed `T0`–`T4` identifies a
 logical request. Promote it to a physical requested slot only where mapping
 is known or corroborated by printer replies. Manual/LCD and storage-initiated
-operations can lack a sent hook. Parse confirmed slot-bearing reports if
+operations can lack an observed outgoing command. Parse confirmed slot-bearing reports if
 present, otherwise leave identity unknown. Keep previous slot from the last
 supported loaded evidence and scope all correlation to the current printer
 session and operation generation. A printer `ok` alone never confirms loading.
@@ -116,8 +99,8 @@ session and operation generation. A printer `ok` alone never confirms loading.
 | `MMU2:ERR Wait for User` | Awaiting intervention. Revoke direction advisory. |
 | `MMU2:Command Error` | Generic MMU fault. Preserve text and any independently verified detail. |
 
-Also capture the plugin's other documented error phrases (help filament, internal
-error and TMC failure). Preserve unknown lines for diagnostics within a bounded
+Also capture candidate error phrases for filament intervention, internal errors
+and TMC driver failures. Preserve unknown lines for diagnostics within a bounded
 log. Extract a physical slot only from a validated slot-bearing message or
 corroborated evidence. A direction line by itself can establish a phase while
 leaving all slot fields unknown.
@@ -138,13 +121,13 @@ Use actual MK4S transcripts to pin exact case, prefixes, message order,
 firmware version and any observed slot-bearing or terminal lines. Keep
 unverified lines diagnostic-only. Passively logged `M707` replies can be
 evaluated as supplemental evidence during separate bench sessions. They are
-not a required dependency and the plugin sends no polling G-code. Selector
+not a required dependency and the controller sends no polling G-code. Selector
 position, FINDA and extruder sensor bits can corroborate occupancy in context
 but do not independently identify the loaded slot.
 [Prusa Buddy G-code reference](https://help.prusa3d.com/article/buddy-firmware-specific-g-code-commands_633112)
 [Prusa MMU3 register map](https://help.prusa3d.com/article/registers-mmu-mmu3_511780)
 
-### Plugin-to-SKR protocol and link recovery
+### Controller-to-SKR protocol and link recovery
 
 Extend the [existing SKR USB CDC line protocol](README.md#usb-wire-format) with
 reserved monitor record types that cannot be mistaken for the diagnostic
@@ -159,10 +142,10 @@ corruption and confers no control authority.
 
 | Record and direction | Fields after record type, before CRC |
 | --- | --- |
-| `MH1` plugin → SKR | Plugin link session ID u32, fresh per open or renegotiation. |
-| `MA1` SKR → plugin | Echoed plugin link session u32, SKR connection epoch u32, status u8. Accepted status establishes protocol v1 for this pair. A mismatch or missing reply leaves the advisory disabled. |
-| `MS1` plugin → SKR | Plugin link session u32, SKR connection epoch u32, sequence u32, printer session u32, job generation u32, operation generation u32, validity flags u16, job state u8, MMU phase u8, direction u8, printer health u8, fault class u8, loaded slot u8, requested slot u8, previous slot u8, evidence age in milliseconds u16. Publish the full snapshot on changes and periodically as the heartbeat. |
-| `MR1` SKR → plugin | Plugin link session u32, SKR connection epoch u32, last accepted sequence u32, status u8. Acknowledge latest applied snapshot asynchronously and report stale or rejected status when available. |
+| `MH1` controller → SKR | Controller link session ID u32, fresh per open or renegotiation. |
+| `MA1` SKR → controller | Echoed controller link session u32, SKR connection epoch u32, status u8. Accepted status establishes protocol v1 for this pair. A mismatch or missing reply leaves the advisory disabled. |
+| `MS1` controller → SKR | Controller link session u32, SKR connection epoch u32, sequence u32, printer session u32, job generation u32, operation generation u32, validity flags u16, job state u8, MMU phase u8, direction u8, printer health u8, fault class u8, loaded slot u8, requested slot u8, previous slot u8, evidence age in milliseconds u16. Publish the full snapshot on changes and periodically as the heartbeat. |
+| `MR1` SKR → controller | Controller link session u32, SKR connection epoch u32, last accepted sequence u32, status u8. Acknowledge latest applied snapshot asynchronously and report stale or rejected status when available. |
 
 Reserve slot values 00–04 for physical slots, fe for corroborated empty
 (loaded field only) and ff for unknown. Define explicit enumerations and reject
@@ -183,9 +166,9 @@ latest state when the sender falls behind. Use proposed development defaults
 of 500 ms between snapshots and 1,500 ms for a link timeout. Derive the
 independent direction expiry from measured buffer travel and advisory latency.
 On missed acknowledgements, local disconnect or port errors, close and retry
-with bounded backoff. A plugin restart clears cached current state. An SKR-only
+with bounded backoff. A controller restart clears cached current state. An SKR-only
 reconnect can restore a still-valid snapshot from the live printer session.
-Distinguish plugin link health, printer link health and evidence validity.
+Distinguish controller link health, printer link health and evidence validity.
 
 ### SKR integration and validation
 
@@ -199,22 +182,22 @@ timing. On timeout, malformed-stream loss, disconnect or reset, invalidate
 advisories and retain normal local sensor-controlled operation and local stop
 state. Avoid automatic rearming of manually stopped feeders.
 
-- Unit-test pass-through hooks and queue saturation, sent commands with
+- Unit-test observation adapters and queue saturation, sent commands with
   checksums/comments/resends, slot remaps, fragmented and unknown lines, manual
   operations, duplicate phases, errors, retries and all job lifecycle events.
   Simulate a complete A→B change, a missing-unload trace and a start while
   already loaded. Require zero unsupported loaded-slot promotions.
-- Replay timestamped MK4S captures using mocked hooks and simulated printer
+- Replay timestamped MK4S captures using simulated observation adapters and simulated printer
   serial. Exercise fake SKR ports and two-ended protocol fixtures for framing,
   CRC, range, version, sequence wrap, stale sessions, coalescing, timeout,
   restart and acknowledgement loss. Verify neither endpoint emits a motor
-  command and plugin exceptions do not alter printer traffic.
-- After review, capture an OctoPrint-streamed multi-tool job, followed by
-  manual/LCD operations and a printer-storage print with OctoPrint attached.
-  Record physical routes, mapping, LCD events and local sensor observations.
-  Measure print/serial baseline with plugin disabled and compare with the
-  plugin running, including backlog, printer reconnect, SKR unplug/replug
-  and host restart.
+  command and controller exceptions do not alter printer traffic.
+- After review, capture a host-streamed multi-tool job, followed by
+  manual/LCD operations and a printer-storage print with the observation
+  interface connected. Record physical routes, mapping, LCD events and local
+  sensor observations. Compare print and serial behaviour with monitoring
+  disabled and enabled, including backlog, printer reconnect, SKR unplug/replug
+  and controller restart.
 - Begin hardware integration with SKR receive and diagnostics only, then test
   five simultaneous feeder loops under serial load. Require unchanged
   printer G-code, no missed STEP deadlines within the bench-approved envelope,
@@ -223,12 +206,11 @@ state. Avoid automatic rearming of manually stopped feeders.
 
 ## 2. Deferred fallback approaches
 
-Evaluate only if the primary plugin fails an agreed requirement in bench
-validation and the failure cannot be addressed through its documented hooks,
-parser or link. Example triggers include a required standalone workflow with
-no usable printer output, or an unacceptable OctoPrint dependency for a
-required deployment. First demonstrate that a candidate transport can supply
-the missing evidence. A different USB host alone does not add missing printer
+Evaluate only if the primary integration fails an agreed requirement in bench
+validation and the failure cannot be addressed through its observation adapter,
+parser or link. A required standalone workflow with no usable printer output
+is one example. First demonstrate that a candidate transport can supply the
+missing evidence. A different USB host alone does not add missing printer
 messages. Defer fallback wiring, experiments and implementation until that
 decision. Consider the options in this order.
 
@@ -393,8 +375,8 @@ bounded and lower priority than motion and receive servicing.
 
 | Milestone | Acceptance |
 | --- | --- |
-| Confirm hooks and capture baseline | Pin supported OctoPrint and printer firmware versions. Record slot origin, lifecycle, phase and error evidence. Document support gaps for LCD and printer-storage operation. |
-| Implement plugin monitor and status | Replay captured and simulated transcripts. Confirm outgoing and incoming G-code reach OctoPrint unmodified and no monitor work stalls the printer serial path. |
+| Confirm observation interfaces and capture baseline | Record the tested controller implementations, observation interfaces and printer firmware versions. Record slot origin, lifecycle, phase and error evidence. Document support gaps for LCD and printer-storage operation. |
+| Implement controller monitor and status | Replay captured and simulated transcripts. Confirm outgoing and incoming G-code pass through unmodified and no monitor work stalls the printer serial path. |
 | Implement versioned SKR link | Pass shared wire fixtures, two-port identity checks, heartbeat, reconnect and resynchronisation tests. Prove that malformed or stale traffic cannot produce a fresh advisory. |
 | Verify integration | Start with logging against the printer display and sensor observations. Exercise printing with the MMU idle, missing monitor traffic and ambiguous slot evidence. Check five simultaneous feeder streams with RX worst-case bursts, LCD, USB, SD, ADC and driver UART activity. Compare measured STEP width, period jitter, deadline latency, and RX loss with the baseline and bench-approved budgets. Require no missed STEP deadlines or receive overruns within that validated envelope. |
 | Complete release checks | Confirm boot, watchdog, fault and local-stop behaviour with motor enables and unused loads safe. Keep the documented Windows/Linux build and verify `make clean all` produces `build/mmu_feeder/btt_skr_1_4_turbo/firmware.bin`. Update README usage and document remaining unsupported situations. |

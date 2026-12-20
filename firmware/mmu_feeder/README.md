@@ -48,7 +48,7 @@ backpressure behavior.
 ### Interactive feeder control
 
 Open the project directory in VS Code with the **Python** and **Python
-Debugger** extensions installed. Press **F5** to start **Mock OctoPrint**
+Debugger** extensions installed. Press **F5** to start **Feeder USB Client**
 and enter the SKR serial port. Type commands in the integrated terminal. From a shell, use
 `python tools/usb_connectivity.py --port /dev/ttyACM0` in the
 activated virtual environment, or substitute your Windows port such as `COM5`.
@@ -231,7 +231,7 @@ snapshot when there is room.
 
 #### Feeder selection records
 
-The interactive client and a future OctoPrint plugin can send the same records
+The interactive client and an external controller can send the same records
 on the SKR port. Send one command at a time and match the reply by sequence.
 
 | Record | Fields in wire order |
