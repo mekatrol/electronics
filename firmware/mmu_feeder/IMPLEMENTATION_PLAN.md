@@ -1,7 +1,5 @@
 # Implementation plan for feeder stall protection and MMU3 monitoring
 
-**Status.** Draft for review. Implementation and wiring require a reviewed plan.
-
 This extends the feeder design documented in [README.md](README.md), following
 [AGENTS.md](AGENTS.md). Record measured results in [BENCH_TESTS.md](BENCH_TESTS.md).
 The existing servo is a Hall-feedback loop driving a stepper. Keep that loop,
@@ -430,6 +428,7 @@ bounded and lower priority than motion and receive servicing.
 
 | Milestone | Acceptance |
 | --- | --- |
+| LCD Stall Detect diagnostic (complete) | Existing bench diagnostic with live load readout and separate feed and retract thresholds. Completion confirmed by the project owner. |
 | Characterize local stall protection | Record fitted drivers, setup, current, safe ENABLE levels and the usable load window for both directions on every channel. Verify stall reaction time and maximum extra pulses with a controlled obstruction. Verify normal operation on full and light spools. |
 | Implement stall guard | Host tests cover independent trips, stale and wrong-generation samples, reverse/settling, no clearance from standstill data, valid recovery, persistent stall, exhausted retries, driver read failure and local stop during probing. Bench-test one motor at a time, then all five, with no unintended peer stops or starts. |
 | Confirm hooks and capture baseline | Pin supported OctoPrint and printer firmware versions. Record slot origin, lifecycle, phase and error evidence. Document support gaps for LCD and printer-storage operation. |

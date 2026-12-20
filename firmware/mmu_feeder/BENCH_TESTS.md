@@ -332,7 +332,10 @@ own values and both drivers start disabled. TODO: verify on hardware.
 
 ### Stall Detect validation
 
-TODO: verify on hardware. Start with the signal checks with the motor
+**Complete.** The project owner confirmed completion of the LCD Stall Detect
+diagnostic. The procedure below is retained for repeat checks.
+
+Start with the signal checks with the motor
 disconnected. On each **Feeder → Stepper → Stall Detect**, verify that the
 selected ENABLE stays inactive until UART setup succeeds, then its STEP starts at 200 pulses/s
 with DIR low. Turn the encoder both ways and verify that STEP changes
@@ -360,7 +363,7 @@ checking the opposite DIR level and that each run uses its own threshold.
 Repeat with **Off** for readout-only behavior. Confirm a speed change clears
 the minimum and compares against a fresh sample after the new speed settles.
 
-TODO: verify on hardware that different feed/retract settings persist for
+Verify that different feed/retract settings persist for
 each feeder after reboot. Record the two saved values and confirm peer
 feeders keep their own settings.
 
