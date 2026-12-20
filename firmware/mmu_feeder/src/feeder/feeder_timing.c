@@ -1,4 +1,6 @@
-/* Feeder 2 experiment protocol over the native USB CDC virtual serial port.
+/* USB CDC dispatch for feeder selection and the Feeder 2 timing experiment.
+ * Selection commands hand off only on/off intent to the existing panel
+ * executor. Timing records stay isolated in their dry-run backend.
  * The ADS1015 reports the Hall voltage as raw counts as the spring shuttle's
  * magnet moves. The timing backend consumes the same signed STEP-rate
  * requests planned for motion but owns no timer, pin or motor driver.
@@ -7,6 +9,7 @@
 #include "feeder_timing.h"
 
 #include "ads1015.h"
+#include "feeder_panel.h"
 #include "feeder_proportional.h"
 #include "feeder_state.h"
 #include "hal.h"
@@ -24,6 +27,13 @@ enum {
   HEX_SIGN = 0x8000u, /* Sign threshold for the 16-bit wire rate. */
   HEX_WRAP = 0x10000u, /* Subtract to decode a negative wire rate. */
   COMMAND_BYTES = 36u, /* C1, three space-prefixed words, opcode and halfword. */
+  CONTROL_BYTES = 15u, /* U1, space-prefixed sequence, opcode and one-digit feeder. */
+  CONTROL_FIRST_FEEDER = 1u, /* The first feeder number printed on the LCD. */
+  CONTROL_GLOBAL = 0u, /* Channel field for commands that address all feeders. */
+  CONTROL_QUERY = 'Q', /* Read the selected mask for initial connection or diagnosis. */
+  CONTROL_RESET = 'R', /* Clear all selections and stop all motor activity. */
+  CONTROL_ON = 'N', /* Select one feeder for onboard PID. */
+  CONTROL_OFF = 'F', /* Remove one feeder from the host selection. */
   DRY_STEP_OUTPUT_PPS = 0u, /* The timing backend emits no physical STEP pulses. */
   ASCII_LF = '\n', /* Newline record delimiter. */
   ASCII_SPACE = ' ', /* Single field delimiter. */
@@ -50,7 +60,8 @@ typedef enum {
   RESULT_SESSION, /* Missing, mismatched or already armed session. */
   RESULT_SEQUENCE, /* Command repeated or arrived out of order. */
   RESULT_SAMPLE, /* Reference is invalid, stale or no longer current. */
-  RESULT_VALUE, /* Session, opcode or rate is outside the protocol range. */
+  RESULT_VALUE, /* A command field is outside its allowed range. */
+  RESULT_FAULT, /* Board fault prevents accepting a new active selection. */
 } command_result_t;
 
 typedef struct {
@@ -99,6 +110,9 @@ static struct {
 } monitor_sent[FEEDER_CHANNEL_COUNT];
 
 static const char hexadecimal[] = "0123456789abcdef";
+/* Keep control records distinct from the diagnostic records and future MMU snapshots. */
+static const char control_prefix[] = "U1";
+static const char control_reply_prefix[] = "V1";
 static const char ack_prefix[] = "A1";
 static const char telemetry_prefix[] = "T1";
 static const char monitor_prefix[] = "F1";
@@ -265,8 +279,70 @@ static command_result_t validate(const command_t *command, uint32_t now) {
   return RESULT_OK;
 }
 
+static void accept_control(void) {
+  /* The dispatcher checks the record kind and exact length first, so each
+   * fixed-width read stays inside the received line. Require all fields
+   * before applying any operation; malformed lines have no reliable reply.
+   */
+  const char *cursor = line + sizeof(control_prefix) - 1u;
+  uint32_t sequence;
+  uint32_t feeder;
+  if (!read_hex(&cursor, HEX_WORD, &sequence) || *cursor++ != ASCII_SPACE) {
+    return;
+  }
+  char const operation = *cursor++;
+  if (!read_hex(&cursor, HEX_FLAG, &feeder)) {
+    return;
+  }
+
+  /* Global commands require the reserved feeder number. Per-feeder
+   * commands convert the LCD number to an index only after range checking.
+   */
+  command_result_t result = RESULT_VALUE;
+  switch (operation) {
+    case CONTROL_RESET:
+    case CONTROL_QUERY:
+      if (feeder == CONTROL_GLOBAL) {
+        if (operation == CONTROL_RESET) {
+          feeder_panel_stop_servo();
+        }
+        result = RESULT_OK;
+      }
+      break;
+    case CONTROL_ON:
+    case CONTROL_OFF:
+      if (feeder >= CONTROL_FIRST_FEEDER && feeder <= FEEDER_CHANNEL_COUNT) {
+        result = feeder_panel_request_servo((uint8_t)(feeder - CONTROL_FIRST_FEEDER),
+                                           operation == CONTROL_ON)
+                     ? RESULT_OK : RESULT_FAULT;
+      }
+      break;
+    default:
+      /* Unknown version-1 operations leave the selection untouched. */
+      break;
+  }
+
+  /* Report the resulting full selection even on rejection. The normal
+   * transmit path retains this response under USB backpressure.
+   */
+  start_record(&reply, control_reply_prefix);
+  append_hex(&reply, sequence, HEX_WORD);
+  append_hex(&reply, result, HEX_FLAG);
+  append_hex(&reply, feeder_panel_active_feeders(), HEX_HALF);
+  reply.bytes[reply.length++] = ASCII_LF;
+}
+
 static void accept_command(void) {
   command_t command;
+
+  /* Route the feeder selection family before decoding diagnostic fields.
+   * Both families share framing and acknowledgment backpressure.
+   */
+  if (line_size == CONTROL_BYTES && line[0] == control_prefix[0] &&
+      line[1] == control_prefix[1]) {
+    accept_control();
+    return;
+  }
 
   /* Malformed lines have no dependable identity to acknowledge. Complete
    * commands receive a rejection or proceed to the dry-run backend.
@@ -428,8 +504,9 @@ static void service_monitor(void) {
 }
 
 void feeder_timing_service(void) {
-  /* USB reset, detach or terminal close clears both the partial stream
-   * record and all timing authority. Do this before applying pending work.
+  /* Drop partial records, replies and dry-run authority on stream changes.
+   * Feeder selections belong to the running controller and survive USB
+   * reconnects. Do this cleanup before processing any new stream bytes.
    */
   uint32_t current_epoch = usb_cdc_epoch();
   if (epoch != current_epoch) {

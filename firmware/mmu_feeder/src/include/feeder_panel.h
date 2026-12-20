@@ -12,14 +12,16 @@ void feeder_panel_initialize(feeder_controller_t *controller);
 void feeder_panel_input(void);
 void feeder_panel_display(void);
 
-/* Request or release one feeder from foreground MMU code after panel
- * initialization. The index is zero-based. A successful start waits for fresh
- * feedback and driver UART verification before stepping. Several requests
- * may coexist. Leaving a feeder's Sensor screen releases its request.
+/* Set a zero-based feeder's RAM-only feedback selection from foreground
+ * code. Any subset may be selected. LCD overrides pause that selection
+ * while in effect. Motion requires fresh feedback and verified driver setup.
  */
 bool feeder_panel_request_servo(uint8_t index, bool active);
 
-/* Revoke every feedback request. A fresh request is needed to restart. */
+/* Read selected feeders as bits 0 through 4, independent of motor motion. */
+uint8_t feeder_panel_active_feeders(void);
+
+/* Revoke all selections and stop feedback and bench outputs immediately. */
 void feeder_panel_stop_servo(void);
 
 #endif

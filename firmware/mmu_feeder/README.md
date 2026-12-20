@@ -9,7 +9,7 @@ from FAT16 or FAT32 when a settings file is present.
 The display, menu and Hall diagnostics are working. Feeder 2 runs local
 sensor-driven control from its Test PID screen. The owner reports good
 bidirectional midpoint tracking with the proportional defaults. Native
-USB CDC provides live feedback and motor-disabled timing diagnostics.
+USB CDC provides feeder selection, live feedback and motor-disabled timing diagnostics.
 
 ## Native USB host connectivity
 
@@ -34,18 +34,7 @@ python3 -m venv .venv
 On Windows, use `py -m venv .venv` and run the last two commands with
 `.venv\Scripts\python.exe`.
 
-Open the project directory in VS Code and install the recommended **Python**
-and **Python Debugger** extensions. Select **USB live feeder feedback**, press
-**F5**, and enter the port shown by `--list`. The **Debug Console** opens and
-shows an updated line for each feeder snapshot as it arrives. The monitor
-runs until you stop the debugger. Connection or protocol errors appear in
-the same console.
-[VS Code Python debugging](https://code.visualstudio.com/docs/python/debugging)
-
-To check connectivity from the terminal, use `--port /dev/ttyACM0 --status`
-or `--port COM5 --status` in place of `--list`. The host checks for a
-read-only status acknowledgment from the current firmware. The 115200 baud
-setting is virtual serial metadata.
+The 115200 baud setting is virtual serial metadata.
 
 The LPC1769 uses its dedicated USB PLL for a 48 MHz USB clock, with the core
 still clocked by PLL0. The USB interrupt runs below Timer 0 and Timer 1, and
@@ -55,6 +44,27 @@ register sequence follows UM10360, chapters 4 and 11.
 
 TODO: verify on hardware the crystal, pull-up, enumeration, reconnect and
 backpressure behavior.
+
+### Interactive feeder control
+
+Open the project directory in VS Code with the **Python** and **Python
+Debugger** extensions installed. Press **F5** to start **Mock OctoPrint**
+and enter the SKR serial port. Type commands in the integrated terminal. From a shell, use
+`python tools/usb_connectivity.py --port /dev/ttyACM0` in the
+activated virtual environment, or substitute your Windows port such as `COM5`.
+
+| Terminal command | Effect |
+| --- | --- |
+| `on 3` | Select Feeder 3 for local PID feedback. Repeat with any of Feeders 1–5. |
+| `off 3` | Clear Feeder 3's USB selection. The other selections stay as they were. |
+| `reset` | Clear all five selections and stop all motor activity with one command. |
+| `status` | Show the selected feeders. |
+| `quit` | Close the serial port. Selections stay in RAM until cleared or the board restarts. |
+
+The client queries the current selection on connection. An acknowledgment
+reports the requested selection independently of whether the driver is
+stepping. Use `reset` before quitting when all feeders should be off.
+For initial USB checks, keep the motors disconnected.
 
 ## Live feeder feedback
 
@@ -78,16 +88,18 @@ encoder to exit and release that feeder. UART0 `!` revokes all feedback
 requests and releases all drivers. All five feeders start with the Feeder 2 direction convention, Hall setpoint,
 travel guards and rate limits. Calibrate each feeder under **Sensor**.
 
-Foreground MMU code can call `feeder_panel_request_servo(index, true)`
-for each required feeder, using zero-based indices. For an overlapping
-load and unload, request both feeders and release either independently
-with `feeder_panel_request_servo(index, false)`. Requests persist across
-foreground passes. The LCD controls its selected feeder and releases that
-feeder on exit. Each stream uses the correction direction requested by its
-own Hall loop. The shared driver UART verifies one socket at a time, and
-already-running streams continue during another socket's setup. Timer 0
-supports feedback on all five sockets and bench jogs and stall tests use
-it exclusively.
+USB selections remain in effect on Home and ordinary menu screens. The
+selected channel pauses in **Sensor**, calibration and capture screens.
+**Test PID** takes local control of its selected channel for the visit.
+The **Stepper** menu and its stall tests pause all USB-selected channels
+because bench operations use Timer 0 exclusively. Leaving these screens
+restores the latest USB selections. A USB `off` can clear the selection
+during a test. The encoder exits the local test, and `reset` stops it.
+UART0 `!` also clears all selections and stops all motors.
+
+Any subset of the five feeders can run together. Each stream uses its own
+Hall feedback. The shared driver UART verifies one socket at a time, and
+already-running streams continue during another socket's setup.
 
 ### Feeder 2 direction and speed
 
@@ -164,48 +176,9 @@ configuration again and waits for another fresh reading before stepping.
 Driver UART or timer failures add a 500 ms retry delay. A pause restores
 the configured entry cap. Zero saved current keeps the driver off.
 
-### Live USB monitor
-
-From a terminal, run the same live monitor with pySerial. Press Ctrl+C to
-stop, or pass `--seconds` for a timed run.
-
-```sh
-python tools/usb_connectivity.py --port /dev/ttyACM0 --proportional
-python tools/usb_connectivity.py --port COM5 --proportional
-```
-
 USB sends feedback in the foreground with command acknowledgments taking
-priority. The stream includes sample sequence, acquisition tick and age so
-the host can identify skipped conversions and timing gaps. Fault or applied-rate changes
-can produce another row for the same sample. If the host stops reading,
-the firmware keeps the latest snapshot for each feeder and continues
-running the onboard controller. See the [USB wire format](#usb-wire-format).
-
-## Feeder 2 USB diagnostics
-
-Build and install `firmware.bin` with motor power disconnected. In the
-command-line diagnostic mode below, the host requests status and logs one sample row per observed conversion and a status row when
-fault or actuator state changes without a new conversion. The CSV also
-records command acknowledgments, sequence gaps and link events. The tool
-retries the same serial port during `--seconds`.
-
-```sh
-.venv/bin/python tools/usb_connectivity.py --port /dev/ttyACM0 --csv diagnostics.csv
-```
-
-```powershell
-.venv\Scripts\python.exe tools/usb_connectivity.py --port COM5 --csv diagnostics.csv
-```
-
-Use `--timing --hz 50` for the optional motor-disabled command timing test.
-The test sends zero rate by default. `--rate -100` exercises a signed
-dry-run rate of −100 STEP pulses/s. The physical STEP rate for these USB
-commands is zero. The terminal reports rate latency and missed host slots
-for this bench mode. The LCD still has its existing bench jog controls.
-
-USB commands operate on telemetry and the dry-run timing backend.
-Powered feedback is controlled locally from the Test PID screen.
-UART0 retains its diagnostics and local stop command.
+priority. If the host stops reading, the firmware keeps the latest snapshot
+for each feeder and continues running the onboard controller.
 
 ### USB wire format
 
@@ -255,6 +228,28 @@ still produce T1. USB stream reset, detach or terminal close clears the
 subscription and pending dry-run state. Under transmit backpressure, the
 firmware retains pending acknowledgments and sends the latest available
 snapshot when there is room.
+
+#### Feeder selection records
+
+The interactive client and a future OctoPrint plugin can send the same records
+on the SKR port. Send one command at a time and match the reply by sequence.
+
+| Record | Fields in wire order |
+| --- | --- |
+| `U1` request | Sequence u32, uppercase opcode, feeder digit |
+| `V1` reply | Echoed sequence u32, result digit, selection mask u16 |
+
+Use `N` to select a feeder and `F` to clear it, with the LCD feeder number
+`1`–`5`. Use `R 0` for a global reset or `Q 0` to query the current
+selection. Results are `0` accepted, `4` invalid opcode or feeder, and
+`5` board fault preventing a new selection. Bit 0 maps to Feeder 1 and
+bit 4 maps to Feeder 5. The sequence correlates replies. The firmware does
+not use it for session ownership or replay filtering.
+
+For example, send `U1 00000001 N 3` followed by LF. If only Feeder 3 is
+selected, the device replies `V1 00000001 0 0004` followed by LF. A USB
+stream reset drops partial requests and pending replies. A reconnecting
+client can query the current selection before deciding what to send next.
 
 ## SKR 1.4 Turbo
 

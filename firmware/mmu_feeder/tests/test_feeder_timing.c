@@ -6,6 +6,7 @@
 
 #include "ads1015.h"
 #include "feeder_timing.h"
+#include "feeder_panel.h"
 #include "feeder_proportional.h"
 #include "feeder_state.h"
 #include "hal.h"
@@ -39,6 +40,36 @@ enum { NO_ADC_ERROR_FEEDER = FEEDER_CHANNEL_COUNT };
 static uint8_t adc_error_feeder = NO_ADC_ERROR_FEEDER; /* Zero-based failing input or the no-error sentinel. */
 static bool board_fault; /* Emulates the board-wide fault latch. */
 static bool blocked; /* Simulate USB backpressure by declining IN packets. */
+
+/* Capture selection requests at the panel boundary without linking hardware. */
+static uint8_t selected_feeders;
+
+bool feeder_panel_request_servo(uint8_t index, bool active) {
+  /* Mirror the panel's range and board-fault gates so dispatch errors show
+   * up in the returned selection without starting motion.
+   */
+  assert(index < FEEDER_CHANNEL_COUNT);
+  if (active && board_fault) {
+    return false;
+  }
+  uint8_t const bit = (uint8_t)(1u << index);
+  if (active) {
+    selected_feeders |= bit;
+  } else {
+    selected_feeders &= (uint8_t)~bit;
+  }
+  return true;
+}
+
+uint8_t feeder_panel_active_feeders(void) {
+  /* The acknowledgment describes selected channels independently of motion. */
+  return selected_feeders;
+}
+
+void feeder_panel_stop_servo(void) {
+  /* Observe the single global reset operation as a full-mask clear. */
+  selected_feeders = 0u;
+}
 
 uint32_t hal_milliseconds(void) {
   /* Use a deterministic clock shared by the ADC and timing backend. */
@@ -453,6 +484,57 @@ static void test_calibrated_feedback(void) {
   *sensor = original;
 }
 
+static void test_usb_selection(void) {
+  /* Use complete record vectors so field widths and one-based indexing are
+   * checked independently of the firmware's encoder and decoder.
+   */
+  static const char *const requests[] = {
+      "U1 00000001 N 1\n", "U1 00000002 N 2\n", "U1 00000003 N 3\n",
+      "U1 00000004 N 4\n", "U1 00000005 N 5\n"};
+  static const char *const replies[] = {
+      "V1 00000001 0 0001\n", "V1 00000002 0 0003\n", "V1 00000003 0 0007\n",
+      "V1 00000004 0 000f\n", "V1 00000005 0 001f\n"};
+  static const char off_head[] = "U1 00000006";
+  static const char off_tail_and_status[] = " F 3\nU1 00000007 Q 0\n";
+  static const char off_reply[] = "V1 00000006 0 001b\n";
+  static const char status_reply[] = "V1 00000007 0 001b\n";
+  static const char bad_reset[] = "U1 00000008 R 1\n";
+  static const char bad_reset_reply[] = "V1 00000008 4 001b\n";
+  static const char reset[] = "U1 00000009 R 0\n";
+  static const char reset_reply[] = "V1 00000009 0 0000\n";
+
+  /* All five commands accumulate. Each ACK includes the unchanged peers. */
+  for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT; ++index) {
+    pass(requests[index]);
+    pass(NULL);
+    assert(strcmp(outgoing, replies[index]) == 0);
+  }
+
+  /* Fragment the off command and hold its ACK so the following status in
+   * the same packet has to wait. Only Feeder 3 should be cleared.
+   */
+  pass(off_head);
+  blocked = true;
+  pass(off_tail_and_status);
+  pass(NULL);
+  blocked = false;
+  pass(NULL);
+  assert(strcmp(outgoing, off_reply) == 0);
+  pass(NULL);
+  pass(NULL);
+  assert(strcmp(outgoing, status_reply) == 0);
+
+  /* Reject an incorrectly addressed reset before applying a valid reset
+   * to all the remaining feeders in one operation.
+   */
+  pass(bad_reset);
+  pass(NULL);
+  assert(strcmp(outgoing, bad_reset_reply) == 0);
+  pass(reset);
+  pass(NULL);
+  assert(strcmp(outgoing, reset_reply) == 0);
+}
+
 int main(void) {
   /* Use a symmetric calibration in the baseline controller tests so one
    * raw ADC count equals one normalized unit. The asymmetric calibration
@@ -539,5 +621,6 @@ int main(void) {
   test_local_pid();
   test_calibrated_feedback();
   test_concurrent_pid();
+  test_usb_selection();
   return 0;
 }

@@ -11,6 +11,15 @@ mode through the custom OctoPrint plugin before allowing it to influence the fee
 
 Strictly follow code rules defined in [Code Rules](docs/CODE_RULES.md)
 
+## Direct feeder control for bench integration
+
+The interactive Python client exercises the SKR link before implementing
+the OctoPrint plugin. It uses [feeder selection records](README.md#feeder-selection-records)
+to select or clear independent channels and to clear all five with one reset.
+The local Hall loops still own motor decisions and the LCD can temporarily
+override feedback for calibration and tests. The planned MMU monitor records
+below carry observations and have their own protocol and lifetime.
+
 ## 1. Primary integration — custom OctoPrint plugin
 
 The OctoPrint host runs two independent serial sessions. OctoPrint owns the

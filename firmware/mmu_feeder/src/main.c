@@ -90,7 +90,6 @@ static void service_communication(void) {
      * samples cannot restart any stream after a serial stop.
      */
     feeder_panel_stop_servo();
-    stepper_stop();
     value = UART_STEPPER_ACCEPTED;
     break;
   default:
@@ -126,7 +125,7 @@ int main(void) {
   static runtime_task_t tasks[] = {
       {service_control, BRINGUP_SERVICE_PERIOD_MS, 0u, PRIORITY_CONTROL, true},
       {service_communication, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_UART, true},
-      /* The USB timing backend runs in the foreground without stepper GPIO access. */
+      /* USB dispatch runs in the foreground alongside the motor service. */
       {feeder_timing_service, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_USB, true},
       {service_feedback, BRINGUP_INPUT_PERIOD_MS, 0u, PRIORITY_SENSOR, true},
       {service_storage, BRINGUP_SERVICE_PERIOD_MS, 0u, PRIORITY_STORAGE, true},

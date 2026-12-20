@@ -84,6 +84,10 @@ typedef struct {
 } servo_channel_t;
 
 static servo_channel_t servos[FEEDER_CHANNEL_COUNT];
+/* RAM-only host selection. Bit index matches the zero-based feeder index.
+ * The running requests are separate so the LCD can temporarily take ownership.
+ */
+static uint8_t active_feeders;
 static uint8_t servo_uart_owner = SERVO_NO_OWNER; /* Feeder index owning the single pending TMC2209 transaction. */
 
 /* Keep the fastest trial request within the Timer 0 rate range. */
@@ -196,56 +200,63 @@ static void stop_servo(uint8_t index, servo_state_t reason) {
   feeder_proportional_set_applied(index, 0);
 }
 
-bool feeder_panel_request_servo(uint8_t index, bool active) {
-  /* Accept releases during faults and storage operations. New requests
-   * must leave exclusive bench ownership alone and require a clear board fault latch.
-   */
-  if (index >= FEEDER_CHANNEL_COUNT) {
-    return false;
-  }
+/* Only the selected feeder pauses for sensor access or the powered PID test.
+ * Bench jogs and stall tests use Timer 0 exclusively, so they pause all five.
+ */
+static bool host_servo_allowed(uint8_t index) {
+  return ui.screen != FEEDER_UI_STEPPER && ui.screen != FEEDER_UI_STALL_TEST &&
+         !((sensor_screen() || servo_screen()) && ui.channel == index);
+}
+
+static void set_servo_request(uint8_t index, bool active) {
   servo_channel_t *const servo = &servos[index];
-  if (!active) {
-    servo->requested = false;
-    stop_servo(index, SERVO_STOP_MANUAL);
-    return true;
+  /* Preserve the history of an unchanged request. Restart a changed request
+   * from a released driver so setup and fresh feedback are required again.
+   */
+  if (servo->requested != active) {
+    stop_servo(index, active ? SERVO_IDLE : SERVO_STOP_MANUAL);
+    servo->requested = active;
   }
-  /* Keep the selected shuttle released during manual sensor work. Reject
-   * incomplete calibration before starting the driver configuration. */
-  if (hal_fault_latched() || (sensor_screen() && ui.channel == index) ||
-      !feeder_proportional_calibrated(&ui.controller->sensor[index]) ||
-      ui.screen == FEEDER_UI_STEPPER || ui.screen == FEEDER_UI_STALL_TEST) {
+}
+
+bool feeder_panel_request_servo(uint8_t index, bool active) {
+  /* Releases remain available during faults. Reject new selections while
+   * the board is faulted; calibration and ADC checks gate physical motion.
+   */
+  if (index >= FEEDER_CHANNEL_COUNT || (active && hal_fault_latched())) {
     return false;
-  }
-  for (uint8_t feeder = 0u; feeder < FEEDER_CHANNEL_COUNT; ++feeder) {
-    if (stepper_bench_enabled(feeder_sockets[feeder])) {
-      return false;
-    }
   }
 
-  /* A repeated request leaves setup and PID history in place. A fresh
-   * request starts released and waits for feedback and UART verification.
+  /* Record intent even during a menu override so exiting restores the
+   * latest host selection. An off command releases host motion immediately.
    */
-  if (!servo->requested) {
-    stop_servo(index, SERVO_IDLE);
-    servo->requested = true;
+  uint8_t const bit = (uint8_t)(1u << index);
+  if (active) {
+    active_feeders |= bit;
+  } else {
+    active_feeders &= (uint8_t)~bit;
+    if (host_servo_allowed(index)) {
+      set_servo_request(index, false);
+    }
   }
   return true;
 }
 
+uint8_t feeder_panel_active_feeders(void) {
+  /* Report intent even when safety checks or the LCD suspend stepping. */
+  return active_feeders;
+}
+
 void feeder_panel_stop_servo(void) {
-  /* Cancel diagnostic setup or sampling before UART0 releases all motors. */
-  if (ui.screen == FEEDER_UI_STALL_TEST) {
-    ui.stepper_configuring = false;
-    tmc2209_cancel();
-  }
-  /* UART stop revokes every outstanding motion request before global
-   * cancellation, so a subsequent ADC sample cannot restart a stream.
+  /* Clear host and test requests before the timer release. Clear the bench
+   * setup flag too, so future driver replies cannot enable a stopped motor.
    */
+  active_feeders = 0u;
+  ui.stepper_configuring = false;
   for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT; ++index) {
-    if (servos[index].requested || (servo_screen() && ui.channel == index)) {
-      (void)feeder_panel_request_servo(index, false);
-    }
+    set_servo_request(index, false);
   }
+  stepper_stop();
 }
 
 static void service_servo(uint8_t index, tmc2209_result_t result, bool uart_busy) {
@@ -262,7 +273,12 @@ static void service_servo(uint8_t index, tmc2209_result_t result, bool uart_busy
    * accepted before preferences were restored from SD. */
   const feeder_sensor_settings_t *sensor = &ui.controller->sensor[index];
   if (!feeder_proportional_calibrated(sensor)) {
-    (void)feeder_panel_request_servo(index, false);
+    /* Keep the selection while waiting for a usable calibration, but
+     * release the socket once and require fresh conversions on recovery.
+     */
+    if (servo->state != SERVO_RETRY_FEEDBACK) {
+      stop_servo(index, SERVO_RETRY_FEEDBACK);
+    }
     return;
   }
 
@@ -400,6 +416,16 @@ static void service_servo(uint8_t index, tmc2209_result_t result, bool uart_busy
  * verified setup is required before either motor screen can energize a socket.
  */
 static void service_motor_driver(void) {
+  /* Reconcile host requests before touching the driver UART. The local
+   * PID visit owns its selected socket until exit, including after a stop.
+   */
+  for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT; ++index) {
+    if (!(servo_screen() && ui.channel == index)) {
+      bool const selected = (active_feeders & (1u << index)) != 0u;
+      set_servo_request(index, selected && host_servo_allowed(index));
+    }
+  }
+
   /* Drain boot setup as well as requests made from either motor screen. */
   uint16_t load;
   tmc2209_result_t const result = tmc2209_service(&load);
@@ -535,7 +561,7 @@ void feeder_panel_input(void) {
       page = PANEL_TITLE_PAGE;
       /* A modal must not intercept the click that exits powered feedback. */
       if (servo_screen()) {
-        (void)feeder_panel_request_servo(ui.channel, false);
+        set_servo_request(ui.channel, false);
         (void)feeder_ui_press(&ui);
       }
       /* Keep a stop available on the first press even when storage
@@ -600,7 +626,7 @@ void feeder_panel_input(void) {
      * when storage is busy. A later entry starts a fresh visit.
      */
     if (servo_screen()) {
-      (void)feeder_panel_request_servo(ui.channel, false);
+      set_servo_request(ui.channel, false);
     }
     /* Capture from the freshest sample at the accepted press. The display
      * snapshot can be older because it stays fixed across multiple strips. */
@@ -610,14 +636,19 @@ void feeder_panel_input(void) {
     bool const entering_from_menu = ui.screen == FEEDER_UI_MENU;
     feeder_ui_action_t const action = feeder_ui_press(&ui);
     if (entering_from_menu && sensor_screen()) {
-      /* Release any foreground request for this feeder before manual work.
-       * The next display refresh samples the newly selected feeder. */
-      (void)feeder_panel_request_servo(ui.channel, false);
+      /* The motor service pauses this feeder before manual work. Refresh
+       * the readout from the newly selected feeder on the next display pass.
+       */
       ui.sensor_valid = false;
     }
     if (servo_screen()) {
-      /* Entry requests feedback for the selected feeder for this visit. */
-      (void)feeder_panel_request_servo(ui.channel, true);
+      /* Start the test with fresh PID history even if this socket was
+       * already running under host control. Preserve its host selection.
+       */
+      set_servo_request(ui.channel, false);
+      if (!hal_fault_latched()) {
+        set_servo_request(ui.channel, true);
+      }
     }
     switch (action) {
       case FEEDER_UI_SAVE:

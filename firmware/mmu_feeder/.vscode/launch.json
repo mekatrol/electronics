@@ -1,23 +1,20 @@
 {
-    // Start the live feeder monitor on the selected USB port.
+    // Start the interactive OctoPrint mock on the selected USB port.
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "USB live feeder feedback",
+            // Read interactive commands from the terminal while debugpy is attached.
+            "name": "Mock OctoPrint",
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/tools/usb_connectivity.py",
             "cwd": "${workspaceFolder}",
-            "console": "internalConsole",
-            // Route Python output into the Debug Console as each record arrives.
-            "redirectOutput": true,
-            "internalConsoleOptions": "openOnSessionStart",
+            "console": "integratedTerminal",
             "python": "${workspaceFolder}/.venv/bin/python",
-            "args": ["--port", "${input:feederUsbPort}", "--proportional"],
-            // Report expected USB errors in the Debug Console without raising SystemExit.
+            "args": ["--port", "${input:feederUsbPort}"],
             "env": {"MMU_FEEDER_VSCODE": "1"},
             "windows": {
-                // Windows uses a different virtual environment layout.
+                // Windows virtual environments put the interpreter in Scripts.
                 "python": "${workspaceFolder}/.venv/Scripts/python.exe"
             }
         }
