@@ -63,15 +63,18 @@ enum {
   FEEDER_JOG_MAX = 300u, /* Bound a jog to 30,000 STEP pulses. */
   FEEDER_FEED_RATE_UNIT_PPS = 100u, /* STEP pulses/s per encoder detent and storage unit. */
   FEEDER_FEED_RATE_MIN = 1u, /* 100 STEP pulses/s for slow bench motion. */
-  FEEDER_FEED_RATE_DEFAULT = 2u, /* Preserve the initial 200 STEP pulses/s. */
-  FEEDER_FEED_RATE_MAX = 20u, /* 2000 STEP pulses/s, the Timer 0 speed ceiling. */
+  FEEDER_FEED_RATE_DEFAULT = 2u, /* Default 200 STEP pulses/s for supervised bring-up. */
+  /* Shared command ceiling for jogs and feedback. A 50 us period leaves
+   * 30 us low after the 20 us STEP high interval. TODO: verify on hardware. */
+  FEEDER_STEP_RATE_MAX_PPS = 20000u,
+  FEEDER_FEED_RATE_MAX = FEEDER_STEP_RATE_MAX_PPS / FEEDER_FEED_RATE_UNIT_PPS, /* Upper setting in 100-pulse/s units. */
 };
 
 typedef struct {
   uint8_t current; /* Committed run and hold scale, in 1/32 units. */
   uint16_t jog;     /* Committed jog length, in groups of 100 STEP pulses. */
   uint8_t idle_seconds; /* Rest time before automatic release, in whole seconds. */
-  uint8_t feed_rate; /* Starting rate in units of FEEDER_FEED_RATE_UNIT_PPS. */
+  uint8_t feed_rate; /* Jog target and feedback ceiling in units of FEEDER_FEED_RATE_UNIT_PPS. */
 } feeder_stepper_settings_t;
 
 /* Signed 12-bit ADS1015 counts and the original bench fixture defaults. */

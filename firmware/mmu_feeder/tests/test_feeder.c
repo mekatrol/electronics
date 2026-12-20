@@ -259,7 +259,7 @@ static void test_home(void) {
 /* A current settings record with distinctive spool metadata for feeder five
  * exercises startup restore before testing edits and reset. */
 static uint8_t settings_sector[512] = {
-    'M', 'M', 'U', 12, /* Current signature and layout version. */
+    'M', 'M', 'U', 13, /* Current signature and layout version. */
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 5, /* Five spool records. Feeder five is loaded PETG in orange. */
     0, /* White backlight. */
     16, 1, 16, 1, 16, 1, 16, 1, 16, 1, /* Default current and low jog bytes. */
@@ -272,7 +272,7 @@ static uint8_t settings_sector[512] = {
     66, 10, 32, 11, 182, 11, 0, /* Same calibration for the next feeder. */
     66, 10, 32, 11, 182, 11, 0, /* Same calibration for the next feeder. */
     66, 10, 32, 11, 182, 11, 0, /* Same calibration for the next feeder. */
-    107, /* CRC-8 over bytes 0 through 81. */
+    10, /* CRC-8 over bytes 0 through 81. */
 };
 static sd_card_state_t card_state = SD_CARD_INITIALIZING;
 static sd_write_state_t write_state;
@@ -561,6 +561,13 @@ static void test_panel(void) {
   assert(strcmp(line, "Test PID") == 0);
   assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
   assert(ui.screen == FEEDER_UI_TEST_PID);
+  /* A PID detent updates the same per-feeder rate that Stepper edits.
+   * Restoring the value keeps this UI fixture independent of later saves. */
+  uint8_t const original_rate = controller.stepper[ui.channel].feed_rate;
+  feeder_ui_move(&ui, true);
+  assert(controller.stepper[ui.channel].feed_rate == original_rate + 1u);
+  feeder_ui_move(&ui, false);
+  assert(controller.stepper[ui.channel].feed_rate == original_rate);
   assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
   feeder_ui_move(&ui, false);
   assert(!feeder_ui_line(&ui, 1u, line));
@@ -688,8 +695,8 @@ static void test_panel(void) {
     TEST_MOTOR_FIVE_JOG_HIGH = 41u,   /* Upper byte of the extended jog count. */
     TEST_MOTOR_FIVE_RATE = 46u,       /* Feed rate in units of 100 pulses/s. */
     TEST_JOG_BYTE_BITS = 8u,          /* Bits per on-card jog count byte. */
-    TEST_SETTINGS_VERSION = 12u,     /* Current reduced settings record. */
-    TEST_PREVIOUS_VERSION = 11u,     /* Superseded record with stall settings. */
+    TEST_SETTINGS_VERSION = 13u,     /* Current shared-rate settings record. */
+    TEST_PREVIOUS_VERSION = 12u,     /* Rejected record with a jog-only rate field. */
     TEST_SETTINGS_CRC = 82u,         /* Checksum immediately after the Hall records. */
     TEST_SENSOR_FIVE_LOW = 75u,        /* First byte of feeder five's biased low ADC count. */
     TEST_SENSOR_FIVE_DIRECTION = 81u,  /* Reversed polarity byte for feeder five. */

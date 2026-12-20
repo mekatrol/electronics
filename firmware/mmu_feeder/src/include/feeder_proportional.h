@@ -19,8 +19,6 @@ enum {
   FEEDER_P_GAIN = 25,                  /* Small initial trial gain of 0.25 pulses/s per position unit. */
   FEEDER_P_LIMIT_PPS = 100,            /* Symmetric baseline P request limit. */
   FEEDER_PID_DEADBAND_COUNTS = 20, /* Half-width in normalized position units, zero for no band. */
-  FEEDER_P_FAST_FEED_LIMIT_PPS = 2000, /* Symmetric request limit for active feedback. */
-  FEEDER_PID_BASE_CAP_PPS = FEEDER_P_FAST_FEED_LIMIT_PPS, /* Entry and recovery cap for both directions in pulses/s. */
   FEEDER_P_FEED_CAP_INACTIVE = 0,      /* Restore shadow gain while the Sensor servo is inactive. */
   FEEDER_P_MAX_AGE_MS = 250,            /* Feedback cutoff above the measured 169 ms scan interval. */
   FEEDER_PID_DEFAULT_KI = 0,           /* Hundredths of pulses/s per normalized position unit-second. TODO: verify on hardware before enabling. */

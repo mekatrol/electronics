@@ -224,9 +224,13 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
         }
       }
       break;
-    case FEEDER_UI_TEST_PID:
-      /* The panel owns the powered test's rate adjustment. */
+    case FEEDER_UI_TEST_PID: {
+      /* Adjust the same committed setting used by the Stepper menu.
+       * The panel applies the new feedback gain and queues the SD save. */
+      feeder_stepper_settings_t *motor = &ui->controller->stepper[ui->channel];
+      motor->feed_rate = move(motor->feed_rate, FEEDER_FEED_RATE_MIN, FEEDER_FEED_RATE_MAX, forward);
       break;
+    }
     case FEEDER_UI_SENSOR:
       /* Only Back and Calibrate are selectable. The ADC row is read-only. */
       ui->value = move(ui->value, SENSOR_BACK, SENSOR_CALIBRATE, forward);

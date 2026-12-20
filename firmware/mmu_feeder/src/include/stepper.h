@@ -4,6 +4,7 @@
 #ifndef STEPPER_H
 #define STEPPER_H
 
+#include "feeder_state.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -40,7 +41,7 @@ bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulse
                         uint16_t pulses_per_second);
 
 /* Maximum rate magnitude per feedback stream, in STEP pulses/s. */
-enum { STEPPER_SENSOR_MAX_PPS = 2000u };
+enum { STEPPER_SENSOR_MAX_PPS = FEEDER_STEP_RATE_MAX_PPS };
 
 /* Start or update an active Sensor stream. The caller verifies driver
  * current and supplies a nonzero rate and absolute millisecond expiry.
@@ -57,7 +58,7 @@ void stepper_sensor_stop(stepper_channel_t channel);
 bool stepper_sensor_running(stepper_channel_t channel);
 
 /* Change the target rate of an active waveform, in whole STEP pulses/s.
- * Accepts 50–2000 pulses/s. Timer 0 approaches the rate at pulse boundaries
+ * Accepts 50–20,000 pulses/s. Timer 0 approaches the rate at pulse boundaries
  * while preserving direction and the remaining count. Returns false for
  * an idle socket or a rate outside the timer range.
  */

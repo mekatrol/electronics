@@ -67,7 +67,7 @@ static const feeder_filament_t defaults = {
  * so a reboot restores the color shown after reset.
  */
 static const feeder_backlight_t backlight_default = FEEDER_BACKLIGHT_WHITE;
-/* Use the same safe startup values for reset and pre-stepper records. */
+/* Use the same safe startup values for startup and SD initialization. */
 static const feeder_stepper_settings_t stepper_defaults = {
     FEEDER_CURRENT_DEFAULT,
     FEEDER_JOG_MIN,
@@ -86,7 +86,7 @@ static const uint8_t signature[] = {'M', 'M', 'U'};
  * on the compiler's padding or enum sizes.
  */
 enum {
-  SETTINGS_VERSION = 12u, /* Current layout ends after the Hall sensor records. */
+  SETTINGS_VERSION = 13u, /* The rate field configures both jogs and feedback. */
   /* The version occupies one byte immediately after the file signature. */
   VERSION_OFFSET = sizeof(signature),
   /* The first channel record starts immediately after the version byte. */
@@ -112,7 +112,7 @@ enum {
   BRIGHTNESS_OFFSET = IDLE_TIMEOUT_OFFSET + FEEDER_CHANNEL_COUNT,
   STATUS_DURATION_OFFSET = BRIGHTNESS_OFFSET + 1u, /* Dialog duration in seconds. */
   JOG_HIGH_OFFSET = STATUS_DURATION_OFFSET + 1u, /* Upper jog length byte per feeder. */
-  FEED_RATE_OFFSET = JOG_HIGH_OFFSET + FEEDER_CHANNEL_COUNT, /* Rates in 100 pulses/s. */
+  FEED_RATE_OFFSET = JOG_HIGH_OFFSET + FEEDER_CHANNEL_COUNT, /* One shared rate per feeder in 100 pulses/s units. */
   SENSOR_OFFSET = FEED_RATE_OFFSET + FEEDER_CHANNEL_COUNT, /* Start of the Hall ADC records. */
   SENSOR_LOW_FIELD = 0u, /* Two bytes for the lowest ADC count. */
   SENSOR_MID_FIELD = 2u, /* Two bytes for the deflection setpoint. */
@@ -163,7 +163,7 @@ static uint8_t checksum(uint8_t length) {
   return crc;
 }
 
-/* Require the three identifying bytes and a recognized layout version.
+/* Require the three identifying bytes and the current settings version.
  */
 static bool has_signature(void) {
   /* Check each identifying byte before interpreting the version.

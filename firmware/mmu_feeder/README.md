@@ -130,14 +130,12 @@ feed and permits corrective retract, including at readings above 1000.
 These corrections let the feeder follow the midpoint while the MMU
 or another external system feeds or retracts filament.
 
-**Rate cap** limits STEP pulses per second in both directions. The
-[current entry and recovery setting](src/include/feeder_proportional.h)
-is **2,000 pulses/s**, up from the original 47 pulses/s baseline. When
-the servo is ready, the encoder adjusts the cap in 50 pulses/s steps
-between `FEEDER_PID_BASE_CAP_PPS` and
-`SERVO_MAX_FEED_PPS` in
-[src/menu/feeder_panel.c](src/menu/feeder_panel.c). With both set to 2,000,
-the cap is fixed at 2,000. The cap also selects a symmetric P gain.
+Each feeder has one saved **Feed rate (pps)** from **100 to 20,000 STEP
+pulses/s**, in 100 pulses/s steps. Set it in **Stepper** or turn the encoder
+in **Test PID**. Both edit the same SD setting. Test PID displays it as
+**Rate cap**, the bidirectional limit used in Test PID and USB `on`.
+Stepper jogs use it as their target speed. The cap also selects a symmetric
+P gain. A clean SD initialization sets each feeder to **200 pulses/s**.
 At 2,000 the display shows `Kp x100 931`, or 9.31 pulses/s per normalized position unit beyond the deadband. `Req` is the controller's signed request. `Out` shows the
 signed rate applied by Timer 0 and is zero when idle.
 
@@ -167,14 +165,22 @@ its own measurement slope and integral.
 ### Feedback timing and stops
 
 Timer 0 generates a continuous STEP stream between Hall conversions.
-At 2,000 pulses/s the nominal period is 500 µs and STEP stays high for
-20 µs. A same-direction update preserves phase and ENABLE. A reversal
+Feedback uses a 50 µs phase tick and groups STEP edges across the five
+sockets, allowing up to 20,000 commanded pulses/s per channel with up to
+40,000 timer interrupts/s for the group. The one-shot matches reserve
+20 µs high and, at the ceiling, 30 µs low. Interrupt service and rearming
+add to the nominal period. TODO: verify on hardware the actual frequency,
+jitter and interrupt load with all five channels active and the LCD, USB
+and sensor services running. Check STEP with the motors disconnected
+before testing loaded tracking one channel at a time.
+
+A same-direction update preserves phase and ENABLE. A reversal
 stops STEP before changing DIR. A zero request releases the driver.
 The timer also releases each socket’s ENABLE at 250 ms of its own sample age. After feedback
 loss, the servo waits for two fresh valid readings, verifies driver
 configuration again and waits for another fresh reading before stepping.
-Driver UART or timer failures add a 500 ms retry delay. A pause restores
-the configured entry cap. Zero saved current keeps the driver off.
+Driver UART or timer failures add a 500 ms retry delay. Zero saved current
+keeps the driver off.
 
 USB sends feedback in the foreground with command acknowledgments taking
 priority. If the host stops reading, the firmware keeps the latest snapshot
@@ -208,7 +214,7 @@ validity and clears F1 error and request.
 | `Q` | Request T1 status. |
 | `M` | Subscribe to F1 for all five feeders. |
 | `A` | Arm a dry run with a new nonzero session ID and a current valid sample reference. |
-| `R` | Set a dry-run rate from −2,000 to +2,000 pulses/s using the latest valid sample sequence. |
+| `R` | Set a dry-run rate from −20,000 to +20,000 pulses/s using the latest valid sample sequence. |
 | `S`, `D` | Clear the dry-run rate and release the session, including when feedback is invalid. |
 
 Only `R` accepts a nonzero rate. Commands within an active dry-run
@@ -339,9 +345,8 @@ existing settings record to **Unloaded**, **PLA**, and **Black** for all five
 feeders, a **White** backlight at **25%**, and each stepper’s defaults of **16/32**
 current, **100** jog pulses and a **20-second** idle timeout. Reset also restores
 the default status duration and Hall sensor calibration. The card keeps its format and
-other files. Firmware using settings format 12 requires **Initialise SD card → Reset and
-save** for cards prepared by earlier firmware. This creates a fresh record with defaults
-for the remaining settings.
+other files. This firmware uses settings format 13. Initialise the SD
+settings before saving changes.
 Confirming the reset returns to Home. Wait for `SD initialised` before
 removing power. The message is posted after settings load successfully at boot or an SD
 settings reset completes.
@@ -351,14 +356,9 @@ directory.
 Power down before removing or inserting the card. The firmware starts the
 onboard card in SPI mode at 400 kHz and switches to 15 MHz after initialization.
 Load, Unload, and committed editor changes queue a save of all five feeders’
-filament and stepper settings, backlight color and brightness, and status duration. Existing version-one
-and version-two files load with default stepper settings. Version-three
-files retain current and jog settings and default each timeout to 20 seconds.
-Versions one through four default brightness to **25%**, matching the previous
-level. Version one defaults the color to white. Versions one through five
-default the status duration to **1 second**. Older files upgrade to version
-six on the next save. Motor enable and motion state are never saved. The LCD shows `SD saved`
-after the card reports completion and the firmware reads back and verifies the
+filament, shared feed rate, other stepper settings, backlight color and
+brightness, and status duration. Motor enable and motion state are never
+saved. The LCD shows `SD saved` after the card reports completion and the firmware reads back and verifies the
 written sector.
 At boot, the LCD shows `Config loaded` after restoring settings from the SD card.
 `SD init failed` indicates that the card did not initialize at boot. Edits
@@ -416,8 +416,6 @@ Select **Direction** to toggle between **Normal** (counts rise toward feed)
 and **Flipped** (counts fall toward feed). This reverses the feedback
 correction and swaps which physical direction is blocked at each ADC limit.
 Each feeder's points and direction are saved to the existing `FEEDER.CFG`.
-Older settings files load with the original 578 / 800 / 950 counts and Normal
-direction for all feeders.
 
 See the [ADS1015 datasheet](https://www.ti.com/lit/ds/symlink/ads1015.pdf).
 
@@ -564,8 +562,8 @@ controls the pins. [SKR 1.4 pin reference](https://github.com/MarlinFirmware/Mar
 [NXP LPC1769 timer reference](https://media.digikey.com/pdf/Data%20Sheets/NXP%20PDFs/LPC176x%2C5x_UM.pdf#page=501)
 
 On UART0 at 115200 8N1, send `!` to stop and disable all active motors.
-The firmware replies `+` once the stop is processed. Legacy `x` and `X`
-commands reply `-` and other bytes echo. Use a 3.3 V logic adapter.
+The firmware replies `+` once the stop is processed and echoes other
+bytes. Use a 3.3 V logic adapter.
 
 ### Per-feeder stepper controls
 
@@ -601,9 +599,11 @@ socket. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
   to adjust the rate live and press it to stop and release the driver.
   The final adjusted rate is saved to SD after the jog finishes or is stopped.
   After an idle release, select **Enable** before jogging again.
-- **Feed rate (pps)** sets the selected feeder’s starting speed from
-  **100 to 2,000 STEP pulses/s** in increments of 100. New settings
-  start at **200 STEP pulses/s**. Timer 0 applies live rate commands at
+- **Feed rate (pps)** sets the selected feeder’s jog target and feedback ceiling from
+  **100 to 20,000 STEP pulses/s** in increments of 100. New settings
+  start at **200 STEP pulses/s**. Jogs targeting more than 2,000 pulses/s
+  launch at 2,000 pulses/s and ramp toward the selected rate. Timer 0
+  applies live rate commands at
   pulse boundaries while preserving the jog’s direction and pulse count.
   Filament travel per pulse depends on the drive mechanism.
 - **Idle timeout (s)** sets the selected feeder’s hold time from **1 to 120**

@@ -41,11 +41,12 @@ enum {
   MICROSECONDS_PER_SECOND = 1000000u, /* Convert clock hertz to ticks/us. */
   STEP_HIGH_US = 20u, /* STEP high interval in microseconds, ample for driver sampling. */
   STEP_SETUP_US = 1000u, /* Allow DIR and ENABLE to settle before stepping. */
-  MIN_STEP_PERIOD_US = 500u, /* Limit CPU interrupt rate to 4000 edges/sec. */
+  MIN_STEP_PERIOD_US = MICROSECONDS_PER_SECOND / FEEDER_STEP_RATE_MAX_PPS, /* 50 us at the command ceiling. */
+  JOG_LAUNCH_PERIOD_US = 500u, /* Limit the commanded launch to 2000 pulses/s before the ramp. */
   MAX_STEP_PERIOD_US = 20000u, /* Bound the time between steps to 20 ms. */
-  SENSOR_TICK_US = MIN_STEP_PERIOD_US, /* 500 us phase tick supports one STEP per tick at 2000 pulses/s. */
+  SENSOR_TICK_US = MIN_STEP_PERIOD_US, /* One grouped STEP opportunity per 50 us, with up to one extra falling-edge IRQ. */
   SENSOR_TICKS_PER_SECOND = MICROSECONDS_PER_SECOND / SENSOR_TICK_US, /* Phase units per STEP. */
-  SENSOR_SETUP_TICKS = STEP_SETUP_US / SENSOR_TICK_US, /* Skip two ticks so even a partial first interval leaves at least 1 ms before STEP. */
+  SENSOR_SETUP_TICKS = (STEP_SETUP_US + SENSOR_TICK_US - 1u) / SENSOR_TICK_US, /* Skip enough ticks for 1 ms even if the first is already due. */
   STALL_RAMP_START_PPS = 200u, /* Low-speed launch before ramping to the test target. */
   STALL_SETTLE_US = 20000u, /* Give StealthChop time to regulate at standstill. */
   STEP_RAMP_DIVISOR = 32u, /* Change the period by at most about 3% per pulse. */
@@ -55,6 +56,8 @@ enum {
 /* A phase tick can emit at most one rising edge and must leave a low
  * interval after the STEP pulse, even at the maximum Sensor rate. */
 _Static_assert((int)STEPPER_SENSOR_MAX_PPS <= (int)SENSOR_TICKS_PER_SECOND &&
+               SENSOR_TICKS_PER_SECOND - 1u + STEPPER_SENSOR_MAX_PPS <= UINT16_MAX &&
+               SENSOR_SETUP_TICKS <= UINT8_MAX &&
                STEP_HIGH_US < SENSOR_TICK_US,
                "Timer 0 Sensor tick must fit the maximum STEP rate");
 
@@ -204,8 +207,10 @@ static bool start_waveform(stepper_channel_t channel, bool dir_high,
      */
     cancel_match();
     gpio_write(pins[channel].dir, dir_high);
-    step_period_us = period_us;
-    step_target_us = step_period_us;
+    /* Faster jogs start at the launch rate and use the
+     * falling-edge ramp to reach the target without a full-speed launch. */
+    step_period_us = period_us < JOG_LAUNCH_PERIOD_US ? JOG_LAUNCH_PERIOD_US : period_us;
+    step_target_us = period_us;
     remaining = count;
     continuous_motion = continuous;
     step_high = false;
@@ -266,7 +271,9 @@ static uint32_t speed_period(uint16_t pulses_per_second) {
       pulses_per_second > MICROSECONDS_PER_SECOND / MIN_STEP_PERIOD_US) {
     return 0u;
   }
-  return MICROSECONDS_PER_SECOND / pulses_per_second;
+  /* Round the period up so timer quantization never commands a rate
+   * above the operator's target. */
+  return (MICROSECONDS_PER_SECOND + pulses_per_second - 1u) / pulses_per_second;
 }
 
 bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulses,

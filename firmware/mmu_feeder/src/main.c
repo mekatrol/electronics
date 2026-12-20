@@ -59,11 +59,8 @@ static void service_feedback(void) {
 
 /* UART stop and reply bytes use ASCII. The LCD starts powered movement. */
 enum {
-  UART_JOG_X_LOW = 'x', /* Legacy X command, rejected on UART. */
-  UART_JOG_X_HIGH = 'X', /* Legacy X command, rejected on UART. */
   UART_STOP_STEPPER = '!', /* Cancel an active jog, stall test, hold or servo. */
   UART_STEPPER_ACCEPTED = '+', /* Stop processed. */
-  UART_STEPPER_REJECTED = '-', /* Legacy serial start rejected. */
 };
 
 static void service_communication(void) {
@@ -77,24 +74,12 @@ static void service_communication(void) {
     return;
   }
 
-  /* Keep serial stop and the rejection reply for legacy starts. Other
-   * bytes continue to serve as a communication loopback.
+  /* Revoke feedback before releasing Timer 0 so subsequent samples
+   * cannot restart motion after a serial stop. Echo other bytes for loopback.
    */
-  switch (value) {
-  case UART_JOG_X_LOW:
-  case UART_JOG_X_HIGH:
-    value = UART_STEPPER_REJECTED;
-    break;
-  case UART_STOP_STEPPER:
-    /* Revoke all feedback requests before releasing Timer 0 so fresh
-     * samples cannot restart any stream after a serial stop.
-     */
+  if (value == UART_STOP_STEPPER) {
     feeder_panel_stop_servo();
     value = UART_STEPPER_ACCEPTED;
-    break;
-  default:
-    /* Keep existing loopback behavior for unreserved bytes. */
-    break;
   }
 
   /* Queue the acknowledgment or echo without waiting for UART transmission. */

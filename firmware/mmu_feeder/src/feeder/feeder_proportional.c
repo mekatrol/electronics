@@ -254,7 +254,7 @@ void feeder_proportional_service(const feeder_controller_t *controller) {
      * applies the selected rate cap and direction-specific travel guards. */
     bool const fast_servo = local_servo && control->gain > FEEDER_P_GAIN;
     state->gain = fast_servo ? control->gain : FEEDER_P_GAIN;
-    int32_t const limit = fast_servo ? FEEDER_P_FAST_FEED_LIMIT_PPS : FEEDER_P_LIMIT_PPS;
+    int32_t const limit = fast_servo ? FEEDER_STEP_RATE_MAX_PPS : FEEDER_P_LIMIT_PPS;
     int64_t rate = local_servo && (control->ki != 0 || control->kd != 0) ?
         pid_rate(control, &state->sample, sensor, position, error, limit) :
         (int64_t)error * state->gain / PID_RATE_SCALE;

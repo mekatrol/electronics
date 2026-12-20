@@ -18,7 +18,6 @@
 enum {
   FEEDER_TWO = 1u, /* Zero-based feeder index, mapped to 0x48 A1. TODO: verify on hardware. */
   SAMPLE_MAX_AGE_MS = 100u, /* Reject old references while allowing the existing ADC scan. */
-  RATE_MAX_PPS = 2000, /* Dry-run signed rate bound, matching the jog backend's upper rate. */
   HEX_RADIX = 16u, /* Fixed-width ASCII hexadecimal fields on the wire. */
   HEX_DIGIT_BITS = 4u, /* Bits represented by one hexadecimal digit. */
   HEX_WORD = 8u, /* Digits in a 32-bit session, sequence or millisecond tick. */
@@ -238,7 +237,10 @@ static command_result_t validate(const command_t *command, uint32_t now) {
     }
     break;
   case OP_RATE:
-    if (command->rate < -RATE_MAX_PPS || command->rate > RATE_MAX_PPS) {
+    /* Validate the signed dry-run rate against the same per-channel STEP
+     * range that the jog and feedback paths can command. */
+    if (command->rate < -(int32_t)FEEDER_STEP_RATE_MAX_PPS ||
+        command->rate > (int32_t)FEEDER_STEP_RATE_MAX_PPS) {
       return RESULT_VALUE;
     }
     break;

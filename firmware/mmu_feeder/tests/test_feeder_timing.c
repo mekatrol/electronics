@@ -223,12 +223,12 @@ static void test_fast_proportional_servo(void) {
     REFERENCE_COUNTS = FEEDER_P_SETPOINT_COUNTS - FEEDER_PID_REFERENCE_SPAN, /* Symmetric fixture low endpoint. */
     RETRACT_TEST_COUNTS = 1061, /* Reported high endpoint on the rising Hall branch. */
     BASELINE_REQUEST_PPS = 53, /* 215 counts times 0.25, truncated. */
-    FAST_GAIN = 931, /* Rounded-up hundredths needed for 2000 pulses/s at the reference. */
+    FAST_GAIN = 9303, /* Rounded-up hundredths needed for 20,000 pulses/s at the reference. */
     BAND = FEEDER_PID_DEADBAND_COUNTS, /* Normalized half-width, equal to raw counts in this symmetric fixture. */
     REFERENCE_SCALED_PPS = ((FEEDER_P_SETPOINT_COUNTS - REFERENCE_COUNTS - BAND) *
         FAST_GAIN) / FEEDER_P_GAIN_SCALE, /* Unclamped rate for error beyond the band. */
-    REFERENCE_REQUEST_PPS = REFERENCE_SCALED_PPS > FEEDER_P_FAST_FEED_LIMIT_PPS ?
-        FEEDER_P_FAST_FEED_LIMIT_PPS : REFERENCE_SCALED_PPS, /* Zero width reaches the limit. */
+    REFERENCE_REQUEST_PPS = REFERENCE_SCALED_PPS > FEEDER_STEP_RATE_MAX_PPS ?
+        FEEDER_STEP_RATE_MAX_PPS : REFERENCE_SCALED_PPS, /* Zero width reaches the limit. */
     EDGE_REQUEST_PPS = FAST_GAIN / FEEDER_P_GAIN_SCALE, /* Truncated request one count outside. */
     MATCHED_RETRACT_COUNTS = FEEDER_P_SETPOINT_COUNTS +
         (FEEDER_P_SETPOINT_COUNTS - REFERENCE_COUNTS), /* Same error magnitude with opposite sign. */
@@ -241,7 +241,7 @@ static void test_fast_proportional_servo(void) {
   feeder_proportional_service(&controller);
   const feeder_p_snapshot_t *const state = feeder_proportional_snapshot(TEST_FEEDER);
   assert(state->requested_pps == BASELINE_REQUEST_PPS);
-  feeder_proportional_set_feed_cap(TEST_FEEDER, FEEDER_P_FAST_FEED_LIMIT_PPS);
+  feeder_proportional_set_feed_cap(TEST_FEEDER, FEEDER_STEP_RATE_MAX_PPS);
   feeder_proportional_service(&controller);
   assert(state->requested_pps == BASELINE_REQUEST_PPS);
 
@@ -259,7 +259,7 @@ static void test_fast_proportional_servo(void) {
   ++sequence;
   feeder_proportional_service(&controller);
   assert(state->fault == FEEDER_P_VALID);
-  assert(state->gain == FAST_GAIN && state->requested_pps == -FEEDER_P_FAST_FEED_LIMIT_PPS);
+  assert(state->gain == FAST_GAIN && state->requested_pps == -FEEDER_STEP_RATE_MAX_PPS);
 
   /* Sweep through the band in conversion order. Zero at the midpoint
    * and both edges lets the panel release the driver. One count beyond
@@ -431,6 +431,7 @@ static void test_calibrated_feedback(void) {
     HALF_HIGH = (MID + HIGH) / 2, /* ADC reading halfway toward Max. */
     BAND_LOW = 851, /* Six raw counts from Mid, inside the normalized band. */
     BAND_HIGH = 885, /* Twenty-eight raw counts from Mid, inside the normalized band. */
+    FIXTURE_CAP_PPS = 2000, /* Rate in pulses/s for the expected 9.31 gain. */
     EXPECTED_HALF_PPS = 814, /* (215/2 − 20) × 9.31, truncated once to whole pulses/s. */
     EXPECTED_ENDPOINT_PPS = 1815, /* (215 − 20) × 9.31, truncated to whole pulses/s. */
     SAMPLE_MS = 100, /* Fixed interval for comparing mirrored derivative and integral history. */
@@ -444,7 +445,8 @@ static void test_calibrated_feedback(void) {
   /* Equal fractional positions must yield equal speed, despite unequal
    * raw counts. Keep telemetry in raw counts and exercise the scaled band. */
   assert(feeder_proportional_calibrated(sensor));
-  feeder_proportional_set_feed_cap(TEST_FEEDER, FEEDER_P_FAST_FEED_LIMIT_PPS);
+  /* Use the fixture rate for the expected gain and symmetry checks. */
+  feeder_proportional_set_feed_cap(TEST_FEEDER, FIXTURE_CAP_PPS);
   int16_t const left = FEEDER_P_SETPOINT_COUNTS - HALF_LOW;
   int16_t const right = FEEDER_P_SETPOINT_COUNTS - HALF_HIGH;
   assert(pid_sample(left, SAMPLE_MS) == EXPECTED_HALF_PPS);
@@ -583,25 +585,26 @@ int main(void) {
   pass(NULL);
   assert(strcmp(outgoing, "A1 00000001 00000001 0 00000064 00000065 0000\n") == 0);
 
-  /* A negative-rate command spanning two USB packets is decoded only after
-   * LF. The ACK shows the signed shadow rate with independent timestamps.
+  /* The lower rate boundary, -20,000 pulses/s (B1E0 in signed 16-bit
+   * hexadecimal), spans two USB packets. The ACK confirms the full rate
+   * is accepted after LF and reports independent accept and apply ticks.
    */
   tick = RATE_ACCEPT_MS;
   pass("C1 00000001 0000");
-  pass("0002 00000001 R ff9c\n");
+  pass("0002 00000001 R b1e0\n");
   assert(outgoing[0] == '\0');
   tick = RATE_APPLY_MS;
   pass(NULL);
-  assert(strcmp(outgoing, "A1 00000001 00000002 0 00000066 00000067 ff9c\n") == 0);
+  assert(strcmp(outgoing, "A1 00000001 00000002 0 00000066 00000067 b1e0\n") == 0);
   pass(NULL);
-  assert(strcmp(outgoing, "T1 00000001 00000064 0320 1 00000003 1 ff9c 0000 0\n") == 0);
+  assert(strcmp(outgoing, "T1 00000001 00000064 0320 1 00000003 1 b1e0 0000 0\n") == 0);
 
   /* Repeating a rate with a fresh command identity still earns an ACK.
    * The conversion and status are unchanged, so no extra snapshot follows.
    */
-  pass("C1 00000001 00000003 00000001 R ff9c\n");
+  pass("C1 00000001 00000003 00000001 R b1e0\n");
   pass(NULL);
-  assert(strcmp(outgoing, "A1 00000001 00000003 0 00000067 00000067 ff9c\n") == 0);
+  assert(strcmp(outgoing, "A1 00000001 00000003 0 00000067 00000067 b1e0\n") == 0);
   pass(NULL);
   assert(outgoing[0] == '\0');
 
