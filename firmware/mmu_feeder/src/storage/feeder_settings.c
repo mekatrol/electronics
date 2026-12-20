@@ -132,6 +132,9 @@ enum {
   SETTINGS_CRC_POLYNOMIAL = 0x07u,
 };
 
+_Static_assert(CHECKSUM_OFFSET + 1u == FEEDER_SETTINGS_IMAGE_BYTES,
+               "Settings image size must include the final CRC byte");
+
 /* Populate each channel with startup filament and stepper defaults and
  * select the default panel backlight.
  */
@@ -152,7 +155,7 @@ void feeder_settings_defaults(feeder_controller_t *controller) {
  * changes to the preceding bytes. Mix each byte into the accumulator and
  * process its eight bits.
  */
-static uint8_t checksum(uint8_t length) {
+static uint8_t checksum(const uint8_t *record, uint8_t length) {
   uint8_t crc = 0u;
   for (uint8_t i = 0; i < length; ++i) {
     crc ^= record[i];
@@ -165,7 +168,7 @@ static uint8_t checksum(uint8_t length) {
 
 /* Require the three identifying bytes and the current settings version.
  */
-static bool has_signature(void) {
+static bool has_signature(const uint8_t *record) {
   /* Check each identifying byte before interpreting the version.
    */
   for (uint8_t i = 0; i < sizeof(signature); ++i) {
@@ -207,13 +210,14 @@ static void encode_sensor_point(uint8_t *field, int16_t counts) {
   field[SENSOR_HIGH_BYTE] = code >> SENSOR_BYTE_BITS;
 }
 
-static bool restore(feeder_controller_t *controller) {
+bool feeder_settings_import(feeder_controller_t *controller,
+                            const uint8_t record[FEEDER_SETTINGS_IMAGE_BYTES]) {
   /* Accept only the current record and validate its global preferences
    * before copying any fields into the controller. */
   uint8_t const backlight = record[BACKLIGHT_OFFSET];
   uint8_t const brightness = record[BRIGHTNESS_OFFSET];
   uint8_t const status_seconds = record[STATUS_DURATION_OFFSET];
-  if (!has_signature() || record[CHECKSUM_OFFSET] != checksum(CHECKSUM_OFFSET) ||
+  if (!has_signature(record) || record[CHECKSUM_OFFSET] != checksum(record, CHECKSUM_OFFSET) ||
       status_seconds < STATUS_MESSAGE_MIN_SECONDS || status_seconds > STATUS_MESSAGE_MAX_SECONDS ||
       backlight >= FEEDER_BACKLIGHT_COUNT || brightness < FEEDER_BRIGHTNESS_MIN ||
       brightness > FEEDER_BRIGHTNESS_MAX || brightness % FEEDER_BRIGHTNESS_STEP != 0u) {
@@ -275,6 +279,50 @@ static bool restore(feeder_controller_t *controller) {
   controller->brightness = brightness;
   controller->status_seconds = status_seconds;
   return true;
+}
+
+/* Share the on-card encoding with USB configuration snapshots. */
+void feeder_settings_export(const feeder_controller_t *controller,
+                            uint8_t record[FEEDER_SETTINGS_IMAGE_BYTES]) {
+  /* Start with the signature and format version before encoding fields. */
+  for (uint8_t i = 0; i < sizeof(signature); ++i) {
+    record[i] = signature[i];
+  }
+  record[VERSION_OFFSET] = SETTINGS_VERSION;
+  for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
+    const feeder_filament_t *filament = &controller->filament[i];
+    uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
+    fields[FILAMENT_PRESENCE_FIELD] = (uint8_t)filament->presence;
+    fields[FILAMENT_MATERIAL_FIELD] = (uint8_t)filament->material;
+    fields[FILAMENT_COLOR_FIELD] = (uint8_t)filament->color;
+
+    /* Encode each motor separately so editing one feeder preserves the
+     * preferences of its neighbors.
+     */
+    const feeder_stepper_settings_t *motor = &controller->stepper[i];
+    uint8_t *motor_fields = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
+    motor_fields[STEPPER_CURRENT_FIELD] = motor->current;
+    motor_fields[STEPPER_JOG_FIELD] = (uint8_t)motor->jog;
+    record[JOG_HIGH_OFFSET + i] = motor->jog >> JOG_BYTE_BITS;
+    record[FEED_RATE_OFFSET + i] = motor->feed_rate;
+    record[IDLE_TIMEOUT_OFFSET + i] = motor->idle_seconds;
+
+    /* Encode the calibration for this feeder, including independent points
+     * that have been saved before the other positions are adjusted. */
+    const feeder_sensor_settings_t *sensor = &controller->sensor[i];
+    uint8_t *sensor_fields = record + SENSOR_OFFSET + SENSOR_RECORD_BYTES * i;
+    encode_sensor_point(sensor_fields + SENSOR_LOW_FIELD, sensor->low);
+    encode_sensor_point(sensor_fields + SENSOR_MID_FIELD, sensor->midpoint);
+    encode_sensor_point(sensor_fields + SENSOR_HIGH_FIELD, sensor->high);
+    sensor_fields[SENSOR_REVERSED_FIELD] = sensor->reversed;
+
+  }
+  /* Store the enum as one byte so reset and the next boot agree on color. */
+  record[BACKLIGHT_OFFSET] = (uint8_t)controller->backlight;
+  record[BRIGHTNESS_OFFSET] = controller->brightness;
+  /* Store the status dialog duration before computing the checksum over the record. */
+  record[STATUS_DURATION_OFFSET] = controller->status_seconds;
+  record[CHECKSUM_OFFSET] = checksum(record, CHECKSUM_OFFSET);
 }
 
 /* Compare the complete sector after the card reports programming finished,
@@ -486,7 +534,7 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
     if (error) {
       status_message_show(error, now_ms,
                           controller->status_seconds);
-    } else if (restore(controller)) {
+    } else if (feeder_settings_import(controller, record)) {
       status_message_show(message_config_loaded, now_ms,
                           controller->status_seconds);
     } else {
@@ -507,7 +555,7 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
   }
   /* Guard an unfamiliar nonblank record against an ordinary preference save.
    */
-  if (!initializing && !has_signature() && !blank_record()) {
+  if (!initializing && !has_signature(record) && !blank_record()) {
     dirty = false;
     status_message_show(message_check_feeder_cfg, now_ms,
                         controller->status_seconds);
@@ -518,47 +566,15 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
       record[i] = 0u;
     }
   }
-  /* Encode the current signature, version and fields, using default values
-   * for a reset.
-   */
-  for (uint8_t i = 0; i < sizeof(signature); ++i) {
-    record[i] = signature[i];
+  /* Stage defaults for SD initialization without changing live preferences
+   * until the card confirms the write. */
+  if (initializing) {
+    feeder_controller_t reset_settings;
+    feeder_settings_defaults(&reset_settings);
+    feeder_settings_export(&reset_settings, record);
+  } else {
+    feeder_settings_export(controller, record);
   }
-  record[VERSION_OFFSET] = SETTINGS_VERSION;
-  for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
-    const feeder_filament_t *filament = initializing ? &defaults : &controller->filament[i];
-    uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
-    fields[FILAMENT_PRESENCE_FIELD] = (uint8_t)filament->presence;
-    fields[FILAMENT_MATERIAL_FIELD] = (uint8_t)filament->material;
-    fields[FILAMENT_COLOR_FIELD] = (uint8_t)filament->color;
-
-    /* Encode each motor separately so editing one feeder preserves the
-     * preferences of its neighbors.
-     */
-    const feeder_stepper_settings_t *motor = initializing ? &stepper_defaults : &controller->stepper[i];
-    uint8_t *motor_fields = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
-    motor_fields[STEPPER_CURRENT_FIELD] = motor->current;
-    motor_fields[STEPPER_JOG_FIELD] = (uint8_t)motor->jog;
-    record[JOG_HIGH_OFFSET + i] = motor->jog >> JOG_BYTE_BITS;
-    record[FEED_RATE_OFFSET + i] = motor->feed_rate;
-    record[IDLE_TIMEOUT_OFFSET + i] = motor->idle_seconds;
-
-    /* Encode the calibration for this feeder, including independent points
-     * that have been saved before the other positions are adjusted. */
-    const feeder_sensor_settings_t *sensor = initializing ? &sensor_defaults : &controller->sensor[i];
-    uint8_t *sensor_fields = record + SENSOR_OFFSET + SENSOR_RECORD_BYTES * i;
-    encode_sensor_point(sensor_fields + SENSOR_LOW_FIELD, sensor->low);
-    encode_sensor_point(sensor_fields + SENSOR_MID_FIELD, sensor->midpoint);
-    encode_sensor_point(sensor_fields + SENSOR_HIGH_FIELD, sensor->high);
-    sensor_fields[SENSOR_REVERSED_FIELD] = sensor->reversed;
-
-  }
-  /* Store the enum as one byte so reset and the next boot agree on color. */
-  record[BACKLIGHT_OFFSET] = (uint8_t)(initializing ? backlight_default : controller->backlight);
-  record[BRIGHTNESS_OFFSET] = initializing ? FEEDER_BRIGHTNESS_DEFAULT : controller->brightness;
-  /* Store the status dialog duration before computing the checksum over the record. */
-  record[STATUS_DURATION_OFFSET] = initializing ? STATUS_MESSAGE_DEFAULT_SECONDS : controller->status_seconds;
-  record[CHECKSUM_OFFSET] = checksum(CHECKSUM_OFFSET);
   /* Ask the FAT layer to allocate and publish the file only when the
    * explicit reset is creating a new record.
    */

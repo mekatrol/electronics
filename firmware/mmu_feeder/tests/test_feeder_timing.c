@@ -76,6 +76,27 @@ void feeder_panel_stop_servo(void) {
   selected_feeders = 0u;
 }
 
+/* Use a deterministic image here to isolate framing from the storage codec
+ * and exercise full-length requests without linking any motor hardware. */
+static uint8_t config_writes; /* Count complete writes handed to the panel. */
+static bool config_busy; /* Emulate a panel rejecting configuration access. */
+
+bool feeder_panel_read_config(uint8_t image[FEEDER_SETTINGS_IMAGE_BYTES]) {
+  /* A zero-filled fixture makes all five chunk payloads predictable. */
+  memset(image, 0, FEEDER_SETTINGS_IMAGE_BYTES);
+  return !config_busy;
+}
+
+feeder_panel_config_result_t feeder_panel_write_config(
+    const uint8_t image[FEEDER_SETTINGS_IMAGE_BYTES]) {
+  /* Verify every decoded byte, including those split across USB packets. */
+  for (size_t i = 0u; i < FEEDER_SETTINGS_IMAGE_BYTES; ++i) {
+    assert(image[i] == 0u);
+  }
+  ++config_writes;
+  return config_busy ? FEEDER_PANEL_CONFIG_BUSY : FEEDER_PANEL_CONFIG_OK;
+}
+
 uint32_t hal_milliseconds(void) {
   /* Use a deterministic clock shared by the ADC and timing backend. */
   return tick;
@@ -135,6 +156,58 @@ static void pass(const char *packet) {
   outgoing[0] = '\0';
   feeder_proportional_service(&controller);
   feeder_timing_service();
+}
+
+static void test_usb_config(void) {
+  /* The release query remains available even when configuration is busy. */
+  config_busy = true;
+  pass("K1 000000a0 V\n");
+  pass(NULL);
+  assert(strcmp(outgoing, "L1 000000a0 0 1.0.0\n") == 0);
+  pass("K1 000000a1 R\n");
+  pass(NULL);
+  assert(strcmp(outgoing, "L1 000000a1 7\n") == 0);
+
+  /* Preserve the snapshot under backpressure and emit chunks in byte order.
+   * The final chunk contains the remaining three of the 83 image bytes. */
+  config_busy = false;
+  pass("K1 000000a2 R\n");
+  blocked = true;
+  pass(NULL);
+  assert(outgoing[0] == '\0');
+  blocked = false;
+  static const char *const expected[] = {
+      "L1 000000a2 0 00 0000000000000000000000000000000000000000\n",
+      "L1 000000a2 0 14 0000000000000000000000000000000000000000\n",
+      "L1 000000a2 0 28 0000000000000000000000000000000000000000\n",
+      "L1 000000a2 0 3c 0000000000000000000000000000000000000000\n",
+      "L1 000000a2 0 50 000000\n",
+  };
+  for (size_t i = 0u; i < sizeof(expected) / sizeof(expected[0]); ++i) {
+    pass(NULL);
+    assert(strcmp(outgoing, expected[i]) == 0);
+    if (i + 1u < sizeof(expected) / sizeof(expected[0])) {
+      pass(NULL); /* Queue the next chunk in its own scheduler pass. */
+    }
+  }
+
+  /* A full upload must cross USB packets and reach the panel only at LF.
+   * Split after the first nibble to also exercise a split hex byte. */
+  static const char full_zeros[] = "0000000000000000000000000000000000000000000000000000000000000000";
+  pass("K1 000000a3 W 0");
+  pass(full_zeros);
+  pass(full_zeros);
+  assert(config_writes == 0u);
+  pass("0000000000000000000000000000000000000\n");
+  pass(NULL);
+  assert(strcmp(outgoing, "L1 000000a3 0\n") == 0);
+  assert(config_writes == 1u);
+
+  /* A short write gets a value error and never reaches the settings layer. */
+  pass("K1 000000a4 W 00\n");
+  pass(NULL);
+  assert(strcmp(outgoing, "L1 000000a4 4\n") == 0);
+  assert(config_writes == 1u);
 }
 
 static void test_proportional_monitor(void) {
@@ -610,7 +683,12 @@ int main(void) {
 
   /* An oversized prefix cannot turn the remainder into a valid command.
    * A fresh LF-delimited command is then checked normally for replay. */
-  pass("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+  /* Three full packets exceed the input buffer sized for a config upload. */
+  static const char oversize_packet[] =
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+  pass(oversize_packet);
+  pass(oversize_packet);
+  pass(oversize_packet);
   pass("C1 00000001 00000004 00000001 R 0000\n");
   assert(outgoing[0] == '\0');
   pass("C1 00000001 00000002 00000001 R 0000\n");
@@ -643,5 +721,6 @@ int main(void) {
   test_calibrated_feedback();
   test_concurrent_pid();
   test_usb_selection();
+  test_usb_config();
   return 0;
 }

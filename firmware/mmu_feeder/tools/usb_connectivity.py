@@ -1,12 +1,14 @@
-"""Exercise feeder selection over the SKR's native USB serial port."""
+"""Control feeder selection and settings over the SKR native USB serial port."""
 
 import argparse
+import json
 import math
 import os
 import random
 import re
 import sys
 import time
+from pathlib import Path
 
 BAUD_RATE = 115200  # USB CDC line coding in bits per second.
 TIMEOUT_SECONDS = 2.0  # Bound each write and the full acknowledgment wait.
@@ -51,7 +53,8 @@ CONTROL_OPERATIONS = {
 }  # Exact terminal command names and their firmware opcodes.
 CONTROL_GLOBAL = "0"  # Channel field reserved for status and reset.
 CONTROL_FEEDERS = "12345"  # LCD feeder numbers, also the wire digits.
-CONTROL_HELP = "Commands: status, reset, on 1–5, off 1–5, help, quit"
+CONTROL_HELP = ("Commands: status, reset, on 1–5, off 1–5, version, "
+                "config, config read FILE, config write FILE, help, quit")
 # V1 result digits match the firmware's command result enum. Earlier
 # firmware also used 5 for an unloaded feeder, with no way to distinguish
 # that case from a latched fault in the reply.
@@ -64,66 +67,243 @@ CONTROL_RESULTS = {
 }
 
 
-def run_control(port):
-    """Drive the existing local controller through explicit terminal requests."""
-    # Keep framing state across commands so unrelated telemetry and partial
-    # reads cannot be confused with the reply to the current request.
-    stream = records(port)
-    sequence = random.getrandbits(WORD_MASK.bit_length())
-    timeout = port.timeout
+# K1 requests and L1 replies share the control sequence space. The image
+# matches the structured FEEDER.CFG bytes stored by feeder_settings.c.
+CONFIG_PREFIX = "K1"
+CONFIG_ACK = re.compile(b"L1" + WORD + FLAG + rb"(?: (.+))?")
+CONFIG_CHUNK = re.compile(rb"([0-9a-f]{2}) ([0-9a-f]+)")
+CONFIG_RELEASE = re.compile(rb"[0-9]+\.[0-9]+\.[0-9]+")
+CONFIG_HEADER = b"MMU\x0d"  # Signature and SD settings format version 13.
+CONFIG_BYTES = 83  # Length through CRC, excluding SD sector padding.
+CONFIG_CHUNK_BYTES = 20  # Maximum settings bytes carried by one L1 record.
+CRC_POLYNOMIAL = 0x07  # Low terms of x^8 + x^2 + x + 1.
+BYTE_BITS = 8  # Bits per on-wire settings byte.
+BYTE_MASK = (1 << BYTE_BITS) - 1
+ADC_BIAS = 2048  # ADC counts use unsigned little-endian values biased by 2048.
+CONFIG_VERSION_OP = "V"  # Request the firmware release.
+CONFIG_READ_OP = "R"  # Capture a complete settings snapshot.
+CONFIG_WRITE_OP = "W"  # Apply all encoded fields in one transaction.
+CONFIG_HEX_DIGITS_PER_BYTE = 2  # Each settings byte occupies two ASCII digits.
+# Format 13 offsets and strides match feeder_settings.c. Each channel
+# field is listed as (base offset, stride in bytes), least significant first.
+PANEL_FIELDS = (
+    ("backlight", (19,)),  # Color enum after all filament records.
+    ("brightness_percent", (35,)),  # Percent following the motor idle timeouts.
+    ("status_seconds", (36,)),  # Whole seconds of LCD status display.
+)
+CHANNEL_FIELDS = (
+    ("presence", ((4, 3),), 0),  # First byte of each filament record.
+    ("material", ((5, 3),), 0),  # Second byte of each filament record.
+    ("color", ((6, 3),), 0),  # Third byte of each filament record.
+    ("current_32nds", ((20, 2),), 0),  # First byte of each motor record.
+    ("jog_100_pulses", ((21, 2), (37, 1)), 0),  # Split low and high jog bytes.
+    ("idle_seconds", ((30, 1),), 0),  # One timeout byte per motor.
+    ("feed_rate_100_pps", ((42, 1),), 0),  # One rate byte per motor.
+    ("sensor_low", ((47, 7), (48, 7)), ADC_BIAS),  # First 16-bit ADC code.
+    ("sensor_midpoint", ((49, 7), (50, 7)), ADC_BIAS),  # Second 16-bit ADC code.
+    ("sensor_high", ((51, 7), (52, 7)), ADC_BIAS),  # Third 16-bit ADC code.
+    ("sensor_reversed", ((53, 7),), 0),  # Direction flag after the ADC codes.
+)
+CONFIG_RESULTS = {
+    4: "Invalid configuration command or image",
+    7: "Configuration busy. For writes, return the LCD to Home and stop all feeders",
+}
 
-    def exchange(command, feeder=CONTROL_GLOBAL):
-        nonlocal sequence
-        # Add a fresh correlation ID for each exchange. Never automatically
-        # repeat a write whose result is unknown.
-        sequence = (sequence + 1) & WORD_MASK
-        operation = CONTROL_OPERATIONS[command]
-        payload = f"{CONTROL_PREFIX} {sequence:08x} {operation} {feeder}\n".encode("ascii")
-        if port.write(payload) != len(payload):
-            raise OSError("Short write; the feeder selection could not be confirmed")
 
-        # Skip telemetry and unmatched responses. Cap the entire reply wait
-        # even if the device keeps streaming data.
+class ConfigError(ValueError):
+    """Report a rejected command, malformed reply or invalid settings file."""
+
+
+def config_crc(data):
+    """Compute the CRC-8 used by the SD record over the supplied bytes."""
+    # Fold each byte into the high end before advancing the polynomial.
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(BYTE_BITS):
+            outgoing = crc & (1 << (BYTE_BITS - 1))
+            crc = ((crc << 1) & BYTE_MASK) ^ (CRC_POLYNOMIAL if outgoing else 0)
+    return crc
+
+
+def config_fields():
+    """Yield field names, byte offsets in little-endian order, and storage bias."""
+    # Expand the shared panel offsets and each channel's strided fields
+    # into the absolute offsets used by both encoding and decoding.
+    for name, offsets in PANEL_FIELDS:
+        yield ("panel", name), offsets, 0
+    for index, feeder in enumerate(CONTROL_FEEDERS):
+        for name, locations, bias in CHANNEL_FIELDS:
+            yield (feeder, name), tuple(base + index * stride for base, stride in locations), bias
+
+
+def decode_config(image):
+    """Convert a validated settings image to editable JSON-compatible values."""
+    # Require the expected format so a future layout cannot decode silently.
+    if (len(image) != CONFIG_BYTES or not image.startswith(CONFIG_HEADER)
+            or config_crc(image[:-1]) != image[-1]):
+        raise ConfigError("Unexpected configuration image format or CRC")
+    settings = {}
+    for (group, name), offsets, bias in config_fields():
+        # Extract even split fields in least-significant-byte order.
+        value = int.from_bytes(bytes(image[offset] for offset in offsets), "little")
+        settings.setdefault(group, {})[name] = value - bias
+    return settings
+
+
+def encode_config(settings):
+    """Encode all fields and CRC before sending a single settings transaction."""
+    # Reject missing, extra, or mistyped fields locally. Firmware checks the
+    # allowed domain of each value before changing the live controller.
+    image = bytearray(CONFIG_BYTES)
+    image[:len(CONFIG_HEADER)] = CONFIG_HEADER
+    expected = {}
+    for (group, name), offsets, bias in config_fields():
+        expected.setdefault(group, set()).add(name)
+        try:
+            value = settings[group][name]
+            if type(value) is not int:
+                raise TypeError
+            encoded = (value + bias).to_bytes(len(offsets), "little")
+        except (KeyError, TypeError, OverflowError) as error:
+            raise ConfigError(f"Missing or invalid integer field {group}.{name}") from error
+        for offset, byte in zip(offsets, encoded):
+            image[offset] = byte
+    if set(settings) != set(expected) or any(set(settings[group]) != fields
+                                             for group, fields in expected.items()):
+        raise ConfigError("Unexpected configuration fields")
+    image[-1] = config_crc(image[:-1])
+    return image
+
+
+class FeederClient:
+    """Own the framing and correlation state for one open serial connection."""
+
+    def __init__(self, port):
+        # Keep one parser across operations because USB packets and lines
+        # have independent boundaries. Synchronize before sending requests.
+        self.port = port
+        self.stream = records(port)
+        self.sequence = random.getrandbits(WORD_MASK.bit_length())
+        port.reset_input_buffer()
+        if port.write(SYNC_LINE) != len(SYNC_LINE):
+            raise OSError("Short write while synchronizing the serial stream")
+
+    def _exchange(self, prefix, command, pattern, replies=1):
+        # Use a fresh ID and never retry automatically after an unknown
+        # write outcome. One deadline applies to the entire reply sequence.
+        self.sequence = (self.sequence + 1) & WORD_MASK
+        request = f"{prefix} {self.sequence:08x} {command}\n".encode("ascii")
+        if self.port.write(request) != len(request):
+            raise OSError("Short write. The command outcome could not be confirmed")
+        timeout = self.port.timeout
         deadline = time.monotonic() + timeout
+        matched = []
         try:
             while (remaining := deadline - time.monotonic()) > 0:
-                port.timeout = remaining
-                record = next(stream)
-                match = CONTROL_ACK.fullmatch(record) if record is not None else None
-                if match and int(match[1], 16) == sequence:
-                    result, mask = (int(field, 16) for field in match.groups()[1:])
-                    active = ", ".join(number for bit, number in enumerate(CONTROL_FEEDERS)
-                                       if mask & (1 << bit))
-                    # Show the affected feeder and flush before prompting again.
-                    target = f"Feeder {feeder}: " if feeder != CONTROL_GLOBAL else ""
-                    print(f"{target}{CONTROL_RESULTS.get(result, f'Result {result}')}. "
-                          f"Selected feeders: {active or 'none'}", flush=True)
-                    return
+                self.port.timeout = remaining
+                record = next(self.stream)
+                match = pattern.fullmatch(record) if record is not None else None
+                if match and int(match[1], 16) == self.sequence:
+                    # Configuration errors terminate the exchange immediately,
+                    # even if a successful command would span several records.
+                    if prefix == CONFIG_PREFIX and (result := int(match[2], 16)):
+                        raise ConfigError(CONFIG_RESULTS.get(result, f"Result {result}"))
+                    matched.append(match)
+                    if len(matched) == replies:
+                        return matched
         finally:
-            port.timeout = timeout
-        raise OSError("No feeder command acknowledgment; selection could not be confirmed")
+            self.port.timeout = timeout
+        raise OSError("No complete reply. The command outcome could not be confirmed")
 
-    # Confirm control support before prompting. Opening or closing the
-    # terminal issues no writes that change the feeder selection.
-    port.reset_input_buffer()
-    if port.write(SYNC_LINE) != len(SYNC_LINE):
-        raise OSError("Short write while synchronizing the serial stream")
+    def selection(self, command, feeder=CONTROL_GLOBAL):
+        """Return the existing selection result digit and feeder mask."""
+        match, = self._exchange(CONTROL_PREFIX, f"{CONTROL_OPERATIONS[command]} {feeder}",
+                                CONTROL_ACK)
+        return int(match[2], 16), int(match[3], 16)
+
+    def read_version(self):
+        """Return the firmware release string."""
+        match, = self._exchange(CONFIG_PREFIX, CONFIG_VERSION_OP, CONFIG_ACK)
+        # A write-style acknowledgment has no valid version payload.
+        if not CONFIG_RELEASE.fullmatch(match[3] or b""):
+            raise ConfigError("Malformed firmware version reply")
+        return match[3].decode("ascii")
+
+    def read_config(self):
+        """Return all committed settings as a JSON-compatible dictionary."""
+        count = (CONFIG_BYTES + CONFIG_CHUNK_BYTES - 1) // CONFIG_CHUNK_BYTES
+        image = bytearray()
+        for reply in self._exchange(CONFIG_PREFIX, CONFIG_READ_OP, CONFIG_ACK, count):
+            # Enforce contiguous offsets and the exact size of each chunk.
+            chunk = CONFIG_CHUNK.fullmatch(reply[3] or b"")
+            expected = min(CONFIG_CHUNK_BYTES, CONFIG_BYTES - len(image))
+            if (not chunk or int(chunk[1], 16) != len(image)
+                    or len(chunk[2]) != CONFIG_HEX_DIGITS_PER_BYTE * expected):
+                raise ConfigError("Malformed configuration chunk")
+            image.extend(bytes.fromhex(chunk[2].decode("ascii")))
+        return decode_config(image)
+
+    def write_config(self, settings):
+        """Apply all settings and queue an SD save."""
+        command = f"{CONFIG_WRITE_OP} {encode_config(settings).hex()}"
+        match, = self._exchange(CONFIG_PREFIX, command, CONFIG_ACK)
+        # Success confirms the RAM update and queueing of the save.
+        if match[3] is not None:
+            raise ConfigError("Malformed configuration write acknowledgment")
+
+
+def run_control(port):
+    """Drive the existing local controller through explicit terminal requests."""
+    client = FeederClient(port)
+
+    def exchange(command, feeder=CONTROL_GLOBAL):
+        # Preserve the selection result and full mask shown by the terminal.
+        result, mask = client.selection(command, feeder)
+        active = ", ".join(number for bit, number in enumerate(CONTROL_FEEDERS)
+                           if mask & (1 << bit))
+        target = f"Feeder {feeder}: " if feeder != CONTROL_GLOBAL else ""
+        print(f"{target}{CONTROL_RESULTS.get(result, f'Result {result}')}. "
+              f"Selected feeders: {active or 'none'}", flush=True)
+
+    # Opening the terminal initially queries selection without changing it.
     exchange("status")
     print(CONTROL_HELP)
     while True:
         # Validate the full line before sending a request so typos cannot
         # turn into valid commands addressed to the wrong feeder.
         try:
-            words = input("feeder> ").lower().split()
+            words = input("feeder> ").strip().split(maxsplit=2)
         except EOFError:
             return
         if not words:
             continue
         command, *args = words
+        command = command.lower()
         if command == "quit" and not args:
             return
         if command == "help" and not args:
             print(CONTROL_HELP)
+        elif command in ("version", "config"):
+            # Retain the path's original case and spaces. Handle invalid
+            # files or board rejections so the operator can correct them.
+            try:
+                if command == "version" and not args:
+                    print(client.read_version())
+                elif command == "config" and not args:
+                    print(json.dumps(client.read_config(), indent=2))
+                elif command == "config" and len(args) == 2 and args[0].lower() == "read":
+                    output = json.dumps(client.read_config(), indent=2)
+                    with Path(args[1]).open("x", encoding="utf-8") as file:
+                        file.write(output + "\n")
+                elif command == "config" and len(args) == 2 and args[0].lower() == "write":
+                    settings = json.loads(Path(args[1]).read_text(encoding="utf-8"))
+                    client.write_config(settings)
+                    print("Configuration applied. SD save queued.")
+                else:
+                    print(CONTROL_HELP)
+            except (OSError, ValueError) as error:
+                print(f"FAIL: {error}", file=sys.stderr)
         elif command in ("status", "reset") and not args:
             exchange(command)
         elif (command in ("on", "off") and len(args) == 1
@@ -134,7 +314,7 @@ def run_control(port):
 
 
 def main():
-    """List ports or open the interactive mock on the specified SKR port."""
+    """List ports or open the interactive client on the specified SKR port."""
     # Require explicit port selection to avoid sending probes to unrelated
     # serial devices. Listing is useful even when the board fails enumeration.
     parser = argparse.ArgumentParser(description=__doc__)

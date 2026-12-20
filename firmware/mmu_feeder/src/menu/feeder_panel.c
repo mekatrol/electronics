@@ -255,6 +255,40 @@ void feeder_panel_stop_servo(void) {
   stepper_stop();
 }
 
+bool feeder_panel_read_config(uint8_t image[FEEDER_SETTINGS_IMAGE_BYTES]) {
+  /* A boot restore or SD reset can still replace the committed values. */
+  if (feeder_settings_loading()) {
+    return false;
+  }
+  feeder_settings_export(ui.controller, image);
+  return true;
+}
+
+feeder_panel_config_result_t feeder_panel_write_config(
+    const uint8_t image[FEEDER_SETTINGS_IMAGE_BYTES]) {
+  /* Home has no pending edit previews or LCD motor tests. Require host
+   * selection off so settings writes cannot affect running feedback. */
+  if (ui.screen != FEEDER_UI_HOME || active_feeders != 0u ||
+      ui.stepper_configuring || feeder_settings_loading()) {
+    return FEEDER_PANEL_CONFIG_BUSY;
+  }
+  /* A motor can hold current while it emits no pulses. Check requests
+   * and the timer driver before applying changes to live settings. */
+  for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT; ++index) {
+    if (servos[index].requested || stepper_sensor_running(feeder_sockets[index]) ||
+        stepper_bench_enabled(feeder_sockets[index])) {
+      return FEEDER_PANEL_CONFIG_BUSY;
+    }
+  }
+  /* Only a validated image changes RAM or queues a save. The normal SD
+   * service handles persistence after acknowledgment. */
+  if (!feeder_settings_import(ui.controller, image)) {
+    return FEEDER_PANEL_CONFIG_INVALID;
+  }
+  feeder_settings_changed(ui.controller, hal_milliseconds());
+  return FEEDER_PANEL_CONFIG_OK;
+}
+
 /* Convert the shared per-feeder setting from its SD and encoder units
  * to STEP pulses/s for both the timer and the feedback controller. */
 static uint16_t feed_rate_pps(uint8_t index) {

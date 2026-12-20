@@ -1,0 +1,72 @@
+{
+  "panel": {
+    "backlight": 0,
+    "brightness_percent": 25,
+    "status_seconds": 1
+  },
+  "1": {
+    "presence": 1,
+    "material": 1,
+    "color": 1,
+    "current_32nds": 16,
+    "jog_100_pulses": 1,
+    "idle_seconds": 20,
+    "feed_rate_100_pps": 2,
+    "sensor_low": 578,
+    "sensor_midpoint": 800,
+    "sensor_high": 950,
+    "sensor_reversed": 0
+  },
+  "2": {
+    "presence": 2,
+    "material": 1,
+    "color": 1,
+    "current_32nds": 16,
+    "jog_100_pulses": 1,
+    "idle_seconds": 20,
+    "feed_rate_100_pps": 50,
+    "sensor_low": 578,
+    "sensor_midpoint": 800,
+    "sensor_high": 990,
+    "sensor_reversed": 1
+  },
+  "3": {
+    "presence": 1,
+    "material": 1,
+    "color": 1,
+    "current_32nds": 16,
+    "jog_100_pulses": 1,
+    "idle_seconds": 20,
+    "feed_rate_100_pps": 2,
+    "sensor_low": 578,
+    "sensor_midpoint": 800,
+    "sensor_high": 950,
+    "sensor_reversed": 0
+  },
+  "4": {
+    "presence": 1,
+    "material": 1,
+    "color": 1,
+    "current_32nds": 16,
+    "jog_100_pulses": 1,
+    "idle_seconds": 20,
+    "feed_rate_100_pps": 2,
+    "sensor_low": 578,
+    "sensor_midpoint": 800,
+    "sensor_high": 950,
+    "sensor_reversed": 0
+  },
+  "5": {
+    "presence": 1,
+    "material": 1,
+    "color": 1,
+    "current_32nds": 16,
+    "jog_100_pulses": 1,
+    "idle_seconds": 20,
+    "feed_rate_100_pps": 2,
+    "sensor_low": 578,
+    "sensor_midpoint": 800,
+    "sensor_high": 950,
+    "sensor_reversed": 0
+  }
+}

@@ -6,11 +6,24 @@
 #ifndef FEEDER_PANEL_H
 #define FEEDER_PANEL_H
 
-#include "feeder_state.h"
+#include "feeder_settings.h"
 
 void feeder_panel_initialize(feeder_controller_t *controller);
 void feeder_panel_input(void);
 void feeder_panel_display(void);
+
+/* Export committed settings once startup or SD reset has finished. */
+bool feeder_panel_read_config(uint8_t image[FEEDER_SETTINGS_IMAGE_BYTES]);
+
+typedef enum {
+  FEEDER_PANEL_CONFIG_OK, /* Settings applied in RAM and queued for SD save. */
+  FEEDER_PANEL_CONFIG_INVALID, /* Image version, CRC or settings are invalid. */
+  FEEDER_PANEL_CONFIG_BUSY, /* The panel, motors or storage are busy. */
+} feeder_panel_config_result_t;
+
+/* Apply a validated configuration from foreground code while idle. */
+feeder_panel_config_result_t feeder_panel_write_config(
+    const uint8_t image[FEEDER_SETTINGS_IMAGE_BYTES]);
 
 /* Outcome of a foreground host selection request. */
 typedef enum {

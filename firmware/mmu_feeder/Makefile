@@ -145,7 +145,7 @@ test: $(HOST_RUNTIME_TEST) $(HOST_FEEDER_TEST) $(HOST_TIMING_TEST)
 	$(HOST_TIMING_TEST)
 
 # Rebuild the mock protocol test when its sources or hardware interfaces change.
-$(HOST_TIMING_TEST): $(HOST_TIMING_SRCS) src/include/feeder_timing.h src/include/feeder_proportional.h src/include/usb_cdc.h src/include/ads1015.h src/include/hal.h
+$(HOST_TIMING_TEST): $(HOST_TIMING_SRCS) src/include/feeder_timing.h src/include/feeder_proportional.h src/include/usb_cdc.h src/include/ads1015.h src/include/hal.h src/include/feeder_panel.h src/include/feeder_settings.h
 	$(call make_output_dir)
 	$(HOST_CC) $(HOST_RUNTIME_CFLAGS) $(HOST_TIMING_SRCS) -o $@
 

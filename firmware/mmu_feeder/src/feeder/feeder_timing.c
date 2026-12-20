@@ -1,4 +1,4 @@
-/* USB CDC dispatch for feeder selection and the Feeder 2 timing experiment.
+/* USB CDC dispatch for configuration, feeder selection and the Feeder 2 timing experiment.
  * Selection commands hand off only on/off intent to the existing panel
  * executor. Timing records stay isolated in their dry-run backend.
  * The ADS1015 reports the Hall voltage as raw counts as the spring shuttle's
@@ -27,6 +27,15 @@ enum {
   HEX_WRAP = 0x10000u, /* Subtract to decode a negative wire rate. */
   COMMAND_BYTES = 36u, /* C1, three space-prefixed words, opcode and halfword. */
   CONTROL_BYTES = 15u, /* U1, space-prefixed sequence, opcode and one-digit feeder. */
+  CONFIG_COMMAND_BYTES = 13u, /* K1, space-prefixed sequence and opcode. */
+  CONFIG_HEX_BYTE = 2u, /* Two lowercase hex digits per settings byte. */
+  CONFIG_WRITE_BYTES = CONFIG_COMMAND_BYTES + 1u + CONFIG_HEX_BYTE * FEEDER_SETTINGS_IMAGE_BYTES,
+  CONFIG_CHUNK_BYTES = 20u, /* Data bytes per reply, leaving room for the header in one packet. */
+  CONFIG_OFFSET_END = FEEDER_SETTINGS_IMAGE_BYTES, /* No snapshot bytes remain to send. */
+  CONFIG_VERSION = 'V', /* Query the firmware release string. */
+  CONFIG_READ = 'R', /* Read one immutable snapshot in offset order. */
+  CONFIG_WRITE = 'W', /* Validate and apply one complete settings image. */
+  CONFIG_RESULT_BUSY = 7u, /* Configuration temporarily unavailable. */
   CONTROL_FIRST_FEEDER = 1u, /* The first feeder number printed on the LCD. */
   CONTROL_GLOBAL = 0u, /* Channel field for commands that address all feeders. */
   CONTROL_QUERY = 'Q', /* Read the selected mask for initial connection or diagnosis. */
@@ -90,13 +99,16 @@ static uint32_t epoch; /* USB stream identity for all parser and backend state. 
 static uint8_t packet[USB_CDC_PACKET_BYTES];
 static uint8_t packet_size; /* Number of bytes copied from the USB OUT mailbox. */
 static uint8_t packet_read; /* Next unread byte, retained while an ACK waits. */
-static char line[COMMAND_BYTES];
+static char line[CONFIG_WRITE_BYTES]; /* Largest request is the full hex settings image. */
 static uint8_t line_size; /* Number of command bytes preceding LF. */
 static bool discard_line; /* Oversize input is ignored through the next LF. */
 static command_t pending;
 static bool apply_pending; /* Accepted control request awaits the next backend pass. */
 static uint32_t accepted_ms; /* Wrapping firmware tick at command acceptance. */
 static record_t reply;
+static uint8_t config_image[FEEDER_SETTINGS_IMAGE_BYTES]; /* Read snapshot or staged write, foreground only. */
+static uint8_t config_offset = CONFIG_OFFSET_END; /* Next snapshot byte for this USB stream. */
+static uint32_t config_sequence; /* Request ID echoed on every snapshot chunk. */
 static bool publish_status = true;
 static uint32_t published_sample;
 static sample_fault_t published_fault;
@@ -113,6 +125,10 @@ static const char hexadecimal[] = "0123456789abcdef";
 /* Keep control records distinct from the diagnostic records and future MMU snapshots. */
 static const char control_prefix[] = "U1";
 static const char control_reply_prefix[] = "V1";
+static const char config_prefix[] = "K1";
+static const char config_reply_prefix[] = "L1";
+/* Firmware release, independent of the USB protocol and SD record versions. */
+static const char firmware_version[] = "1.0.0";
 static const char ack_prefix[] = "A1";
 static const char telemetry_prefix[] = "T1";
 static const char monitor_prefix[] = "F1";
@@ -131,6 +147,13 @@ _Static_assert(2u + 3u * (1u + HEX_WORD) + 6u * (1u + HEX_HALF) +
                2u * (1u + HEX_FLAG) + 1u <= USB_CDC_PACKET_BYTES,
                "Proportional feedback exceeds the bulk packet capacity");
 
+_Static_assert(CONFIG_WRITE_BYTES <= UINT8_MAX, "Input length counter is too small");
+_Static_assert(2u + 1u + HEX_WORD + 1u + HEX_FLAG + 1u + CONFIG_HEX_BYTE +
+               1u + CONFIG_CHUNK_BYTES * CONFIG_HEX_BYTE + 1u <= USB_CDC_PACKET_BYTES,
+               "Configuration chunk exceeds the bulk packet capacity");
+_Static_assert(sizeof(firmware_version) + 2u + 1u + HEX_WORD + 1u + HEX_FLAG + 1u
+               <= USB_CDC_PACKET_BYTES, "Firmware version exceeds the bulk packet capacity");
+
 static void start_record(record_t *record, const char *prefix) {
   /* Every device record starts with its kind and version without a separator. */
   record->length = 0u;
@@ -139,15 +162,18 @@ static void start_record(record_t *record, const char *prefix) {
   }
 }
 
-static void append_hex(record_t *record, uint32_t value, uint8_t digits) {
-  /* Emit one space and the most significant digits first without stdio or
-   * dynamic allocation. The fixed layouts below fit one USB bulk packet.
-   */
-  record->bytes[record->length++] = ASCII_SPACE;
+static void append_digits(record_t *record, uint32_t value, uint8_t digits) {
+  /* Emit the most significant digit first. The callers bound record size. */
   for (uint8_t digit = digits; digit != 0u; --digit) {
     record->bytes[record->length++] =
         (uint8_t)hexadecimal[(value >> ((digit - 1u) * HEX_DIGIT_BITS)) & (HEX_RADIX - 1u)];
   }
+}
+
+static void append_hex(record_t *record, uint32_t value, uint8_t digits) {
+  /* Ordinary numeric fields have a single leading space. */
+  record->bytes[record->length++] = ASCII_SPACE;
+  append_digits(record, value, digits);
 }
 
 static void acknowledge(const command_t *command, command_result_t result,
@@ -165,13 +191,9 @@ static void acknowledge(const command_t *command, command_result_t result,
   reply.bytes[reply.length++] = ASCII_LF;
 }
 
-static bool read_hex(const char **cursor, uint8_t digits, uint32_t *value) {
-  /* Require exactly one separator and the specified number of lowercase
-   * digits. The caller checks total length before reading any fields.
-   */
-  if (*(*cursor)++ != ASCII_SPACE) {
-    return false;
-  }
+static bool read_digits(const char **cursor, uint8_t digits, uint32_t *value) {
+  /* Decode lowercase hex. The caller validates the complete line length
+   * before advancing through fixed-width fields. */
   *value = 0u;
   for (uint8_t index = 0u; index < digits; ++index) {
     char character = *(*cursor)++;
@@ -185,6 +207,11 @@ static bool read_hex(const char **cursor, uint8_t digits, uint32_t *value) {
     *value = *value * HEX_RADIX + digit;
   }
   return true;
+}
+
+static bool read_hex(const char **cursor, uint8_t digits, uint32_t *value) {
+  /* Ordinary numeric fields require their leading separator. */
+  return *(*cursor)++ == ASCII_SPACE && read_digits(cursor, digits, value);
 }
 
 static bool parse_command(command_t *command) {
@@ -342,6 +369,79 @@ static void accept_control(void) {
   reply.bytes[reply.length++] = ASCII_LF;
 }
 
+static void start_config_reply(uint32_t sequence, uint8_t result) {
+  /* Every reply, including every snapshot chunk, echoes the host ID. */
+  start_record(&reply, config_reply_prefix);
+  append_hex(&reply, sequence, HEX_WORD);
+  append_hex(&reply, result, HEX_FLAG);
+}
+
+static void queue_config_chunk(void) {
+  /* Fill one packet-sized record. Advance the cursor only into the pending
+   * reply, which the scheduler retains until the USB mailbox accepts it. */
+  start_config_reply(config_sequence, RESULT_OK);
+  append_hex(&reply, config_offset, CONFIG_HEX_BYTE);
+  reply.bytes[reply.length++] = ASCII_SPACE;
+  for (uint8_t count = 0u; count < CONFIG_CHUNK_BYTES && config_offset < CONFIG_OFFSET_END; ++count) {
+    append_digits(&reply, config_image[config_offset++], CONFIG_HEX_BYTE);
+  }
+  reply.bytes[reply.length++] = ASCII_LF;
+}
+
+static void accept_config(void) {
+  /* A complete header is needed to identify a request. Wrong lengths with
+   * a recognizable ID get a value error without touching the settings. */
+  const char *cursor = line + sizeof(config_prefix) - 1u;
+  uint32_t sequence;
+  if (line_size < CONFIG_COMMAND_BYTES ||
+      !read_hex(&cursor, HEX_WORD, &sequence) || *cursor++ != ASCII_SPACE) {
+    return;
+  }
+  char const operation = *cursor++;
+  uint8_t result = RESULT_VALUE;
+
+  if (operation == CONFIG_VERSION && line_size == CONFIG_COMMAND_BYTES) {
+    /* Report the release without consulting panel or card state. */
+    start_config_reply(sequence, RESULT_OK);
+    reply.bytes[reply.length++] = ASCII_SPACE;
+    for (const char *version = firmware_version; *version != '\0'; ++version) {
+      reply.bytes[reply.length++] = (uint8_t)*version;
+    }
+    reply.bytes[reply.length++] = ASCII_LF;
+    return;
+  }
+  if (operation == CONFIG_READ && line_size == CONFIG_COMMAND_BYTES) {
+    /* Capture once so LCD and SD activity cannot mix snapshot generations. */
+    if (feeder_panel_read_config(config_image)) {
+      config_sequence = sequence;
+      config_offset = 0u;
+      queue_config_chunk();
+      return;
+    }
+    result = CONFIG_RESULT_BUSY;
+  }
+  if (operation == CONFIG_WRITE && line_size == CONFIG_WRITE_BYTES &&
+      *cursor++ == ASCII_SPACE) {
+    /* Decode the whole image before handing it to panel and SD validation. */
+    uint8_t index = 0u;
+    uint32_t byte;
+    while (index < FEEDER_SETTINGS_IMAGE_BYTES && read_digits(&cursor, CONFIG_HEX_BYTE, &byte)) {
+      config_image[index++] = (uint8_t)byte;
+    }
+    if (index == FEEDER_SETTINGS_IMAGE_BYTES) {
+      switch (feeder_panel_write_config(config_image)) {
+        case FEEDER_PANEL_CONFIG_OK: result = RESULT_OK; break;
+        case FEEDER_PANEL_CONFIG_INVALID: result = RESULT_VALUE; break;
+        case FEEDER_PANEL_CONFIG_BUSY: result = CONFIG_RESULT_BUSY; break;
+      }
+    }
+  }
+
+  /* Writes and rejections use one reply with no payload. */
+  start_config_reply(sequence, result);
+  reply.bytes[reply.length++] = ASCII_LF;
+}
+
 static void accept_command(void) {
   command_t command;
 
@@ -351,6 +451,13 @@ static void accept_command(void) {
   if (line_size == CONTROL_BYTES && line[0] == control_prefix[0] &&
       line[1] == control_prefix[1]) {
     accept_control();
+    return;
+  }
+
+  /* Configuration shares framing and takes the same acknowledgment path. */
+  if (line_size >= CONFIG_COMMAND_BYTES && line[0] == config_prefix[0] &&
+      line[1] == config_prefix[1]) {
+    accept_config();
     return;
   }
 
@@ -532,6 +639,7 @@ void feeder_timing_service(void) {
     discard_line = false;
     apply_pending = false;
     reply.length = 0u;
+    config_offset = CONFIG_OFFSET_END;
     monitor_enabled = false;
     publish_status = true;
   }
@@ -544,6 +652,12 @@ void feeder_timing_service(void) {
     if (usb_cdc_transmit(epoch, reply.bytes, reply.length)) {
       reply.length = 0u;
     }
+    return;
+  }
+  /* Finish sending a captured snapshot before accepting another command
+   * that could reuse its buffer. Queue at most one chunk per dispatch. */
+  if (config_offset != CONFIG_OFFSET_END) {
+    queue_config_chunk();
     return;
   }
   service_input();

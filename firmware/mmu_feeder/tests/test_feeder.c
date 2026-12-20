@@ -932,7 +932,38 @@ static void test_panel(void) {
   assert(settings_sector[18] == FEEDER_COLOR_YELLOW);
 }
 
+static void test_settings_image(void) {
+  feeder_controller_t source = {0};
+  feeder_controller_t destination = {0};
+  uint8_t image[FEEDER_SETTINGS_IMAGE_BYTES];
+
+  /* Round-trip a high jog value and signed calibration on the last channel
+   * to cover split bytes, signed encoding and the image's trailing fields. */
+  enum { LAST_CHANNEL = FEEDER_CHANNEL_COUNT - 1u };
+  feeder_settings_defaults(&source);
+  source.brightness = FEEDER_BRIGHTNESS_MAX;
+  source.stepper[LAST_CHANNEL].jog = FEEDER_JOG_MAX;
+  source.sensor[LAST_CHANNEL].low = FEEDER_ADC_MIN_COUNTS;
+  source.sensor[LAST_CHANNEL].reversed = true;
+  feeder_settings_export(&source, image);
+  destination.channels[LAST_CHANNEL] = FEEDER_FEED;
+  assert(feeder_settings_import(&destination, image));
+  assert(destination.channels[LAST_CHANNEL] == FEEDER_FEED);
+  assert(destination.brightness == FEEDER_BRIGHTNESS_MAX);
+  assert(destination.stepper[LAST_CHANNEL].jog == FEEDER_JOG_MAX);
+  assert(destination.sensor[LAST_CHANNEL].low == FEEDER_ADC_MIN_COUNTS);
+  assert(destination.sensor[LAST_CHANNEL].reversed);
+
+  /* A corrupt image must leave the committed configuration untouched. */
+  image[FEEDER_SETTINGS_IMAGE_BYTES - 1u] ^= 1u;
+  destination.brightness = FEEDER_BRIGHTNESS_MIN;
+  assert(!feeder_settings_import(&destination, image));
+  assert(destination.brightness == FEEDER_BRIGHTNESS_MIN);
+  assert(destination.stepper[LAST_CHANNEL].jog == FEEDER_JOG_MAX);
+}
+
 int main(void) {
+  test_settings_image();
   test_home();
   test_status_message();
   /* Start on feeder five, then confirm Setup is the final selection and

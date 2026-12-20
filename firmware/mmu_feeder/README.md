@@ -9,7 +9,7 @@ from FAT16 or FAT32 when a settings file is present.
 The display, menu and Hall diagnostics are working. Feeder 2 runs local
 sensor-driven control from its Test PID screen. The owner reports good
 bidirectional midpoint tracking with the proportional defaults. Native
-USB CDC provides feeder selection, live feedback and motor-disabled timing diagnostics.
+USB CDC provides firmware version and configuration access, feeder selection, live feedback and motor-disabled timing diagnostics.
 
 ## Native USB host connectivity
 
@@ -59,11 +59,33 @@ activated virtual environment, or substitute your Windows port such as `COM5`.
 | `off 3` | Clear Feeder 3's USB selection. The other selections stay as they were. |
 | `reset` | Clear all five selections and stop all motor activity with one command. |
 | `status` | Show the selected feeders. |
+| `version` | Read the running firmware release. |
+| `config` | Display all committed settings as JSON. |
+| `config read feeder.json` | Export all committed settings to a new JSON file. |
+| `config write feeder.json` | Validate and apply the settings from a JSON file, then queue an SD save. |
 | `quit` | Close the serial port. Selections stay in RAM until cleared or the board restarts. |
 
 The client queries the current selection on connection. An acknowledgment
 reports the requested selection independently of whether the driver is
 stepping. Use `reset` before quitting when all feeders should be off.
+To change settings, export a file, edit its values, then write it back.
+The JSON groups panel settings under `panel` and channel settings under
+`1` through `5`. It includes filament presence, material and color,
+motor current, jog length, idle timeout, feed rate, and Hall sensor
+calibration for each feeder. Panel settings cover backlight color,
+brightness and status message duration. Colors, materials and presence use
+the numeric values in [feeder_filament.h](src/include/feeder_filament.h)
+and [feeder_state.h](src/include/feeder_state.h). Use 0 or 1 for
+`sensor_reversed`. Current uses 1/32 of the configured driver reference,
+jog length uses 100-pulse increments, and feed rate uses 100 pulses/s
+increments. Hall point values are signed ADC counts.
+
+Return the LCD to Home and stop all feeders before writing. Writes require
+the full configuration and apply every validated field together. The
+acknowledgment confirms application in RAM and queues the normal
+`FEEDER.CFG` save. Check the LCD for the SD save result. Reads and writes
+can report busy while boot settings load or an SD initialization runs.
+
 For initial USB checks, keep the motors disconnected.
 
 ## Live feeder feedback
@@ -267,6 +289,32 @@ followed by LF. If only Feeder 3 is
 selected, the device replies `V1 00000001 0 0004` followed by LF. A USB
 stream reset drops partial requests and pending replies. A reconnecting
 client can query the current selection before deciding what to send next.
+
+### Firmware version and configuration records
+
+Requests are `K1 <sequence> V` for the firmware release,
+`K1 <sequence> R` for a settings snapshot, and
+`K1 <sequence> W <image>` for a complete settings replacement. The
+sequence is a hexadecimal u32. The firmware release is independent of the
+USB record version and the SD settings format version.
+
+Replies start with `L1 <sequence> <result>`. Result `0` means accepted,
+`4` means invalid command or settings image, and `7` means busy.
+A successful version reply adds a release string, for example
+`L1 00000001 0 1.0.0`. Write acknowledgments and rejected requests end
+after the result digit.
+
+A successful read returns five replies of the form
+`L1 <sequence> 0 <offset> <data>`. The offset is a two-digit byte index.
+Each data field carries up to 20 bytes encoded as contiguous lowercase
+hexadecimal pairs. Offsets advance through one snapshot, starting at
+`00`. The last record starts at `50` and carries three bytes. A write
+carries the same 83-byte image as one field of 166 hexadecimal digits.
+The image is the structured portion of `FEEDER.CFG`, from the `MMU`
+signature and format byte `0d` through its final CRC-8 byte, with no
+sector padding. The byte layout and validation rules are defined in
+[feeder_settings.c](src/storage/feeder_settings.c). A USB stream reset
+discards partial writes and unsent snapshot chunks.
 
 ## SKR 1.4 Turbo
 

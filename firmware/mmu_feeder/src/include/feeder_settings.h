@@ -9,6 +9,18 @@
 
 #include "feeder_state.h"
 
+enum {
+  FEEDER_SETTINGS_IMAGE_BYTES = 83u, /* Structured FEEDER.CFG bytes through CRC. */
+};
+
+/* Encode committed settings into caller-owned bytes. Import validates the
+ * complete image before changing preferences. The caller manages operations
+ * and persistence. Call both functions in the foreground. */
+void feeder_settings_export(const feeder_controller_t *controller,
+                            uint8_t record[FEEDER_SETTINGS_IMAGE_BYTES]);
+bool feeder_settings_import(feeder_controller_t *controller,
+                            const uint8_t record[FEEDER_SETTINGS_IMAGE_BYTES]);
+
 void feeder_settings_defaults(feeder_controller_t *controller);
 /* Advance card work and timestamp any resulting status message in ms. */
 void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms);
