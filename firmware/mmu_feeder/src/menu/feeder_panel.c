@@ -21,7 +21,7 @@
 #include <stddef.h>
 
 static encoder_t encoder;
-/* The panel loads per-feeder diagnostic thresholds with other preferences. */
+/* Panel state includes the current bench load readout and menu selection. */
 static feeder_ui_t ui;
 static uint8_t page; /* Next eight-pixel LCD strip to refresh. */
 static uint8_t home_arrow_frame; /* Quarter-turn sampled once per full Home refresh. */
@@ -56,7 +56,7 @@ enum {
   SERVO_RETRY_DELAY_MS = 500u, /* Back off repeated driver setup or timer failures. */
   SERVO_BASE_FEED_PPS = FEEDER_PID_BASE_CAP_PPS, /* Configured entry and recovery cap in STEP pulses/s. */
   /* TODO: verify on hardware before increasing. Set from the loaded travel and
-   * coast measurements in BENCH_TESTS.md. The encoder cannot exceed this limit. */
+   * coast measurements. The encoder cannot exceed this limit. */
   SERVO_MAX_FEED_PPS = SERVO_BASE_FEED_PPS,
   SERVO_FEED_CAP_INCREMENT_PPS = 50, /* Trial adjustment per encoder detent, in pulses/s. */
 };
@@ -233,6 +233,11 @@ bool feeder_panel_request_servo(uint8_t index, bool active) {
 }
 
 void feeder_panel_stop_servo(void) {
+  /* Cancel diagnostic setup or sampling before UART0 releases all motors. */
+  if (ui.screen == FEEDER_UI_STALL_TEST) {
+    ui.stepper_configuring = false;
+    tmc2209_cancel();
+  }
   /* UART stop revokes every outstanding motion request before global
    * cancellation, so a subsequent ADC sample cannot restart a stream.
    */
@@ -441,6 +446,8 @@ static void service_motor_driver(void) {
         stepper_bench_disable(socket);
         ui.stepper_rejected = true;
       }
+      /* Keep the low launch rate and let Timer 0 ramp to the measurement target. */
+      stepper_stall_set_speed(socket, ui.stall_speed);
       stall_poll_ms = hal_milliseconds();
       stall_first_poll = true;
     }
@@ -472,13 +479,9 @@ static void service_motor_driver(void) {
     stall_poll_ms = now;
     return;
   }
-  if (result == TMC2209_STALL_SAMPLE && !stall_first_poll &&
-      feeder_ui_stall_sample(&ui, load)) {
-    /* Cancel the STEP timer and release ENABLE immediately. Keep the
-     * screen and triggering sample visible until the operator exits.
-     */
-    stepper_bench_disable(socket);
-    return;
+  /* Publish raw load statistics only after the waveform reaches its target. */
+  if (result == TMC2209_STALL_SAMPLE && !stall_first_poll) {
+    feeder_ui_stall_sample(&ui, load);
   }
 
   /* Pace reads so requests never overlap on the single wire. The first

@@ -14,8 +14,7 @@ interfaces. Five stepper motors are intended; motor drivers, mechanics, sensor
 wiring, voltages, control thresholds and MMU interaction remain to be verified.
 Keep the controller independent of the printer and usable with an MMU.
 
-Keep the project usable from this directory on Windows and Linux. Record
-actual hardware observations in [BENCH_TESTS.md](BENCH_TESTS.md).
+Keep the project usable from this directory on Windows and Linux.
 
 ## Next priority - Stepper motor bring-up
 
@@ -30,8 +29,6 @@ Get all five stepper motors working on the SKR 1.4 Turbo.
 - Implement bounded step generation and supervised bench jogs. Connect and
   test one motor at a time, verifying direction, start, stop and disable in
   both directions before testing the five channels together.
-- Record the driver setup, measured signals and motion results for each
-  channel in [BENCH_TESTS.md](BENCH_TESTS.md).
 
 ## Architecture and scope
 

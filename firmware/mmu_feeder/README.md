@@ -10,7 +10,6 @@ The display, menu and Hall diagnostics are working. Feeder 2 runs local
 sensor-driven control from its Test PID screen. The owner reports good
 bidirectional midpoint tracking with the proportional defaults. Native
 USB CDC provides live feedback and motor-disabled timing diagnostics.
-See [Bench tests](BENCH_TESTS.md) for hardware observations.
 
 ## Native USB host connectivity
 
@@ -55,7 +54,7 @@ register sequence follows UM10360, chapters 4 and 11.
 [NXP LPC176x/5x User Manual](https://pessina.mib.infn.it/CROSS/html/File_pdf/LPC1768_UM10360.pdf)
 
 TODO: verify on hardware the crystal, pull-up, enumeration, reconnect and
-backpressure checks in [Bench Tests](BENCH_TESTS.md#native-usb-cdc).
+backpressure behavior.
 
 ## Live feeder feedback
 
@@ -180,8 +179,7 @@ priority. The stream includes sample sequence, acquisition tick and age so
 the host can identify skipped conversions and timing gaps. Fault or applied-rate changes
 can produce another row for the same sample. If the host stops reading,
 the firmware keeps the latest snapshot for each feeder and continues
-running the onboard controller. See the [USB wire format](#usb-wire-format)
-and [bench procedure](BENCH_TESTS.md#proportional-feedback).
+running the onboard controller. See the [USB wire format](#usb-wire-format).
 
 ## Feeder 2 USB diagnostics
 
@@ -208,7 +206,6 @@ for this bench mode. The LCD still has its existing bench jog controls.
 USB commands operate on telemetry and the dry-run timing backend.
 Powered feedback is controlled locally from the Test PID screen.
 UART0 retains its diagnostics and local stop command.
-See the [USB timing bench record](BENCH_TESTS.md#feeder-2-usb-timing).
 
 ### USB wire format
 
@@ -337,7 +334,10 @@ Feeder 5 and select **Initialise SD card**. Turn the wheel from **Back** to
 existing settings record to **Unloaded**, **PLA**, and **Black** for all five
 feeders, a **White** backlight at **25%**, and each stepper’s defaults of **16/32**
 current, **100** jog pulses and a **20-second** idle timeout. Reset also restores
-the **5-second** status duration and the default sensor calibration. The card keeps its format and other files.
+the default status duration and Hall sensor calibration. The card keeps its format and
+other files. Firmware using settings format 12 requires **Initialise SD card → Reset and
+save** for cards prepared by earlier firmware. This creates a fresh record with defaults
+for the remaining settings.
 Confirming the reset returns to Home. Wait for `SD initialised` before
 removing power. The message is posted after settings load successfully at boot or an SD
 settings reset completes.
@@ -415,8 +415,7 @@ Each feeder's points and direction are saved to the existing `FEEDER.CFG`.
 Older settings files load with the original 578 / 800 / 950 counts and Normal
 direction for all feeders.
 
-See the [bench procedure](BENCH_TESTS.md#ads1015-sensor-checks)
-and [ADS1015 datasheet](https://www.ti.com/lit/ds/symlink/ads1015.pdf).
+See the [ADS1015 datasheet](https://www.ti.com/lit/ds/symlink/ads1015.pdf).
 
 The LCD uses the printable ASCII glyphs from Marlin's public-domain
 [Marlin6x12 Fixed bitmap font](https://github.com/MarlinFirmware/Marlin/blob/2.1.x/Marlin/src/lcd/dogm/fontdata/fontdata_ISO10646_1.h).
@@ -599,7 +598,7 @@ socket. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
   The final adjusted rate is saved to SD after the jog finishes or is stopped.
   After an idle release, select **Enable** before jogging again.
 - **Feed rate (pps)** sets the selected feeder’s starting speed from
-  **100 to 2,000 STEP pulses/s** in increments of 100. New and older settings
+  **100 to 2,000 STEP pulses/s** in increments of 100. New settings
   start at **200 STEP pulses/s**. Timer 0 applies live rate commands at
   pulse boundaries while preserving the jog’s direction and pulse count.
   Filament travel per pulse depends on the drive mechanism.
@@ -608,22 +607,11 @@ socket. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
   to save to SD. Open the editor with the motor stopped. Editing releases an
   enabled motor so the next **Enable** uses the saved timeout.
 
-- **Feed SG** and **Retract SG** set the automatic stop thresholds for the
-  selected feeder. Press to edit, turn to choose **Off** or an even raw
-  value from 0 to 510, then press to save to SD. Confirmation also retries
-  the write if the value is unchanged. **SD saved** appears after readback
-  verification and stays visible for the configured **Status duration**.
-  Each direction defaults to **20**. To tune a direction, run its diagnostic and use the displayed
-  settled **SG load** and **SG min** to choose a threshold. **Off** is
-  available for readout-only runs. The SD settings file retains both
-  values independently for every feeder. Older records keep their other
-  preferences and start with the default thresholds.
 - **Stall Detect Feed** and **Stall Detect Retract** are available on
   **Feeder 1–5**. The screen title identifies the direction. Each test applies
-  the saved **Max current** and starts continuous rotation at 200 STEP
+  the saved **Max current** and ramps to the shared default of 800 STEP
   pulses/s after driver setup. Feed uses electrical DIR high and retract
   uses DIR low. Stop or exit the test before selecting the other direction.
-  With 1,600 pulses per revolution, that is 1/8 revolution per second.
   Turn the encoder during the test to adjust the displayed speed in
   100-pulse/s increments from 100 to 1,600 STEP pulses/s. Press the encoder
   once to stop, disable the motor and return to **Stepper**. A zero
@@ -632,18 +620,14 @@ socket. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
 - **SG load** is the latest raw StallGuard4 reading at the selected speed.
   **SG min** is the lowest reading sampled at that speed. Both readings
   restart after each speed change settles. Lower values mean less torque
-  headroom. StallGuard readings can vary at low speed. The driver uses
-  StealthChop with CoolStep current scaling disabled. These are volatile driver settings and persist until the driver
-  resets or is reconfigured. When a valid reading at settled speed is at
-  or below that direction’s saved threshold, the firmware stops STEP, disables the motor and
-  keeps the triggering value visible. Press to exit. Use a secured motor and
-  a guarded means of increasing load. TODO: verify on hardware the test speed and the repeatability of
-  the load readings. [TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf#page=58)
+  headroom. Speed and current affect the readings. The diagnostic uses
+  StealthChop with CoolStep current scaling disabled. The values are live
+  statistics for the bench screen. Press the encoder to stop. The Hall/PID
+  loop uses Hall feedback and travel guards independently of these screens.
 
 Before applying motor power, verify the socket signals with the motor
 disconnected, and set the carrier’s reference for the motor’s current
 rating. For the first unloaded jog, mark the shaft and start at 100 pulses.
-Record observations in [BENCH_TESTS.md](BENCH_TESTS.md#stepper-signal-and-motion-checks).
 [TMC2209 V1.2 carrier documentation](https://github.com/bigtreetech/BIGTREETECH-TMC2209-V1.2)
 
 ## Program The SKR Firmware
@@ -833,7 +817,6 @@ separate, machine-readable `compile_commands.json`.
 
 
 - [AGENTS.md](AGENTS.md) documents project instructions and the phased plan.
-- [BENCH_TESTS.md](BENCH_TESTS.md) records physical verification.
 
 ## Feeder state machine and menu
 

@@ -74,7 +74,7 @@ static const feeder_stepper_settings_t stepper_defaults = {
     FEEDER_IDLE_DEFAULT_SECONDS,
     FEEDER_FEED_RATE_DEFAULT,
 };
-/* Keep legacy and reset calibration consistent with the original fixture. */
+/* Keep startup and reset calibration consistent with the original fixture. */
 static const feeder_sensor_settings_t sensor_defaults = {
     .low = FEEDER_SENSOR_DEFAULT_LOW,
     .midpoint = FEEDER_SENSOR_DEFAULT_MID,
@@ -86,19 +86,7 @@ static const uint8_t signature[] = {'M', 'M', 'U'};
  * on the compiler's padding or enum sizes.
  */
 enum {
-  /* Original format with the checksum immediately after the filament records.
-   */
-  SETTINGS_VERSION_LEGACY = 1u,
-  /* Version two added the backlight byte. Version three adds motor settings. */
-  SETTINGS_VERSION_BACKLIGHT = 2u,
-  SETTINGS_VERSION_STEPPER = 3u, /* Current and jog settings per feeder. */
-  SETTINGS_VERSION_IDLE_TIMEOUT = 4u, /* Adds one idle timeout byte per feeder. */
-  SETTINGS_VERSION_BRIGHTNESS = 5u, /* Adds the panel brightness percentage. */
-  SETTINGS_VERSION_STATUS = 6u, /* Adds the status dialog duration in whole seconds. */
-  SETTINGS_VERSION_FEED_RATE = 7u, /* Adds extended jog lengths and starting feed rates. */
-  SETTINGS_VERSION_SENSOR = 8u, /* Adds three ADC points and polarity per feeder. */
-  SETTINGS_VERSION_WIZARD = 9u, /* Retired wizard stored separate trip/clearance bytes. */
-  SETTINGS_VERSION = 10u, /* Appends manual Stall Detect thresholds per feeder and direction. */
+  SETTINGS_VERSION = 12u, /* Current layout ends after the Hall sensor records. */
   /* The version occupies one byte immediately after the file signature. */
   VERSION_OFFSET = sizeof(signature),
   /* The first channel record starts immediately after the version byte. */
@@ -111,21 +99,21 @@ enum {
   FILAMENT_COLOR_FIELD = 2u,
   /* Byte stride between adjacent channel records. */
   FILAMENT_RECORD_BYTES = 3u,
-  /* Version two stores the backlight enum after the final channel record. */
+  /* Panel backlight enum follows the final filament record. */
   BACKLIGHT_OFFSET = FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
-  /* The old version-two checksum byte now starts the motor records. */
+  /* Motor records start after the backlight byte. */
   STEPPER_OFFSET = BACKLIGHT_OFFSET + 1u,
   STEPPER_CURRENT_FIELD = 0u, /* Current in 1/32 units. */
   STEPPER_JOG_FIELD = 1u,     /* Low byte of jog length in groups of 100 STEP pulses. */
   STEPPER_RECORD_BYTES = 2u,  /* Byte stride between motor records. */
-  /* The old checksum position starts the per-feeder timeout array in v4. */
+  /* Hold timeout in whole seconds per feeder. */
   IDLE_TIMEOUT_OFFSET = STEPPER_OFFSET + STEPPER_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
-  /* Version five reuses the old checksum position for brightness. */
+  /* Panel brightness in percent. */
   BRIGHTNESS_OFFSET = IDLE_TIMEOUT_OFFSET + FEEDER_CHANNEL_COUNT,
-  STATUS_DURATION_OFFSET = BRIGHTNESS_OFFSET + 1u, /* Reuses the v5 checksum byte. */
-  JOG_HIGH_OFFSET = STATUS_DURATION_OFFSET + 1u, /* Reuses the v6 checksum byte. */
+  STATUS_DURATION_OFFSET = BRIGHTNESS_OFFSET + 1u, /* Dialog duration in seconds. */
+  JOG_HIGH_OFFSET = STATUS_DURATION_OFFSET + 1u, /* Upper jog length byte per feeder. */
   FEED_RATE_OFFSET = JOG_HIGH_OFFSET + FEEDER_CHANNEL_COUNT, /* Rates in 100 pulses/s. */
-  SENSOR_OFFSET = FEED_RATE_OFFSET + FEEDER_CHANNEL_COUNT, /* Reuses the v7 checksum offset. */
+  SENSOR_OFFSET = FEED_RATE_OFFSET + FEEDER_CHANNEL_COUNT, /* Start of the Hall ADC records. */
   SENSOR_LOW_FIELD = 0u, /* Two bytes for the lowest ADC count. */
   SENSOR_MID_FIELD = 2u, /* Two bytes for the deflection setpoint. */
   SENSOR_HIGH_FIELD = 4u, /* Two bytes for the highest ADC count. */
@@ -134,15 +122,7 @@ enum {
   SENSOR_HIGH_BYTE = 1u, /* High-byte index in each little-endian ADC field. */
   SENSOR_BYTE_BITS = 8u, /* Shift between the two ADC field bytes. */
   SENSOR_MAX_CODE = FEEDER_ADC_MAX_COUNTS - FEEDER_ADC_MIN_COUNTS, /* Maximum biased code. */
-  STALL_OFFSET = SENSOR_OFFSET + SENSOR_RECORD_BYTES * FEEDER_CHANNEL_COUNT, /* Former v8 checksum offset. */
-  STALL_SETTING_BYTES = 2u, /* Little-endian encoded threshold. 257 settings need more than one byte. */
-  STALL_HIGH_BYTE = 1u, /* Upper byte holds bit eight of the threshold setting. */
-  STALL_BYTE_BITS = 8u, /* Shift between the two bytes of a setting. */
-  STALL_RECORD_BYTES = STALL_SETTING_BYTES * FEEDER_STALL_DIRECTIONS, /* Stride between feeders. */
-  WIZARD_RECORD_BYTES = 4u, /* Retired v9 stored two one-byte values per direction and feeder. */
-  WIZARD_CHECKSUM_OFFSET = STALL_OFFSET + WIZARD_RECORD_BYTES * FEEDER_CHANNEL_COUNT, /* v9 checksum position. */
-  CHECKSUM_OFFSET = STALL_OFFSET + STALL_RECORD_BYTES * FEEDER_CHANNEL_COUNT, /* Covers all preferences. */
-  LEGACY_JOG_MAX = 20u, /* Versions 3 through 6 permit up to 2000 pulses. */
+  CHECKSUM_OFFSET = SENSOR_OFFSET + SENSOR_RECORD_BYTES * FEEDER_CHANNEL_COUNT, /* CRC follows the last Hall record. */
   JOG_BYTE_BITS = 8u, /* Shift between low and high bytes of the jog length. */
   /* Process eight bits for each byte mixed into the checksum. */
   SETTINGS_CRC_BITS = 8u,
@@ -162,10 +142,6 @@ void feeder_settings_defaults(feeder_controller_t *controller) {
     controller->filament[i] = defaults;
     controller->stepper[i] = stepper_defaults;
     controller->sensor[i] = sensor_defaults;
-    /* Match the original session threshold in both directions on reset. */
-    for (uint8_t dir = 0u; dir < FEEDER_STALL_DIRECTIONS; ++dir) {
-      controller->stall_threshold[i][dir] = FEEDER_STALL_DEFAULT;
-    }
   }
   controller->backlight = backlight_default;
   controller->brightness = FEEDER_BRIGHTNESS_DEFAULT;
@@ -197,14 +173,7 @@ static bool has_signature(void) {
       return false;
     }
   }
-  return record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY || record[VERSION_OFFSET] == SETTINGS_VERSION_BACKLIGHT ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_IDLE_TIMEOUT ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_BRIGHTNESS ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_STATUS ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_FEED_RATE ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_SENSOR ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_WIZARD || record[VERSION_OFFSET] == SETTINGS_VERSION;
+  return record[VERSION_OFFSET] == SETTINGS_VERSION;
 }
 
 /* Allow an all-zero placeholder to be written for the first time. A nonzero
@@ -239,38 +208,13 @@ static void encode_sensor_point(uint8_t *field, int16_t counts) {
 }
 
 static bool restore(feeder_controller_t *controller) {
-  /* Each version has its own checksum position. Supply defaults for
-   * backlight or motor settings that the saved version predates.
-   */
-  bool const legacy = record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY;
-  bool const has_stall = record[VERSION_OFFSET] == SETTINGS_VERSION;
-  bool const has_wizard = record[VERSION_OFFSET] == SETTINGS_VERSION_WIZARD;
-  bool const has_sensor = has_stall || has_wizard || record[VERSION_OFFSET] == SETTINGS_VERSION_SENSOR;
-  bool const has_feed_rate = has_sensor || record[VERSION_OFFSET] == SETTINGS_VERSION_FEED_RATE;
-  bool const has_status_duration = has_feed_rate || record[VERSION_OFFSET] == SETTINGS_VERSION_STATUS;
-  bool const has_brightness = has_status_duration || record[VERSION_OFFSET] == SETTINGS_VERSION_BRIGHTNESS;
-  bool const has_idle_timeout = has_brightness || record[VERSION_OFFSET] == SETTINGS_VERSION_IDLE_TIMEOUT;
-  bool const has_stepper = has_idle_timeout || record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER;
-  uint8_t const checksum_offset = has_stall ? CHECKSUM_OFFSET
-                                  : has_wizard ? WIZARD_CHECKSUM_OFFSET
-                                  : has_sensor ? STALL_OFFSET
-                                  : has_feed_rate ? SENSOR_OFFSET
-                                  : has_status_duration ? JOG_HIGH_OFFSET
-                                  : has_brightness ? STATUS_DURATION_OFFSET
-                                  : has_idle_timeout ? BRIGHTNESS_OFFSET
-                                  : has_stepper    ? IDLE_TIMEOUT_OFFSET
-                                  : legacy         ? BACKLIGHT_OFFSET
-                                                   : STEPPER_OFFSET;
-  uint8_t const backlight = legacy ? FEEDER_BACKLIGHT_WHITE : record[BACKLIGHT_OFFSET];
-  /* Old records keep the original LED level. Reject invalid settings before
-   * copying any decoded fields into the live controller.
-   */
-  uint8_t const brightness = has_brightness ? record[BRIGHTNESS_OFFSET] : FEEDER_BRIGHTNESS_DEFAULT;
-  /* Versions before six keep the original five-second display time. */
-  uint8_t const status_seconds = has_status_duration ? record[STATUS_DURATION_OFFSET]
-                                                    : STATUS_MESSAGE_DEFAULT_SECONDS;
-  if (status_seconds < STATUS_MESSAGE_MIN_SECONDS || status_seconds > STATUS_MESSAGE_MAX_SECONDS ||
-      !has_signature() || record[checksum_offset] != checksum(checksum_offset) ||
+  /* Accept only the current record and validate its global preferences
+   * before copying any fields into the controller. */
+  uint8_t const backlight = record[BACKLIGHT_OFFSET];
+  uint8_t const brightness = record[BRIGHTNESS_OFFSET];
+  uint8_t const status_seconds = record[STATUS_DURATION_OFFSET];
+  if (!has_signature() || record[CHECKSUM_OFFSET] != checksum(CHECKSUM_OFFSET) ||
+      status_seconds < STATUS_MESSAGE_MIN_SECONDS || status_seconds > STATUS_MESSAGE_MAX_SECONDS ||
       backlight >= FEEDER_BACKLIGHT_COUNT || brightness < FEEDER_BRIGHTNESS_MIN ||
       brightness > FEEDER_BRIGHTNESS_MAX || brightness % FEEDER_BRIGHTNESS_STEP != 0u) {
     return false;
@@ -280,66 +224,34 @@ static bool restore(feeder_controller_t *controller) {
    */
   feeder_stepper_settings_t motors[FEEDER_CHANNEL_COUNT];
   feeder_sensor_settings_t sensors[FEEDER_CHANNEL_COUNT];
-  uint16_t thresholds[FEEDER_CHANNEL_COUNT][FEEDER_STALL_DIRECTIONS];
   /* Validate all on-card values before changing any runtime settings.
    */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
     const uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
     const uint8_t *motor = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
-    motors[i] = stepper_defaults;
-    if (has_stepper) {
-      motors[i].current = motor[STEPPER_CURRENT_FIELD];
-      motors[i].jog = motor[STEPPER_JOG_FIELD];
-      /* The low jog byte stayed in place so older lengths restore exactly. */
-      if (has_feed_rate) {
-        motors[i].jog |= (uint16_t)record[JOG_HIGH_OFFSET + i] << JOG_BYTE_BITS;
-        motors[i].feed_rate = record[FEED_RATE_OFFSET + i];
-        if (motors[i].feed_rate < FEEDER_FEED_RATE_MIN || motors[i].feed_rate > FEEDER_FEED_RATE_MAX) {
-          return false;
-        }
-      }
-      /* Zero is a valid saved current and keeps the driver disabled. */
-      if (motors[i].current > FEEDER_CURRENT_MAX || motors[i].jog < FEEDER_JOG_MIN || motors[i].jog > (has_feed_rate ? FEEDER_JOG_MAX : LEGACY_JOG_MAX)) {
-        return false;
-      }
+    /* Decode the full motor record. Zero current keeps the driver disabled. */
+    motors[i].current = motor[STEPPER_CURRENT_FIELD];
+    motors[i].jog = motor[STEPPER_JOG_FIELD] | ((uint16_t)record[JOG_HIGH_OFFSET + i] << JOG_BYTE_BITS);
+    motors[i].feed_rate = record[FEED_RATE_OFFSET + i];
+    motors[i].idle_seconds = record[IDLE_TIMEOUT_OFFSET + i];
+    if (motors[i].current > FEEDER_CURRENT_MAX ||
+        motors[i].jog < FEEDER_JOG_MIN || motors[i].jog > FEEDER_JOG_MAX ||
+        motors[i].feed_rate < FEEDER_FEED_RATE_MIN || motors[i].feed_rate > FEEDER_FEED_RATE_MAX ||
+        motors[i].idle_seconds < FEEDER_IDLE_MIN_SECONDS || motors[i].idle_seconds > FEEDER_IDLE_MAX_SECONDS) {
+      return false;
     }
-    /* Older formats keep the default. Reject out-of-range timeouts before
-     * applying any settings from the record.
-     */
-    if (has_idle_timeout) {
-      motors[i].idle_seconds = record[IDLE_TIMEOUT_OFFSET + i];
-      if (motors[i].idle_seconds < FEEDER_IDLE_MIN_SECONDS || motors[i].idle_seconds > FEEDER_IDLE_MAX_SECONDS) {
-        return false;
-      }
+    /* Validate each Hall point's encoding independently. The servo checks
+     * point ordering before enabling motion. */
+    const uint8_t *sensor = record + SENSOR_OFFSET + SENSOR_RECORD_BYTES * i;
+    if (!decode_sensor_point(sensor + SENSOR_LOW_FIELD, &sensors[i].low) ||
+        !decode_sensor_point(sensor + SENSOR_MID_FIELD, &sensors[i].midpoint) ||
+        !decode_sensor_point(sensor + SENSOR_HIGH_FIELD, &sensors[i].high) ||
+        sensor[SENSOR_REVERSED_FIELD] > true) {
+      return false;
     }
-    /* Validate each field independently. Out-of-order points can be saved
-     * during calibration and are checked when starting powered feedback. */
-    sensors[i] = sensor_defaults;
-    if (has_sensor) {
-      const uint8_t *sensor = record + SENSOR_OFFSET + SENSOR_RECORD_BYTES * i;
-      if (!decode_sensor_point(sensor + SENSOR_LOW_FIELD, &sensors[i].low) ||
-          !decode_sensor_point(sensor + SENSOR_MID_FIELD, &sensors[i].midpoint) ||
-          !decode_sensor_point(sensor + SENSOR_HIGH_FIELD, &sensors[i].high) ||
-          sensor[SENSOR_REVERSED_FIELD] > true) {
-        return false;
-      }
-      sensors[i].reversed = sensor[SENSOR_REVERSED_FIELD];
-    }
-    /* Legacy files, including v9, keep their other preferences and start
-     * with the diagnostic default. The retired wizard used a separate
-     * clearance value and its results do not set the manual thresholds.
-     */
-    for (uint8_t dir = 0u; dir < FEEDER_STALL_DIRECTIONS; ++dir) {
-      thresholds[i][dir] = FEEDER_STALL_DEFAULT;
-      if (has_stall) {
-        const uint8_t *setting = record + STALL_OFFSET + STALL_RECORD_BYTES * i +
-                                 STALL_SETTING_BYTES * dir;
-        thresholds[i][dir] = *setting | ((uint16_t)setting[STALL_HIGH_BYTE] << STALL_BYTE_BITS);
-        if (thresholds[i][dir] > FEEDER_STALL_MAX) {
-          return false;
-        }
-      }
-    }
+    sensors[i].reversed = sensor[SENSOR_REVERSED_FIELD];
+
+    /* Reject unknown spool metadata before committing any channel. */
     if ((fields[FILAMENT_PRESENCE_FIELD] != FEEDER_FILAMENT_LOADED &&
          fields[FILAMENT_PRESENCE_FIELD] != FEEDER_FILAMENT_UNLOADED) ||
         fields[FILAMENT_MATERIAL_FIELD] == FEEDER_MATERIAL_UNKNOWN ||
@@ -355,10 +267,6 @@ static bool restore(feeder_controller_t *controller) {
     const uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
     controller->stepper[i] = motors[i];
     controller->sensor[i] = sensors[i];
-    /* Publish directional settings only after the whole record validates. */
-    for (uint8_t dir = 0u; dir < FEEDER_STALL_DIRECTIONS; ++dir) {
-      controller->stall_threshold[i][dir] = thresholds[i][dir];
-    }
     controller->filament[i].presence = (feeder_filament_presence_t)fields[FILAMENT_PRESENCE_FIELD];
     controller->filament[i].material = (feeder_material_t)fields[FILAMENT_MATERIAL_FIELD];
     controller->filament[i].color = (feeder_color_t)fields[FILAMENT_COLOR_FIELD];
@@ -644,15 +552,6 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
     encode_sensor_point(sensor_fields + SENSOR_HIGH_FIELD, sensor->high);
     sensor_fields[SENSOR_REVERSED_FIELD] = sensor->reversed;
 
-    /* Write each encoded setting in little-endian order. Retain the Off
-     * sentinel as well as raw zero. Reset writes the same defaults as boot.
-     */
-    for (uint8_t dir = 0u; dir < FEEDER_STALL_DIRECTIONS; ++dir) {
-      uint16_t const value = initializing ? FEEDER_STALL_DEFAULT : controller->stall_threshold[i][dir];
-      uint8_t *setting = record + STALL_OFFSET + STALL_RECORD_BYTES * i + STALL_SETTING_BYTES * dir;
-      *setting = (uint8_t)value;
-      setting[STALL_HIGH_BYTE] = value >> STALL_BYTE_BITS;
-    }
   }
   /* Store the enum as one byte so reset and the next boot agree on color. */
   record[BACKLIGHT_OFFSET] = (uint8_t)(initializing ? backlight_default : controller->backlight);

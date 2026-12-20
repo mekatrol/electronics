@@ -1,7 +1,7 @@
 /* Front-panel navigation state independent of the LCD wiring. Turn updates
  * the current selection, press returns an action and line produces text plus
  * a selection-highlight flag. Initialize with a controller and all other
- * fields zero for the home screen. The controller owns saved thresholds.
+ * fields zero for the home screen. The controller owns saved preferences.
  */
 
 #ifndef FEEDER_UI_H
@@ -33,6 +33,13 @@ typedef enum {
 /* The channel can equal the channel count on the home screen to represent
  * Setup. Option and value depend on the current screen.
  */
+/* Direction has meaning only while the Stepper load diagnostic is open. */
+typedef enum {
+  FEEDER_STALL_RETRACT, /* Rotate toward the filament inlet. */
+  FEEDER_STALL_FEED, /* Rotate toward the filament outlet. */
+  FEEDER_STALL_DIRECTIONS, /* Number of diagnostic direction labels. */
+} feeder_stall_direction_t;
+
 typedef struct {
   /* Caller-owned controller shared with storage. Keep it valid while the
    * panel uses this view to read and commit settings.
@@ -61,9 +68,7 @@ typedef struct {
   int16_t sensor_counts;
   /* True when the panel supplied a fresh, successful ADC conversion. */
   bool sensor_valid;
-  /* Preview of the selected motor parameter, in its menu units. The SG
-   * threshold uses the encoded setting described below.
-   */
+  /* Preview of the selected motor parameter, in that parameter’s menu units. */
   uint16_t stepper_preview;
   /* True when rotation adjusts the preview instead of changing rows. */
   bool stepper_editing;
@@ -87,22 +92,14 @@ typedef struct {
   uint16_t stall_load;
   /* Lowest raw reading since the first valid sample at the current speed. */
   uint16_t stall_minimum;
-  /* Direction selected before starting the diagnostic. Fixed until exit
-   * so driver readings always use the corresponding saved threshold.
-   */
+  /* Direction selected on entry. Fixed until exit so it matches the STEP/DIR waveform. */
   feeder_stall_direction_t stall_direction;
-  /* True after a qualified sample reaches the configured stop threshold.
-   * Retain it while stopped so the display can show the triggering load.
-   */
-  bool stall_tripped;
 } feeder_ui_t;
 
 void feeder_ui_move(feeder_ui_t *ui, bool forward);
 
-/* Record a valid sample at the current speed and return true when the
- * caller must stop and disable the motor. The panel validates UART reads.
- */
-bool feeder_ui_stall_sample(feeder_ui_t *ui, uint16_t load);
+/* Update the latest and minimum raw load values for the current speed. */
+void feeder_ui_stall_sample(feeder_ui_t *ui, uint16_t load);
 /* A press can request persistence, reset, or a bench motor action. The panel dispatches the request
  * separately from rendering.
  */

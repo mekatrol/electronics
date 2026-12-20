@@ -46,6 +46,7 @@ enum {
   SENSOR_TICK_US = MIN_STEP_PERIOD_US, /* 500 us phase tick supports one STEP per tick at 2000 pulses/s. */
   SENSOR_TICKS_PER_SECOND = MICROSECONDS_PER_SECOND / SENSOR_TICK_US, /* Phase units per STEP. */
   SENSOR_SETUP_TICKS = STEP_SETUP_US / SENSOR_TICK_US, /* Skip two ticks so even a partial first interval leaves at least 1 ms before STEP. */
+  STALL_RAMP_START_PPS = 200u, /* Low-speed launch before ramping to the test target. */
   STALL_SETTLE_US = 20000u, /* Give StealthChop time to regulate at standstill. */
   STEP_RAMP_DIVISOR = 32u, /* Change the period by at most about 3% per pulse. */
   JOG_MAX_PULSES = FEEDER_JOG_MAX * FEEDER_JOG_PULSES_PER_UNIT, /* Maximum finite edge count. */
@@ -370,7 +371,7 @@ bool stepper_start_stall_test(stepper_channel_t channel, bool dir_high) {
    * The verified bench hold gates all pulses in either direction.
    */
   return start_waveform(channel, dir_high, 0u,
-                        MICROSECONDS_PER_SECOND / STEPPER_STALL_DEFAULT_PPS, true);
+                        MICROSECONDS_PER_SECOND / STALL_RAMP_START_PPS, true);
 }
 
 void stepper_stall_set_speed(stepper_channel_t channel, uint16_t pulses_per_second) {

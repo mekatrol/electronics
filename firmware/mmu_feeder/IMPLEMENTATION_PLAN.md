@@ -1,65 +1,23 @@
-# Implementation plan for feeder stall protection and MMU3 monitoring
+# Implementation plan for feeder feedback and MMU3 monitoring
 
 This extends the feeder design documented in [README.md](README.md), following
-[AGENTS.md](AGENTS.md). Record measured results in [BENCH_TESTS.md](BENCH_TESTS.md).
+[AGENTS.md](AGENTS.md).
 The existing servo is a Hall-feedback loop driving a stepper. Keep that loop,
 the five sockets, the Mini 12864 and the independent operation of the SKR 1.4
-Turbo. Implement stall protection first. Bring up MMU monitoring in observation
+Turbo. Bring up MMU monitoring in observation
 mode through the custom OctoPrint plugin before allowing it to influence the feeder.
 
 **Important** Critical Code & Documentation Rules
 
 Strictly follow code rules defined in [Code Rules](docs/CODE_RULES.md)
 
-## 1. Protect each feeder against stalls in both directions
-
-Reuse the asynchronous TMC2209 driver UART in [tmc2209.c](src/hal/tmc2209.c)
-and the live load diagnostic in [feeder_panel.c](src/menu/feeder_panel.c).
-The diagnostic uses an exclusive bench waveform. For normal service, schedule
-driver reads in the foreground while [stepper.c](src/hal/stepper.c) continues
-to generate STEP pulses on Timer 0. Give driver setup a bounded service slot
-and poll moving channels fairly. Associate each read with its socket, motion
-generation, direction, applied rate and request time. Discard late results
-after stop, reversal, reconfiguration or release. Give each active channel a
-stall-monitoring deadline derived from the measured five-channel queue latency.
-Expiration must stop that channel even if the foreground has stopped running.
-
-StallGuard4 estimates motor load from motion. TMC2209 SG_RESULT updates on full
-steps. Lower readings indicate greater load. StealthChop operating conditions,
-speed, current, warm-up and acceleration affect usable readings. Poll SG_RESULT
-through the existing driver UART initially. The diagnostic DIAG output and its
-SGTHRS/TCOOLTHRS settings are an option only if polling cannot meet the stop
-budget and the board routing is verified. TODO: verify on hardware the fitted
-driver, microstep/current settings and usable speed range on every socket.
-The existing LCD diagnostic threshold is a starting point for characterization.
-[Analog Devices TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/tmc2209_datasheet_rev1.09.pdf)
-
-| State | Behaviour |
-| --- | --- |
-| Stopped or settling | With fresh Hall feedback and a valid local request, enter the calibrated motion range under a bounded pulse/time allowance. Ignore readings during the characterized settling period. Stop when the allowance expires without fresh usable samples. |
-| Moving | Evaluate fresh samples in the calibrated direction, rate and current range. Once calibrated consecutive readings cross the trip threshold, release STEP and ENABLE for that socket and reset the loop's integral and derivative history. Preserve peer streams. |
-| Paused on stall | Inhibit feed and retract. Remember the failed direction and context. Wait for a calibrated cooldown and fresh local Hall readings in the safe travel range. Stay off if the demand disappears or the sensor, travel guard or operator stop inhibits movement. A stale SG_RESULT at standstill gives no clearance. |
-| Recovery probe | With continuing valid local demand, allow a supervised, bounded motion burst in the newly demanded safe direction, at a verified measurable rate and current. Use a separate clearance threshold and consecutive fresh in-range readings before restoring normal operation. Stop immediately on a renewed trip or any expired limit. |
-| Locked out | After the bounded retry count or a driver/sensor fault that prevents safe probing, release the driver and report the reason. Require local acknowledgement and fresh inputs before rearming. |
-
-Calibrate per channel and direction with full and near-empty spools, representative
-filaments, rate changes and reversals. Measure the lowest useful speed and
-compare normal startup loads with controlled obstructions. Set trip and clearance
-thresholds, sample age, stop latency, maximum extra STEP pulses, probe pulse and
-time limits, cooldown and retry count from those results. If the servo demands
-motion below the useful sensing range, validate a bounded pulse strategy or
-inhibit that motion until a safe strategy is established. Do not interpret a high
-Hall demand or a rate cap by itself as proof of a stall. Preserve the existing Hall
-sample expiry, directional travel guards, current verification, ownership and
-UART0 emergency stop. Emergency stop cancels pending probes and recovery.
-
-## 2. Primary integration — custom OctoPrint plugin
+## 1. Primary integration — custom OctoPrint plugin
 
 The OctoPrint host runs two independent serial sessions. OctoPrint owns the
 MK4S USB-C printer session and the plugin observes it through OctoPrint hooks.
 A plugin worker owns a separate USB CDC session to the SKR and sends MMU
 operational snapshots. The SKR retains real-time STEP generation, Hall
-feedback, stall protection, channel ownership and local fail-safes. Either
+feedback, channel ownership and local fail-safes. Either
 serial connection can fail without becoming a motor timing dependency.
 
 ### Plugin structure and hooks
@@ -226,11 +184,11 @@ Service the new record family through the existing foreground USB scheduler.
 Expose a hardware-independent monitor snapshot with the three slot identities,
 job and MMU state, direction, error, link health, validity, generations and
 SKR last-update timestamp. The five spool loops read the snapshot under the
-policy in section 4. Limit receive and transmit work per pass, coalesce status
+policy in section 3. Limit receive and transmit work per pass, coalesce status
 traffic, and preserve existing USB diagnostics, driver UART and Timer 0 STEP
 timing. On timeout, malformed-stream loss, disconnect or reset, invalidate
 advisories and retain normal local sensor-controlled operation and local stop
-state. Avoid automatic rearming of stopped or stall-locked feeders.
+state. Avoid automatic rearming of manually stopped feeders.
 
 - Unit-test pass-through hooks and queue saturation, sent commands with
   checksums/comments/resends, slot remaps, fragmented and unknown lines, manual
@@ -247,15 +205,14 @@ state. Avoid automatic rearming of stopped or stall-locked feeders.
   Record physical routes, mapping, LCD events and local sensor observations.
   Measure print/serial baseline with plugin disabled and compare with the
   plugin running, including backlog, printer reconnect, SKR unplug/replug
-  and host restart. Record unsupported events and timing in
-  [BENCH_TESTS.md](BENCH_TESTS.md).
+  and host restart.
 - Begin hardware integration with SKR receive and diagnostics only, then test
   five simultaneous feeder loops under serial load. Require unchanged
   printer G-code, no missed STEP deadlines within the bench-approved envelope,
   and no wrong-channel advisories. Enable each advisory only with verified
   evidence and adequate end-to-end latency. Keep ambiguous phases diagnostic.
 
-## 3. Deferred fallback approaches
+## 2. Deferred fallback approaches
 
 Evaluate only if the primary plugin fails an agreed requirement in bench
 validation and the failure cannot be addressed through its documented hooks,
@@ -399,7 +356,7 @@ some decimal and hex entries in its progress table disagree.
 [Prusa progress reference](https://prusa3d.github.io/Prusa-Firmware-Doc/Prusa-Firmware-MMU/progress__codes_8h.html)
 [Prusa MMU3 register and status reference](https://help.prusa3d.com/article/registers-mmu-mmu3_511780)
 
-## 4. Five-channel integration and fail-safe behaviour
+## 3. Five-channel integration and fail-safe behaviour
 
 Verify physical MMU slots 0–4 against feeder indices 0–4 and SKR sockets
 X/Y/Z/E0/E1. Display labels may be 1–5. Start with logging only. Later, allow
@@ -412,15 +369,14 @@ evidence. Actual displacement, speed and filament slip require direct
 measurement where those facts matter. An idle MMU can coincide with the
 Nextruder drawing filament during printing, so keep normal local feedback
 available during idle, unknown, communication failure and observation-only mode.
-Stall protection, travel limits, sensor freshness and emergency stop always
+Travel limits, sensor freshness and emergency stop always
 override an advisory. Communication loss revokes MMU-derived behaviour
 without overriding a local stop or auto-rearming a locked-out feeder.
 
 Expose rate-limited transition logs and counters through USB CDC, with a compact
 LCD status if useful. Include direction, timestamp, session, operation,
 requested/loaded slot with confidence, raw progress/error and timeout reason.
-For stalls record socket, signed applied rate, load, sample age, trip reason,
-probe count and recovery outcome. Count CRC, malformed frame, UART overrun,
+Count CRC, malformed frame, UART overrun,
 capture queue and diagnostic log drops separately. Keep logging asynchronous,
 bounded and lower priority than motion and receive servicing.
 
@@ -428,17 +384,13 @@ bounded and lower priority than motion and receive servicing.
 
 | Milestone | Acceptance |
 | --- | --- |
-| LCD Stall Detect diagnostic (complete) | Existing bench diagnostic with live load readout and separate feed and retract thresholds. Completion confirmed by the project owner. |
-| Characterize local stall protection | Record fitted drivers, setup, current, safe ENABLE levels and the usable load window for both directions on every channel. Verify stall reaction time and maximum extra pulses with a controlled obstruction. Verify normal operation on full and light spools. |
-| Implement stall guard | Host tests cover independent trips, stale and wrong-generation samples, reverse/settling, no clearance from standstill data, valid recovery, persistent stall, exhausted retries, driver read failure and local stop during probing. Bench-test one motor at a time, then all five, with no unintended peer stops or starts. |
 | Confirm hooks and capture baseline | Pin supported OctoPrint and printer firmware versions. Record slot origin, lifecycle, phase and error evidence. Document support gaps for LCD and printer-storage operation. |
 | Implement plugin monitor and status | Replay captured and simulated transcripts. Confirm outgoing and incoming G-code reach OctoPrint unmodified and no monitor work stalls the printer serial path. |
 | Implement versioned SKR link | Pass shared wire fixtures, two-port identity checks, heartbeat, reconnect and resynchronisation tests. Prove that malformed or stale traffic cannot produce a fresh advisory. |
-| Verify integration | Start with logging against the printer display and sensor observations. Exercise printing with the MMU idle, missing monitor traffic and ambiguous slot evidence. Check five simultaneous feeder streams with RX worst-case bursts, LCD, USB, SD, ADC and driver UART activity. Compare measured STEP width, period jitter, deadline latency, RX loss and stall response with the baseline and bench-approved budgets. Require no missed STEP deadlines or receive overruns within that validated envelope. |
-| Complete release checks | Confirm boot, watchdog, fault and local-stop behaviour with motor enables and unused loads safe. Keep the documented Windows/Linux build and verify `make clean all` produces `build/mmu_feeder/btt_skr_1_4_turbo/firmware.bin`. Update README usage and record bench results and remaining unsupported situations. |
+| Verify integration | Start with logging against the printer display and sensor observations. Exercise printing with the MMU idle, missing monitor traffic and ambiguous slot evidence. Check five simultaneous feeder streams with RX worst-case bursts, LCD, USB, SD, ADC and driver UART activity. Compare measured STEP width, period jitter, deadline latency, and RX loss with the baseline and bench-approved budgets. Require no missed STEP deadlines or receive overruns within that validated envelope. |
+| Complete release checks | Confirm boot, watchdog, fault and local-stop behaviour with motor enables and unused loads safe. Keep the documented Windows/Linux build and verify `make clean all` produces `build/mmu_feeder/btt_skr_1_4_turbo/firmware.bin`. Update README usage and document remaining unsupported situations. |
 
 Primary open assumptions include installed MK4S message coverage, physical
 slot evidence and tool remapping, print-event coverage for LCD/storage jobs,
-SKR USB identity and CDC reopen behaviour, and measured advisory and
-stall/recovery budgets. Keep advisories disabled until their evidence and timing
+SKR USB identity and CDC reopen behaviour, and measured advisory timing budgets. Keep advisories disabled until their evidence and timing
 checks pass. A healthy serial session can still leave the loaded slot unknown.

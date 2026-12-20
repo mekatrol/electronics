@@ -54,9 +54,7 @@ enum {
   STEPPER_IDLE_TIMEOUT, /* Whole seconds before automatic driver release. */
   STEPPER_FEED_RATE, /* Starting rate for finite jogs. */
   STEPPER_STALL_RETRACT, /* Run Stall Detect in the original retract direction. */
-  STEPPER_SG_RETRACT, /* Edit the selected feeder's retract threshold. */
   STEPPER_STALL_FEED, /* Run Stall Detect toward the filament outlet. */
-  STEPPER_SG_FEED, /* Edit the selected feeder's feed threshold. */
   STEPPER_DECIMAL_BASE = 10u, /* Display motor values in decimal. */
   STEPPER_DECIMAL_FIRST_PLACE = 10000u, /* Largest place in 30,000 pulses. */
 };
@@ -82,7 +80,6 @@ enum {
   UI_CAPTURE_SAVE_PAGE = 3u, /* Capture prompt below the live ADC value. */
   UI_STALL_SPEED_PAGE = 3u, /* Rate below the two raw load values. */
   UI_STALL_EXIT_PAGE = 5u, /* Dedicated click hint when the knob adjusts speed. */
-  UI_STALL_THRESHOLD_PAGE = 6u, /* Show the configured trip point beside live readings. */
   /* Select Back by default and when turning backward. */
   UI_SD_BACK = 0u,
   /* Select reset when turning forward. */
@@ -150,13 +147,6 @@ static const char stall_titles[FEEDER_STALL_DIRECTIONS][FEEDER_HOME_COLUMNS + 1u
     [FEEDER_STALL_RETRACT] = "Stall Detect Retract",
     [FEEDER_STALL_FEED] = "Stall Detect Feed",
 };
-static const char stall_menu_labels[FEEDER_STALL_DIRECTIONS][FEEDER_HOME_COLUMNS + 1u] = {
-    [FEEDER_STALL_RETRACT] = "Retract SG ",
-    [FEEDER_STALL_FEED] = "Feed SG ",
-};
-static const char stall_threshold_label[] = "SG threshold ";
-static const char stall_threshold_off[] = "Off";
-static const char stall_tripped_label[] = "Threshold reached";
 static const char stall_load_label[] = "SG load ";
 static const char stall_minimum_label[] = "SG min ";
 static const char stall_waiting[] = "Waiting for load";
@@ -270,7 +260,7 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
         motor->feed_rate = move(motor->feed_rate, FEEDER_FEED_RATE_MIN, FEEDER_FEED_RATE_MAX, forward);
       } else if (!ui->stepper_editing) {
         /* Show the powered stall controls on every UART-mapped socket. */
-        uint8_t const last = ui->stepper_supported ? STEPPER_SG_FEED
+        uint8_t const last = ui->stepper_supported ? STEPPER_STALL_FEED
                                                    : STEPPER_FEED_RATE;
         ui->value = move(ui->value, STEPPER_BACK, last, forward);
       } else if (ui->value == STEPPER_JOG_COUNT) {
@@ -289,10 +279,9 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
         /* Clamp setting edits before changing the preview. */
         bool const current = ui->value == STEPPER_CURRENT;
         bool const idle = ui->value == STEPPER_IDLE_TIMEOUT;
-        bool const threshold = ui->value == STEPPER_SG_FEED || ui->value == STEPPER_SG_RETRACT;
-        uint16_t const first = threshold ? FEEDER_STALL_OFF : current ? FEEDER_CURRENT_MIN
+        uint16_t const first = current ? FEEDER_CURRENT_MIN
                                : idle ? FEEDER_IDLE_MIN_SECONDS : FEEDER_FEED_RATE_MIN;
-        uint16_t const last = threshold ? FEEDER_STALL_MAX : current ? FEEDER_CURRENT_MAX
+        uint16_t const last = current ? FEEDER_CURRENT_MAX
                               : idle ? FEEDER_IDLE_MAX_SECONDS : FEEDER_FEED_RATE_MAX;
         if (forward && ui->stepper_preview < last) {
           ++ui->stepper_preview;
@@ -458,29 +447,6 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
             }
           }
           break;
-        case STEPPER_SG_RETRACT:
-        case STEPPER_SG_FEED: {
-          /* Edit only the selected feeder and direction. Confirmation
-           * always requests a verified SD write so it can retry after an
-           * earlier card error, even if the current RAM value is unchanged.
-           */
-          feeder_stall_direction_t const dir = ui->value == STEPPER_SG_FEED
-                                                   ? FEEDER_STALL_FEED : FEEDER_STALL_RETRACT;
-          uint16_t *const threshold = &ui->controller->stall_threshold[ui->channel][dir];
-          if (ui->stepper_editing) {
-            ui->stepper_editing = false;
-            *threshold = ui->stepper_preview;
-            return FEEDER_UI_SAVE;
-          }
-
-          /* Preview with the driver released, including a pending enable. */
-          ui->stepper_preview = *threshold;
-          ui->stepper_editing = true;
-          if (ui->stepper_enabled || ui->stepper_configuring) {
-            return FEEDER_UI_STEPPER_DISABLE;
-          }
-          break;
-        }
         case STEPPER_STALL_RETRACT:
         case STEPPER_STALL_FEED:
           /* Enter the powered test as an explicit enable request on the
@@ -493,7 +459,6 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
                                     ? FEEDER_STALL_FEED : FEEDER_STALL_RETRACT;
           ui->stall_speed = STEPPER_STALL_DEFAULT_PPS;
           ui->stall_sample_valid = false;
-          ui->stall_tripped = false;
           ui->screen = FEEDER_UI_STALL_TEST;
           return FEEDER_UI_STALL_START;
         case STEPPER_JOG_LOW:
@@ -657,35 +622,16 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
   return FEEDER_UI_NO_CHANGE;
 }
 
-/* Convert an enabled menu setting into raw SG_RESULT units. Off is handled
- * by the caller so it cannot be confused with a valid raw threshold of zero.
- */
-static uint16_t stall_threshold_raw(uint16_t setting) {
-  return (setting - FEEDER_STALL_FIRST) * FEEDER_STALL_RAW_STEP;
-}
-
-bool feeder_ui_stall_sample(feeder_ui_t *ui, uint16_t load) {
-  /* Remember the trip sample and minimum before asking the panel to stop
-   * the timer. Every accepted sample, including zero, participates.
-   */
+void feeder_ui_stall_sample(feeder_ui_t *ui, uint16_t load) {
+  /* Seed the minimum on the first reading at a new speed. Later replies
+   * update the current value and lower the minimum as needed. */
   ui->stall_load = load;
   if (!ui->stall_sample_valid || load < ui->stall_minimum) {
     ui->stall_minimum = load;
   }
   ui->stall_sample_valid = true;
-
-  /* Use the same raw units as the display. No driver threshold register or
-   * comparator scaling is needed for this foreground decision.
-   */
-  uint16_t const threshold = ui->controller->stall_threshold[ui->channel][ui->stall_direction];
-  ui->stall_tripped = threshold != FEEDER_STALL_OFF &&
-                     load <= stall_threshold_raw(threshold);
-  return ui->stall_tripped;
 }
 
-/* Append a decimal value without pulling formatted I/O into firmware.
- * The caller reserves space for up to five digits and a terminator.
- */
 static char *motor_decimal(char *out, uint16_t value) {
   /* Skip leading zeroes and always emit the units digit. */
   bool started = false;
@@ -713,24 +659,6 @@ static void calibration_count_line(char *line, const char *label, int16_t counts
     *line++ = '-';
   }
   motor_decimal(line, counts < 0 ? -counts : counts);
-}
-
-/* Render the bench threshold consistently in the editor and test screen. */
-static void stall_threshold_line(char *line, const char *label, uint16_t setting) {
-  /* Keep the directional caption visible even if the threshold is Off. */
-  char *out = line;
-  while (*label != '\0') {
-    *out++ = *label++;
-  }
-  /* Render Off explicitly to distinguish it from an enabled raw zero. */
-  if (setting == FEEDER_STALL_OFF) {
-    for (const char *off = stall_threshold_off; *off != '\0'; ++off) {
-      *out++ = *off;
-    }
-    *out = '\0';
-  } else {
-    motor_decimal(out, stall_threshold_raw(setting));
-  }
 }
 
 /* Scroll the menu only as far as necessary to fit the selected entry in the
@@ -872,8 +800,6 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
         } else if (ui->stepper_rejected) {
           label = ui->controller->stepper[ui->channel].current == FEEDER_CURRENT_MIN
                       ? motor_zero_current : motor_rejected;
-        } else if (ui->stall_tripped) {
-          label = stall_load_label;
         } else if (!ui->stepper_running) {
           label = motor_disabled;
         } else if (!ui->stall_sample_valid) {
@@ -903,10 +829,6 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
         return false;
       }
       case UI_HINT_PAGE:
-        if (ui->stall_tripped) {
-          label = stall_tripped_label;
-          break;
-        }
         if (!ui->stepper_running) {
           return false;
         }
@@ -916,10 +838,6 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
         label = ui->stepper_configuring || ui->stepper_running
                     ? stall_stop_hint : stall_exit_hint;
         break;
-      case UI_STALL_THRESHOLD_PAGE:
-        stall_threshold_line(line, stall_threshold_label,
-                             ui->controller->stall_threshold[ui->channel][ui->stall_direction]);
-        return false;
       default: return false;
     }
     /* Append the raw measurement to its short LCD prefix. Both fields
@@ -1027,18 +945,6 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
       case STEPPER_STALL_FEED + UI_FIRST_CONTENT_PAGE:
         label = stall_titles[FEEDER_STALL_FEED];
         break;
-      case STEPPER_SG_RETRACT + UI_FIRST_CONTENT_PAGE:
-      case STEPPER_SG_FEED + UI_FIRST_CONTENT_PAGE: {
-        /* Apply the preview only to its own threshold row. The other
-         * direction continues to show its committed setting.
-         */
-        feeder_stall_direction_t const dir = row_page == STEPPER_SG_FEED + UI_FIRST_CONTENT_PAGE
-                                                ? FEEDER_STALL_FEED : FEEDER_STALL_RETRACT;
-        bool const active = row_page == ui->value + UI_FIRST_CONTENT_PAGE;
-        stall_threshold_line(line, stall_menu_labels[dir], ui->stepper_editing && active
-                             ? ui->stepper_preview : ui->controller->stall_threshold[ui->channel][dir]);
-        return active;
-      }
       default: return false;
     }
     selected = row_page == ui->value + UI_FIRST_CONTENT_PAGE;

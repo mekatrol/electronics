@@ -63,18 +63,18 @@ bool stepper_sensor_running(stepper_channel_t channel);
  */
 bool stepper_set_speed(stepper_channel_t channel, uint16_t pulses_per_second);
 
-/* Stall-test speed settings are in STEP pulses per second. The default is
- * 1/8 rev/s on the bench motor with 1600 STEP pulses per revolution.
+/* Stall-test speeds are in STEP pulses per second. The measurement
+ * default is 1/2 rev/s on the bench motor with 1600 pulses per revolution.
  */
 enum {
   STEPPER_STALL_MIN_PPS = 100u, /* Slowest selectable speed, 1/16 rev/s on the bench motor. */
-  STEPPER_STALL_DEFAULT_PPS = 200u, /* Start at the existing low-speed jog rate. */
+  STEPPER_STALL_DEFAULT_PPS = 800u, /* Use the same measurement target for feed and retract. */
   STEPPER_STALL_MAX_PPS = 1600u, /* Cap at the previous diagnostic speed. */
   STEPPER_STALL_INCREMENT_PPS = 100u, /* One detent changes speed by 1/16 rev/s. */
 };
 
-/* Rotate an enabled socket at the default speed until disabled. Pass
- * the electrical DIR level. Timer 0 continues through live rate changes.
+/* Start rotation at the low-speed ramp entry. Pass the electrical DIR
+ * level and then command the test target. Timer 0 ramps at pulse boundaries.
  */
 bool stepper_start_stall_test(stepper_channel_t channel, bool dir_high);
 
