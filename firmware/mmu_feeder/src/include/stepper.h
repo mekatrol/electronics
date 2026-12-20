@@ -44,8 +44,9 @@ bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulse
 enum { STEPPER_SENSOR_MAX_PPS = FEEDER_STEP_RATE_MAX_PPS };
 
 /* Start or update an active Sensor stream. The caller verifies driver
- * current and supplies a nonzero rate and absolute millisecond expiry.
- * A same-direction update keeps STEP phase. Stop before changing DIR.
+ * current and supplies a nonzero target in STEP pulses/s and an absolute
+ * millisecond expiry. Timer 0 ramps increases and applies reductions
+ * immediately. Same-direction updates keep STEP phase. Stop before changing DIR.
  * Other Sensor sockets can run in parallel. Bench holds are exclusive.
  */
 bool stepper_sensor_set_rate(stepper_channel_t channel, bool dir_high,
@@ -56,6 +57,11 @@ void stepper_sensor_stop(stepper_channel_t channel);
 
 /* Report whether the selected socket owns an active Sensor waveform. */
 bool stepper_sensor_running(stepper_channel_t channel);
+
+/* Read the current unsigned phase-accumulator rate in STEP pulses/s.
+ * Returns zero during setup, at the start of a ramp or when released.
+ */
+uint16_t stepper_sensor_applied_rate(stepper_channel_t channel);
 
 /* Change the target rate of an active waveform, in whole STEP pulses/s.
  * Accepts 50–20,000 pulses/s. Timer 0 approaches the rate at pulse boundaries

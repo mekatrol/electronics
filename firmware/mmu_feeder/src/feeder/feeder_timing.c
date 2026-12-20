@@ -106,7 +106,7 @@ static struct {
   bool sent; /* At least one record for this feeder entered the USB mailbox. */
   uint32_t sequence; /* Successful conversion counter last queued. */
   feeder_p_fault_t fault; /* Feedback fault last queued. */
-  int16_t applied_pps; /* Signed local STEP rate last queued, or zero while idle. */
+  int16_t applied_pps; /* Signed ramped STEP rate last reported over USB, or zero while idle. */
 } monitor_sent[FEEDER_CHANNEL_COUNT];
 
 static const char hexadecimal[] = "0123456789abcdef";

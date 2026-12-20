@@ -1,7 +1,7 @@
 /* LPC1769 STEP/DIR backend for finite jogs, stall tests and continuous
  * Sensor-screen feedback. Timer 0 uses one-shot matches to schedule pulses
  * without shortening STEP when an interrupt is delayed. Bench motion owns the timer exclusively. Feedback sockets share a fixed
- * phase tick and each owns its own rate, direction, ENABLE and expiry.
+ * phase tick. Each socket owns its own rate ramp, direction, ENABLE and expiry.
  */
 #include "stepper.h"
 
@@ -46,6 +46,8 @@ enum {
   MAX_STEP_PERIOD_US = 20000u, /* Bound the time between steps to 20 ms. */
   SENSOR_TICK_US = MIN_STEP_PERIOD_US, /* One grouped STEP opportunity per 50 us, with up to one extra falling-edge IRQ. */
   SENSOR_TICKS_PER_SECOND = MICROSECONDS_PER_SECOND / SENSOR_TICK_US, /* Phase units per STEP. */
+  SENSOR_FULL_RAMP_MS = 1000u, /* Time in milliseconds to accelerate from rest to the 20,000 pulses/s ceiling. */
+  SENSOR_ACCEL_PPS_PER_MS = STEPPER_SENSOR_MAX_PPS / SENSOR_FULL_RAMP_MS, /* Add 20 pulses/s each millisecond to limit launch acceleration. */
   SENSOR_SETUP_TICKS = (STEP_SETUP_US + SENSOR_TICK_US - 1u) / SENSOR_TICK_US, /* Skip enough ticks for 1 ms even if the first is already due. */
   STALL_RAMP_START_PPS = 200u, /* Low-speed launch before ramping to the test target. */
   STALL_SETTLE_US = 20000u, /* Give StealthChop time to regulate at standstill. */
@@ -94,11 +96,13 @@ static volatile uint32_t hold_idle_us;
 static volatile uint32_t remaining; /* Rising edges left in a finite burst. */
 static volatile bool continuous_motion; /* True for a waveform without a finite edge count. */
 /* Foreground publishes channel state with interrupts masked. Timer 0 owns
- * phase and expiry checks between submissions. A zero rate means released.
+ * phase, acceleration and expiry between submissions. A zero target means released.
  */
 typedef struct {
   uint32_t deadline_ms; /* Wrapping board tick at which this channel loses motion authority. */
-  uint16_t pps; /* Unsigned STEP pulses/s, zero when inactive. */
+  uint32_t ramp_ms; /* Wrapping board tick through which upward acceleration has been accounted for. */
+  uint16_t target_pps; /* Latest requested STEP pulses/s magnitude, zero when released. */
+  uint16_t applied_pps; /* STEP pulses/s magnitude currently used by the phase accumulator. */
   uint16_t phase; /* Fractional STEP in units of 1/SENSOR_TICKS_PER_SECOND. */
   uint8_t setup_ticks; /* Phase ticks to skip for DIR and ENABLE setup. */
   bool dir_high; /* Electrical DIR selected before enabling this driver. */
@@ -283,18 +287,28 @@ bool stepper_bench_move(stepper_channel_t channel, bool dir_high, uint16_t pulse
 }
 
 bool stepper_sensor_running(stepper_channel_t channel) {
-  /* Each rate is a single aligned field shared with the expiry interrupt. */
-  return (unsigned)channel < STEPPER_CHANNEL_COUNT && sensors[channel].pps != 0u;
+  /* A nonzero target owns the stream even during setup or the first ramp
+   * tick, when its applied rate can still be zero.
+   */
+  return (unsigned)channel < STEPPER_CHANNEL_COUNT && sensors[channel].target_pps != 0u;
+}
+
+uint16_t stepper_sensor_applied_rate(stepper_channel_t channel) {
+  /* Read one aligned field so Timer 0 can update the rate without a
+   * foreground interrupt mask. Release clears this field along with the target.
+   */
+  return (unsigned)channel < STEPPER_CHANNEL_COUNT ? sensors[channel].applied_pps : 0u;
 }
 
 /* Clear only this socket. The shared Timer 0 match stays armed for peers. */
 static void release_sensor(stepper_channel_t channel) {
   volatile sensor_waveform_t *const stream = &sensors[channel];
-  if (stream->pps != 0u) {
+  if (stream->target_pps != 0u) {
     gpio_write(pins[channel].enable, true);
     gpio_write(pins[channel].step, false);
     stream->pulse_high = false;
-    stream->pps = 0u;
+    stream->applied_pps = 0u;
+    stream->target_pps = 0u;
     --sensor_count;
   }
 }
@@ -325,19 +339,30 @@ bool stepper_sensor_set_rate(stepper_channel_t channel, bool dir_high,
     return false;
   }
 
-  /* Publish the rate and expiry atomically. Existing streams keep their
+  /* Publish the target and expiry atomically. Existing streams keep their
    * phase and high interval. An expired stream cannot be renewed in place.
    */
   uint32_t interrupt_mask;
   __asm volatile("mrs %0, primask\n\tcpsid i" : "=r"(interrupt_mask) :: "memory");
   volatile sensor_waveform_t *const stream = &sensors[channel];
   uint32_t const now = hal_milliseconds();
-  bool const starting = stream->pps == 0u;
+  bool const starting = stream->target_pps == 0u;
   bool const accepted = held == STEPPER_CHANNEL_COUNT && !hal_fault_latched() &&
       (int32_t)(now - deadline_ms) < 0 &&
       (starting || (dir_high == stream->dir_high && (int32_t)(now - stream->deadline_ms) < 0));
   if (accepted) {
-    stream->pps = pulses_per_second;
+    /* Start a new ramp clock when launching or leaving a settled rate.
+     * Repeated fresh samples during a ramp preserve its progress. Apply
+     * decreases immediately so a lower target never leaves STEP above it.
+     */
+    if (starting || stream->applied_pps == stream->target_pps ||
+        pulses_per_second <= stream->applied_pps) {
+      stream->ramp_ms = now;
+    }
+    if (pulses_per_second < stream->applied_pps) {
+      stream->applied_pps = pulses_per_second;
+    }
+    stream->target_pps = pulses_per_second;
     stream->deadline_ms = deadline_ms;
     if (starting) {
       /* Leave an already running group match alone. The per-channel setup
@@ -433,7 +458,7 @@ static void service_sensor_tick(void) {
   bool emitted = false;
   for (stepper_channel_t channel = STEPPER_X; channel < STEPPER_CHANNEL_COUNT; ++channel) {
     volatile sensor_waveform_t *const stream = &sensors[channel];
-    if (stream->pps == 0u) {
+    if (stream->target_pps == 0u) {
       continue;
     }
 
@@ -448,12 +473,27 @@ static void service_sensor_tick(void) {
         stream->pulse_high = false;
       }
     } else if (stream->setup_ticks != 0u) {
+      /* Wait for DIR and ENABLE to settle before giving the ramp any time. */
       --stream->setup_ticks;
+      stream->ramp_ms = now;
     } else {
+      /* Use wall-clock milliseconds so the ramp is independent of sensor
+       * conversion cadence and STEP frequency. Unsigned subtraction handles
+       * clock wrap. Bound elapsed time before multiplying so a long delay
+       * can only bring the rate to the latest target.
+       */
+      if (stream->applied_pps < stream->target_pps && now != stream->ramp_ms) {
+        uint32_t const elapsed_ms = now - stream->ramp_ms;
+        uint32_t const ramp_ticks = elapsed_ms < SENSOR_FULL_RAMP_MS ? elapsed_ms : SENSOR_FULL_RAMP_MS;
+        uint32_t const next = stream->applied_pps + ramp_ticks * SENSOR_ACCEL_PPS_PER_MS;
+        stream->applied_pps = next < stream->target_pps ? next : stream->target_pps;
+        stream->ramp_ms = now;
+      }
+
       /* Whole pulses cross the threshold once at most. Preserve the
        * remainder to support rates as low as one pulse/s.
        */
-      stream->phase += stream->pps;
+      stream->phase += stream->applied_pps;
       if (stream->phase >= SENSOR_TICKS_PER_SECOND) {
         stream->phase -= SENSOR_TICKS_PER_SECOND;
         stream->pulse_high = true;

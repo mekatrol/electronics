@@ -174,8 +174,14 @@ jitter and interrupt load with all five channels active and the LCD, USB
 and sensor services running. Check STEP with the motors disconnected
 before testing loaded tracking one channel at a time.
 
-A same-direction update preserves phase and ENABLE. A reversal
-stops STEP before changing DIR. A zero request releases the driver.
+After DIR and ENABLE settle, feedback starts from zero and accelerates by
+20 STEP pulses/s per millisecond toward the current request. From rest, a
+sustained request of 10,000 pulses/s takes 500 ms to reach and 20,000 takes
+1,000 ms. Smaller increases take proportionally less time. Each channel
+ramps independently between Hall conversions. Same-direction updates preserve
+STEP phase and ENABLE and apply rate reductions immediately. A reversal stops
+STEP before changing DIR and starts a new ramp from zero. A zero request
+releases the driver.
 The timer also releases each socket’s ENABLE at 250 ms of its own sample age. After feedback
 loss, the servo waits for two fresh valid readings, verifies driver
 configuration again and waits for another fresh reading before stepping.

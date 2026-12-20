@@ -77,7 +77,7 @@ typedef struct {
   uint32_t recovery_sequence; /* Last conversion examined during recovery. */
   uint32_t retry_started_ms; /* Wrapping tick when the driver was released. */
   uint32_t sequence; /* Last conversion consumed for this stream. */
-  int16_t rate; /* Last applied signed STEP rate in pulses/s. */
+  int16_t target_pps; /* Last accepted signed STEP target, zero when the stream is released. */
 } servo_channel_t;
 
 static servo_channel_t servos[FEEDER_CHANNEL_COUNT];
@@ -179,7 +179,7 @@ static void stop_servo(uint8_t index, servo_state_t reason) {
    * The next verified setup restores the operator's selected cap.
    * Recovery counts fresh conversions and a manual stop requires a request. */
   feeder_proportional_set_feed_cap(index, FEEDER_P_FEED_CAP_INACTIVE);
-  servo->rate = 0;
+  servo->target_pps = 0;
   servo->state = reason;
   servo->retry_started_ms = hal_milliseconds();
   servo->recovery_sequence = feeder_proportional_snapshot(index)->sample.sequence;
@@ -361,7 +361,7 @@ static void service_servo(uint8_t index, tmc2209_result_t result, bool uart_busy
       feeder_proportional_set_feed_cap(index, feed_rate_pps(index));
       servo->state = SERVO_READY;
       servo->sequence = feedback->sample.sequence;
-      servo->rate = 0;
+      servo->target_pps = 0;
     } else if (result != TMC2209_PENDING) {
       /* Verification failed or the transaction ended without confirmation. */
       stop_servo(index, SERVO_RETRY_DRIVER);
@@ -372,7 +372,7 @@ static void service_servo(uint8_t index, tmc2209_result_t result, bool uart_busy
   /* If Timer 0 expired between foreground passes, require fresh feedback
    * and setup even if a new conversion has replaced the expired reading. */
   bool const running = stepper_sensor_running(socket);
-  if (!running && servo->rate != 0) {
+  if (!running && servo->target_pps != 0) {
     stop_servo(index, SERVO_RETRY_FEEDBACK);
     return;
   }
@@ -396,29 +396,26 @@ static void service_servo(uint8_t index, tmc2209_result_t result, bool uart_busy
   /* Zero releases the driver. On reversal, leave the conversion pending
    * until the next poll so STEP is idle before changing electrical DIR.
    */
-  if (running && (rate == 0 || (rate < 0) != (servo->rate < 0))) {
+  if (running && (rate == 0 || (rate < 0) != (servo->target_pps < 0))) {
     stepper_sensor_stop(socket);
-    servo->rate = 0;
-    feeder_proportional_set_applied(index, 0);
+    servo->target_pps = 0;
     if (rate != 0) {
       return;
     }
   }
   servo->sequence = sequence;
   if (rate == 0) {
-    feeder_proportional_set_applied(index, 0);
     return;
   }
 
-  /* Refresh rate and absolute expiry together. Same-direction updates
-   * preserve Timer 0 phase and ENABLE across Hall conversions.
+  /* Refresh the ramp target and absolute expiry together. Same-direction
+   * updates preserve Timer 0 phase and ENABLE across Hall conversions.
    */
   bool const dir_high = rate > 0 ? BOARD_FEEDER_DIR_FEED_HIGH : BOARD_FEEDER_DIR_RETRACT_HIGH;
   uint16_t const magnitude = rate < 0 ? -rate : rate;
   uint32_t const deadline_ms = feedback->sample.acquired_ms + FEEDER_P_MAX_AGE_MS;
   if (stepper_sensor_set_rate(socket, dir_high, magnitude, deadline_ms)) {
-    servo->rate = rate;
-    feeder_proportional_set_applied(index, rate);
+    servo->target_pps = rate;
   } else {
     stop_servo(index, SERVO_RETRY_TIMER);
   }
@@ -455,6 +452,13 @@ static void service_motor_driver(void) {
     if (index != owner) {
       service_servo(index, TMC2209_PENDING, result == TMC2209_PENDING);
     }
+
+    /* Read Timer 0's ramped rate even between Hall conversions so the LCD
+     * and USB report the actuator rate. The timer returns zero on release.
+     * The accepted target supplies the physical feed/retract sign.
+     */
+    int16_t const applied = (int16_t)stepper_sensor_applied_rate(feeder_sockets[index]);
+    feeder_proportional_set_applied(index, servos[index].target_pps < 0 ? -applied : applied);
   }
   if (owner != SERVO_NO_OWNER || result == TMC2209_PENDING) {
     return;
@@ -849,7 +853,7 @@ void feeder_panel_display(void) {
        * Only show a signed rate for a socket with an active STEP waveform.
        */
       for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT; ++index) {
-        home_servo_rates[index] = stepper_sensor_running(feeder_sockets[index]) ? servos[index].rate : 0;
+        home_servo_rates[index] = feeder_proportional_snapshot(index)->applied_pps;
       }
     }
 
