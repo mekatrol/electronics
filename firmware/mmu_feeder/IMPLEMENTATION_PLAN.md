@@ -9,6 +9,10 @@ the five sockets, the Mini 12864 and the independent operation of the SKR 1.4
 Turbo. Implement stall protection first. Bring up MMU monitoring in observation
 mode through the custom OctoPrint plugin before allowing it to influence the feeder.
 
+**Important** Critical Code & Documentation Rules
+
+Strictly follow code rules defined in [Code Rules](docs/CODE_RULES.md)
+
 ## 1. Protect each feeder against stalls in both directions
 
 Reuse the asynchronous TMC2209 driver UART in [tmc2209.c](src/hal/tmc2209.c)
