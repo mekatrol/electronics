@@ -2,7 +2,8 @@
  * the SD settings service, the stepper timer and the display driver. It reads inputs and
  * translates menu events into requests for other modules and polls the
  * driver UART for raw StallGuard load during the continuous bench test.
- * It services independent Hall feedback requests from the LCD and MMU callers.
+ * It services independent Hall feedback requests from the LCD and MMU callers
+ * and reports feeder activation and STEP pulse directions to the Home compositor.
  */
 
 #include "board_pins.h"
@@ -25,6 +26,8 @@ static encoder_t encoder;
 static feeder_ui_t ui;
 static uint8_t page; /* Next eight-pixel LCD strip to refresh. */
 static uint8_t home_arrow_frame; /* Quarter-turn sampled once per full Home refresh. */
+static uint8_t home_active_feeders; /* Host activation mask sampled once per full Home refresh. */
+static int16_t home_servo_rates[FEEDER_CHANNEL_COUNT]; /* Signed STEP pulses/s per feeder for the current Home refresh. */
 static uint16_t sensor_frame_feed_cap; /* Rate ceiling in STEP pulses/s for the current LCD refresh. */
 static feeder_p_snapshot_t sensor_frame; /* One control snapshot for every strip in a sensor refresh. */
 static bool dialog_drawn; /* True while the last refresh used the modal layout. */
@@ -838,14 +841,24 @@ void feeder_panel_display(void) {
     static const char empty[] = "";
     display_module_write_dialog_page(page, page == PANEL_DIALOG_TEXT_PAGE ? status : empty);
   } else if (ui.screen == FEEDER_UI_HOME) {
-    /* Hold the same arrow orientation across all strips of this refresh. */
+    /* Capture direction and animation together so artwork spanning two
+     * strips stays consistent through a stop or reversal.
+     */
     if (page == PANEL_TITLE_PAGE) {
       home_arrow_frame = (now_ms / PANEL_HOME_FRAME_MS) % FEEDER_HOME_ARROW_FRAMES;
+      home_active_feeders = active_feeders;
+      /* The timer can expire independently of the foreground servo service.
+       * Only show a signed rate for a socket with an active STEP waveform.
+       */
+      for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT; ++index) {
+        home_servo_rates[index] = stepper_sensor_running(feeder_sockets[index]) ? servos[index].rate : 0;
+      }
     }
 
     /* Transfer one graphical strip per panel pass to keep refresh bounded. */
     uint8_t pixels[DISPLAY_WIDTH_PIXELS];
-    feeder_home_page(ui.controller, ui.channel, ui.emulate_icons, home_arrow_frame, page, pixels);
+    feeder_home_page(ui.controller, home_servo_rates, home_active_feeders, ui.channel, ui.emulate_icons,
+                     home_arrow_frame, page, pixels);
     display_module_write_pixel_page(page, pixels);
   } else {
     /* Use compact rows for both live readouts. Capture sensor data at the

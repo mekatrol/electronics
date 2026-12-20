@@ -282,8 +282,12 @@ the Setup gear below. All six tiles share the same 38 × 28 pixel footprint.
 Turn the wheel to move the rounded focus outline and press to open the
 focused feeder menu or Setup. Each feeder shows its number next to the loaded
 icon when filament is present and stopped, a clockwise arrow while feeding or
-loading, or a counterclockwise arrow while retracting or unloading. The arrows rotate in quarter-turns
-every 400 ms. An unloaded feeder at rest shows the unloaded icon beside its
+loading, or a counterclockwise arrow while retracting or unloading. During
+automatic feedback control, each tile follows its motor's direction
+and returns to the filament presence icon when stepping stops. Loaded feeders
+that are switched on show a dot at the bottom right of the icon, including
+while the motor is stopped. The arrows
+rotate in quarter-turns every 400 ms. An unloaded feeder at rest shows the unloaded icon beside its
 number. With default settings, all five feeders start as unloaded. Unknown
 filament presence at rest shows the hourglass.
 **Back** is the first selectable option in submenus and value pickers.

@@ -73,9 +73,11 @@ static void test_status_message(void) {
 }
 
 /* Read a screen pixel using the LCD's low-bit-first vertical page encoding. */
-static bool home_pixel(const feeder_controller_t *controller, uint8_t selected, uint8_t frame, uint8_t x, uint8_t y) {
+static bool home_pixel(const feeder_controller_t *controller, const int16_t servo_rates[FEEDER_CHANNEL_COUNT],
+                       uint8_t selected, uint8_t frame, uint8_t x, uint8_t y) {
+  /* Compose the strip containing this pixel, then extract its packed bit. */
   uint8_t pixels[DISPLAY_WIDTH_PIXELS];
-  feeder_home_page(controller, selected, false, frame, y / DISPLAY_PAGE_HEIGHT, pixels);
+  feeder_home_page(controller, servo_rates, 0u, selected, false, frame, y / DISPLAY_PAGE_HEIGHT, pixels);
   return (pixels[x] & (1u << (y % DISPLAY_PAGE_HEIGHT))) != 0u;
 }
 
@@ -94,35 +96,65 @@ static void test_home(void) {
     FRAME_X_STEP = 42u,   /* Expected distance between adjacent tile columns. */
     FRAME_Y_STEP = 32u,   /* Expected distance between tile rows. */
     FRAME_COLUMNS = 3u,   /* Expected tiles in each row. */
+    TEST_SERVO_PPS = 200u, /* Nonzero STEP pulses/s for the active waveform fixtures. */
     FRAME_INSET = 3u,     /* Expected offset of the straight edge from a corner. */
   };
   feeder_controller_t controller = {0};
   static const struct {
     feeder_state_t operation;            /* Controller operation supplied to the renderer. */
     feeder_filament_presence_t presence; /* Filament report supplied independently of motion. */
+    int16_t servo_rate;                  /* Signed STEP pulses/s, zero when feedback is stopped. */
     const feeder_icon_symbol_t *symbol;  /* Expected bitmap at frame zero. */
   } cases[] = {
-      {FEEDER_IDLE, FEEDER_FILAMENT_UNKNOWN, &feeder_icon_idle},
-      {FEEDER_IDLE, FEEDER_FILAMENT_LOADED, &feeder_icon_loaded},
-      {FEEDER_IDLE, FEEDER_FILAMENT_UNLOADED, &feeder_icon_unloaded},
-      {FEEDER_FEED, FEEDER_FILAMENT_LOADED, &feeder_icon_feed},
-      {FEEDER_RETRACT, FEEDER_FILAMENT_LOADED, &feeder_icon_retract},
-      {FEEDER_LOAD_FILAMENT, FEEDER_FILAMENT_UNLOADED, &feeder_icon_feed},
-      {FEEDER_UNLOAD_FILAMENT, FEEDER_FILAMENT_LOADED, &feeder_icon_retract},
+      {FEEDER_IDLE, FEEDER_FILAMENT_UNKNOWN, 0, &feeder_icon_idle},
+      {FEEDER_IDLE, FEEDER_FILAMENT_LOADED, 0, &feeder_icon_loaded},
+      {FEEDER_IDLE, FEEDER_FILAMENT_UNLOADED, 0, &feeder_icon_unloaded},
+      {FEEDER_FEED, FEEDER_FILAMENT_LOADED, 0, &feeder_icon_feed},
+      {FEEDER_RETRACT, FEEDER_FILAMENT_LOADED, 0, &feeder_icon_retract},
+      {FEEDER_LOAD_FILAMENT, FEEDER_FILAMENT_UNLOADED, 0, &feeder_icon_feed},
+      {FEEDER_UNLOAD_FILAMENT, FEEDER_FILAMENT_LOADED, 0, &feeder_icon_retract},
+      {FEEDER_IDLE, FEEDER_FILAMENT_LOADED, TEST_SERVO_PPS, &feeder_icon_feed},
+      {FEEDER_IDLE, FEEDER_FILAMENT_LOADED, -TEST_SERVO_PPS, &feeder_icon_retract},
+      {FEEDER_IDLE, FEEDER_FILAMENT_LOADED, 0, &feeder_icon_loaded},
   };
 
   /* Compare each state across LCD page boundaries. Exercise active motion
-   * with stored presence to confirm that the arrows take priority.
+   * with stored presence to confirm that the arrows take priority. Finish
+   * with feed, retract and stop while the logical operation stays idle.
    */
   for (size_t state = 0u; state < sizeof(cases) / sizeof(cases[0]); ++state) {
+    /* Supply the feedback snapshot separately from the logical operation. */
+    int16_t const servo_rates[FEEDER_CHANNEL_COUNT] = {cases[state].servo_rate};
     controller.channels[0] = cases[state].operation;
     controller.filament[0].presence = cases[state].presence;
     for (uint8_t y = 0u; y < FEEDER_ICON_SYMBOL_SIZE; ++y) {
       for (uint8_t x = 0u; x < FEEDER_ICON_SYMBOL_SIZE; ++x) {
-        assert(home_pixel(&controller, 0u, 0u, FIRST_STATE_X + x, FIRST_STATE_Y + y) == (*cases[state].symbol)[y][x]);
-        assert(home_pixel(&controller, 0u, 0u, SETUP_X + x, SETUP_Y + y) == feeder_icon_setup[y][x]);
+        assert(home_pixel(&controller, servo_rates, 0u, 0u, FIRST_STATE_X + x, FIRST_STATE_Y + y) == (*cases[state].symbol)[y][x]);
+        assert(home_pixel(&controller, NULL, 0u, 0u, SETUP_X + x, SETUP_Y + y) == feeder_icon_setup[y][x]);
       }
     }
+  }
+
+  /* Check the same dot location on loaded feeders with different host
+   * selections and on an unloaded feeder whose selection bit is set.
+   */
+  enum {
+    DOT_X = 36u, /* Screen column of the first tile's dot. */
+    DOT_Y = 20u, /* Screen row of the first tile's dot. */
+    DOT_SIZE = 2u, /* Width and height in pixels. */
+    TEST_ACTIVE_MASK = (1u << 0) | (1u << 2), /* Feeders 1 and 3 are switched on. */
+  };
+  controller.filament[1].presence = FEEDER_FILAMENT_LOADED;
+  controller.filament[2].presence = FEEDER_FILAMENT_UNLOADED;
+  uint8_t dot_page[DISPLAY_WIDTH_PIXELS];
+  feeder_home_page(&controller, NULL, TEST_ACTIVE_MASK, FEEDER_CHANNEL_COUNT, false,
+                   0u, DOT_Y / DISPLAY_PAGE_HEIGHT, dot_page);
+  for (uint8_t offset = 0u; offset < DOT_SIZE; ++offset) {
+    /* Both rows must appear only in the first tile, which is loaded and on. */
+    uint8_t const mask = ((1u << DOT_SIZE) - 1u) << (DOT_Y % DISPLAY_PAGE_HEIGHT);
+    assert((dot_page[DOT_X + offset] & mask) == mask);
+    assert((dot_page[DOT_X + FRAME_X_STEP + offset] & mask) == 0u);
+    assert((dot_page[DOT_X + 2u * FRAME_X_STEP + offset] & mask) == 0u);
   }
 
   /* A quarter-turn must move source pixels in opposite directions for the
@@ -135,10 +167,10 @@ static void test_home(void) {
   for (uint8_t y = 0u; y < FEEDER_ICON_SYMBOL_SIZE; ++y) {
     for (uint8_t x = 0u; x < FEEDER_ICON_SYMBOL_SIZE; ++x) {
       controller.channels[0] = FEEDER_FEED;
-      assert(home_pixel(&controller, 0u, NEXT_ARROW_FRAME, FIRST_STATE_X + x, FIRST_STATE_Y + y) ==
+      assert(home_pixel(&controller, NULL, 0u, NEXT_ARROW_FRAME, FIRST_STATE_X + x, FIRST_STATE_Y + y) ==
              feeder_icon_feed[SYMBOL_EDGE - x][y]);
       controller.channels[0] = FEEDER_RETRACT;
-      assert(home_pixel(&controller, 0u, NEXT_ARROW_FRAME, FIRST_STATE_X + x, FIRST_STATE_Y + y) ==
+      assert(home_pixel(&controller, NULL, 0u, NEXT_ARROW_FRAME, FIRST_STATE_X + x, FIRST_STATE_Y + y) ==
              feeder_icon_retract[x][SYMBOL_EDGE - y]);
     }
   }
@@ -150,7 +182,7 @@ static void test_home(void) {
    */
   for (uint8_t y = 0u; y < FEEDER_ICON_NUMBER_HEIGHT; ++y) {
     for (uint8_t x = 0u; x < FEEDER_ICON_NUMBER_WIDTH; ++x) {
-      assert(home_pixel(&controller, FEEDER_CHANNEL_COUNT, 0u, FIRST_NUMBER_X + x, FIRST_NUMBER_Y + y) ==
+      assert(home_pixel(&controller, NULL, FEEDER_CHANNEL_COUNT, 0u, FIRST_NUMBER_X + x, FIRST_NUMBER_Y + y) ==
              feeder_icon_numbers[0][y][x]);
     }
   }
@@ -160,13 +192,13 @@ static void test_home(void) {
   for (uint8_t entry = 0u; entry <= FEEDER_CHANNEL_COUNT; ++entry) {
     uint8_t const x = FIRST_FRAME_X + (entry % FRAME_COLUMNS) * FRAME_X_STEP;
     uint8_t const y = FIRST_FRAME_Y + (entry / FRAME_COLUMNS) * FRAME_Y_STEP;
-    assert(!home_pixel(&controller, entry, 0u, x, y));
-    assert(home_pixel(&controller, entry, 0u, x + FRAME_INSET, y));
-    assert(home_pixel(&controller, entry, 0u, x + FRAME_INSET - 1u, y + 1u));
-    assert(home_pixel(&controller, entry, 0u, x + FRAME_WIDTH - 1u, y + FRAME_INSET));
-    assert(home_pixel(&controller, entry, 0u, x + FRAME_INSET, y + FRAME_HEIGHT - 1u));
+    assert(!home_pixel(&controller, NULL, entry, 0u, x, y));
+    assert(home_pixel(&controller, NULL, entry, 0u, x + FRAME_INSET, y));
+    assert(home_pixel(&controller, NULL, entry, 0u, x + FRAME_INSET - 1u, y + 1u));
+    assert(home_pixel(&controller, NULL, entry, 0u, x + FRAME_WIDTH - 1u, y + FRAME_INSET));
+    assert(home_pixel(&controller, NULL, entry, 0u, x + FRAME_INSET, y + FRAME_HEIGHT - 1u));
   }
-  assert(!home_pixel(&controller, FEEDER_CHANNEL_COUNT, 0u, FIRST_FRAME_X + FRAME_INSET, FIRST_FRAME_Y));
+  assert(!home_pixel(&controller, NULL, FEEDER_CHANNEL_COUNT, 0u, FIRST_FRAME_X + FRAME_INSET, FIRST_FRAME_Y));
 
   /* Boot defaults mark all five feeders unloaded. Compare the complete
    * symbol in each tile and require visible artwork even without focus.
@@ -178,7 +210,7 @@ static void test_home(void) {
     bool visible = false;
     for (uint8_t y = 0u; y < FEEDER_ICON_SYMBOL_SIZE; ++y) {
       for (uint8_t x = 0u; x < FEEDER_ICON_SYMBOL_SIZE; ++x) {
-        bool const pixel = home_pixel(&controller, FEEDER_CHANNEL_COUNT, 0u, left + x, top + y);
+        bool const pixel = home_pixel(&controller, NULL, FEEDER_CHANNEL_COUNT, 0u, left + x, top + y);
         assert(pixel == feeder_icon_unloaded[y][x]);
         visible |= pixel;
       }
@@ -199,7 +231,7 @@ static void test_home(void) {
       for (uint8_t y = 0u; y < FEEDER_ICON_SYMBOL_SIZE; ++y) {
         uint8_t pixels[DISPLAY_WIDTH_PIXELS];
         uint8_t const screen_y = top + y;
-        feeder_home_page(&controller, FEEDER_CHANNEL_COUNT, true, frame, screen_y / DISPLAY_PAGE_HEIGHT, pixels);
+        feeder_home_page(&controller, NULL, 0u, FEEDER_CHANNEL_COUNT, true, frame, screen_y / DISPLAY_PAGE_HEIGHT, pixels);
         for (uint8_t x = 0u; x < FEEDER_ICON_SYMBOL_SIZE; ++x) {
           /* Static icons retain their source pixels on the second frame. */
           bool expected = (*preview[entry])[y][x];
