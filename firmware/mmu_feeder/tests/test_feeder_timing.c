@@ -90,12 +90,15 @@ bool usb_cdc_transmit(uint32_t expected_epoch, const uint8_t *bytes, uint8_t len
   return true;
 }
 
+/* The ADC and USB substitutes share the controller settings used by PID. */
+static feeder_controller_t controller;
+
 static void pass(const char *packet) {
   /* Each call represents a new scheduler pass and tracks new output only. */
   assert(incoming == NULL);
   incoming = packet;
   outgoing[0] = '\0';
-  feeder_proportional_service();
+  feeder_proportional_service(&controller);
   feeder_timing_service();
 }
 
@@ -182,11 +185,11 @@ static void test_proportional_monitor(void) {
 
 static void test_fast_proportional_servo(void) {
   enum {
-    REFERENCE_COUNTS = FEEDER_PID_TRIAL_COUNTS, /* Establish a 215-count feed error. */
+    REFERENCE_COUNTS = FEEDER_P_SETPOINT_COUNTS - FEEDER_PID_REFERENCE_SPAN, /* Symmetric fixture low endpoint. */
     RETRACT_TEST_COUNTS = 1061, /* Reported high endpoint on the rising Hall branch. */
     BASELINE_REQUEST_PPS = 53, /* 215 counts times 0.25, truncated. */
     FAST_GAIN = 931, /* Rounded-up hundredths needed for 2000 pulses/s at the reference. */
-    BAND = FEEDER_PID_DEADBAND_COUNTS, /* Configured symmetric half-width in Hall counts. */
+    BAND = FEEDER_PID_DEADBAND_COUNTS, /* Normalized half-width, equal to raw counts in this symmetric fixture. */
     REFERENCE_SCALED_PPS = ((FEEDER_P_SETPOINT_COUNTS - REFERENCE_COUNTS - BAND) *
         FAST_GAIN) / FEEDER_P_GAIN_SCALE, /* Unclamped rate for error beyond the band. */
     REFERENCE_REQUEST_PPS = REFERENCE_SCALED_PPS > FEEDER_P_FAST_FEED_LIMIT_PPS ?
@@ -200,26 +203,26 @@ static void test_fast_proportional_servo(void) {
   acquisition = tick;
   hall_counts[TEST_FEEDER] = REFERENCE_COUNTS;
   ++sequence;
-  feeder_proportional_service();
+  feeder_proportional_service(&controller);
   const feeder_p_snapshot_t *const state = feeder_proportional_snapshot(TEST_FEEDER);
   assert(state->requested_pps == BASELINE_REQUEST_PPS);
   feeder_proportional_set_feed_cap(TEST_FEEDER, FEEDER_P_FAST_FEED_LIMIT_PPS);
-  feeder_proportional_service();
+  feeder_proportional_service(&controller);
   assert(state->requested_pps == BASELINE_REQUEST_PPS);
 
   /* A fresh sample uses the new gain and the distance past the edge.
    * Matched raw errors give opposite rates. A reading far past the high
    * edge still hits the symmetric request limit. */
   ++sequence;
-  feeder_proportional_service();
+  feeder_proportional_service(&controller);
   assert(state->gain == FAST_GAIN && state->requested_pps == REFERENCE_REQUEST_PPS);
   hall_counts[TEST_FEEDER] = MATCHED_RETRACT_COUNTS;
   ++sequence;
-  feeder_proportional_service();
+  feeder_proportional_service(&controller);
   assert(state->gain == FAST_GAIN && state->requested_pps == -REFERENCE_REQUEST_PPS);
   hall_counts[TEST_FEEDER] = RETRACT_TEST_COUNTS;
   ++sequence;
-  feeder_proportional_service();
+  feeder_proportional_service(&controller);
   assert(state->fault == FEEDER_P_VALID);
   assert(state->gain == FAST_GAIN && state->requested_pps == -FEEDER_P_FAST_FEED_LIMIT_PPS);
 
@@ -233,7 +236,7 @@ static void test_fast_proportional_servo(void) {
      * separately so the band cannot hide displacement in telemetry. */
     hall_counts[TEST_FEEDER] = FEEDER_P_SETPOINT_COUNTS - errors[point];
     ++sequence;
-    feeder_proportional_service();
+    feeder_proportional_service(&controller);
     assert(state->error_counts == errors[point]);
     assert(state->requested_pps == requests[point]);
   }
@@ -242,7 +245,7 @@ static void test_fast_proportional_servo(void) {
   feeder_proportional_set_feed_cap(TEST_FEEDER, FEEDER_P_FEED_CAP_INACTIVE);
   hall_counts[TEST_FEEDER] = REFERENCE_COUNTS;
   ++sequence;
-  feeder_proportional_service();
+  feeder_proportional_service(&controller);
   assert(state->gain == FEEDER_P_GAIN && state->requested_pps == BASELINE_REQUEST_PPS);
 }
 
@@ -253,7 +256,7 @@ static int16_t pid_sample(int32_t error, uint32_t elapsed_ms) {
   acquisition = tick;
   hall_counts[TEST_FEEDER] = FEEDER_P_SETPOINT_COUNTS - error;
   ++sequence;
-  feeder_proportional_service();
+  feeder_proportional_service(&controller);
   return feeder_proportional_snapshot(TEST_FEEDER)->requested_pps;
 }
 
@@ -285,7 +288,7 @@ static void test_local_pid(void) {
   feeder_proportional_set_feed_cap(TEST_FEEDER, CAP);
   assert(pid_sample(SMALL_ERROR, 0u) == P_ONLY_RATE);
   assert(pid_sample(SMALL_ERROR, SHORT_MS) == SHORT_I_RATE);
-  feeder_proportional_service();
+  feeder_proportional_service(&controller);
   assert(feeder_proportional_snapshot(TEST_FEEDER)->requested_pps == SHORT_I_RATE);
   assert(pid_sample(SMALL_ERROR, LONG_MS) == LONG_I_RATE);
 
@@ -325,7 +328,7 @@ static void test_local_pid(void) {
   /* A stale foreground pass releases the request. A fresh sample after
    * the fault, or after stopping and restarting locally, must seed P. */
   tick += FEEDER_P_MAX_AGE_MS + 1u;
-  feeder_proportional_service();
+  feeder_proportional_service(&controller);
   assert(feeder_proportional_snapshot(TEST_FEEDER)->fault == FEEDER_P_STALE);
   assert(feeder_proportional_snapshot(TEST_FEEDER)->requested_pps == 0);
   assert(pid_sample(SMALL_ERROR, SHORT_MS) == P_ONLY_RATE);
@@ -384,7 +387,85 @@ static void test_concurrent_pid(void) {
   }
 }
 
+static void test_calibrated_feedback(void) {
+  enum {
+    LOW = 791, /* Reported lower endpoint, 66 raw counts below Mid. */
+    MID = 857, /* Reported setpoint in raw ADC counts. */
+    HIGH = 1163, /* Reported upper endpoint, 306 raw counts above Mid. */
+    HALF_LOW = (MID + LOW) / 2, /* ADC reading halfway toward Low. */
+    HALF_HIGH = (MID + HIGH) / 2, /* ADC reading halfway toward Max. */
+    BAND_LOW = 851, /* Six raw counts from Mid, inside the normalized band. */
+    BAND_HIGH = 885, /* Twenty-eight raw counts from Mid, inside the normalized band. */
+    EXPECTED_HALF_PPS = 814, /* (215/2 − 20) × 9.31, truncated once to whole pulses/s. */
+    EXPECTED_ENDPOINT_PPS = 1815, /* (215 − 20) × 9.31, truncated to whole pulses/s. */
+    SAMPLE_MS = 100, /* Fixed interval for comparing mirrored derivative and integral history. */
+    TEST_KI = 100, /* One pulse/s per normalized unit-second. */
+    TEST_KD = 15, /* 0.15 pulses/s per normalized unit/s. */
+  };
+  feeder_sensor_settings_t *sensor = &controller.sensor[TEST_FEEDER];
+  feeder_sensor_settings_t const original = *sensor;
+  *sensor = (feeder_sensor_settings_t){.low = LOW, .midpoint = MID, .high = HIGH};
+
+  /* Equal fractional positions must yield equal speed, despite unequal
+   * raw counts. Keep telemetry in raw counts and exercise the scaled band. */
+  assert(feeder_proportional_calibrated(sensor));
+  feeder_proportional_set_feed_cap(TEST_FEEDER, FEEDER_P_FAST_FEED_LIMIT_PPS);
+  int16_t const left = FEEDER_P_SETPOINT_COUNTS - HALF_LOW;
+  int16_t const right = FEEDER_P_SETPOINT_COUNTS - HALF_HIGH;
+  assert(pid_sample(left, SAMPLE_MS) == EXPECTED_HALF_PPS);
+  assert(feeder_proportional_snapshot(TEST_FEEDER)->error_counts == MID - HALF_LOW);
+  assert(feeder_proportional_snapshot(TEST_FEEDER)->target_counts == MID);
+  assert(pid_sample(right, SAMPLE_MS) == -EXPECTED_HALF_PPS);
+  assert(pid_sample(FEEDER_P_SETPOINT_COUNTS - LOW, SAMPLE_MS) == EXPECTED_ENDPOINT_PPS);
+  assert(pid_sample(FEEDER_P_SETPOINT_COUNTS - HIGH, SAMPLE_MS) == -EXPECTED_ENDPOINT_PPS);
+  assert(pid_sample(FEEDER_P_SETPOINT_COUNTS - BAND_LOW, SAMPLE_MS) == 0);
+  assert(pid_sample(FEEDER_P_SETPOINT_COUNTS - BAND_HIGH, SAMPLE_MS) == 0);
+
+  /* Mirror the motion after a fresh start on each side. Moving toward
+   * Mid over the same normalized distance gives mirror-image I and D. */
+  feeder_proportional_set_pid_gains(TEST_FEEDER, TEST_KI, TEST_KD);
+  assert(pid_sample(FEEDER_P_SETPOINT_COUNTS - LOW, SAMPLE_MS) == EXPECTED_ENDPOINT_PPS);
+  int16_t const after_low = pid_sample(left, SAMPLE_MS);
+  assert(after_low != EXPECTED_HALF_PPS);
+  assert(pid_sample(FEEDER_P_SETPOINT_COUNTS - MID, SAMPLE_MS) == 0);
+  assert(pid_sample(FEEDER_P_SETPOINT_COUNTS - HIGH, SAMPLE_MS) == -EXPECTED_ENDPOINT_PPS);
+  assert(pid_sample(right, SAMPLE_MS) == -after_low);
+  feeder_proportional_set_pid_gains(TEST_FEEDER, FEEDER_PID_DEFAULT_KI, FEEDER_PID_DEFAULT_KD);
+
+  /* Flipping polarity changes only the physical sign. Guards continue to
+   * use raw endpoints and block only motion farther out of travel. */
+  assert(feeder_proportional_at_limit(sensor, HIGH, EXPECTED_HALF_PPS));
+  assert(!feeder_proportional_at_limit(sensor, HIGH, -EXPECTED_HALF_PPS));
+  assert(feeder_proportional_at_limit(sensor, LOW, -EXPECTED_HALF_PPS));
+  sensor->reversed = true;
+  assert(pid_sample(left, SAMPLE_MS) == -EXPECTED_HALF_PPS);
+  assert(feeder_proportional_at_limit(sensor, HIGH, -EXPECTED_HALF_PPS));
+  assert(!feeder_proportional_at_limit(sensor, HIGH, EXPECTED_HALF_PPS));
+  assert(feeder_proportional_at_limit(sensor, LOW, EXPECTED_HALF_PPS));
+  assert(!feeder_proportional_at_limit(sensor, LOW, -EXPECTED_HALF_PPS));
+
+  /* An independently saved midpoint can temporarily cross an endpoint.
+   * The controller must publish zero effort until the settings are usable. */
+  sensor->midpoint = LOW;
+  assert(!feeder_proportional_calibrated(sensor));
+  assert(pid_sample(left, SAMPLE_MS) == 0);
+  feeder_proportional_set_feed_cap(TEST_FEEDER, FEEDER_P_FEED_CAP_INACTIVE);
+  *sensor = original;
+}
+
 int main(void) {
+  /* Use a symmetric calibration in the baseline controller tests so one
+   * raw ADC count equals one normalized unit. The asymmetric calibration
+   * test then checks the behavior when those units differ. */
+  for (uint8_t index = 0u; index < FEEDER_CHANNEL_COUNT; ++index) {
+    controller.sensor[index] = (feeder_sensor_settings_t){
+        .low = FEEDER_P_SETPOINT_COUNTS - FEEDER_PID_REFERENCE_SPAN,
+        .midpoint = FEEDER_SENSOR_DEFAULT_MID,
+        .high = FEEDER_P_SETPOINT_COUNTS + FEEDER_PID_REFERENCE_SPAN,
+        .reversed = false,
+    };
+  }
+
   /* Initial telemetry has the expected wire layout and zero physical rate. */
   pass(NULL);
   assert(strcmp(outgoing, "T1 00000001 00000064 0320 1 00000000 0 0000 0000 0\n") == 0);
@@ -456,6 +537,7 @@ int main(void) {
   test_proportional_monitor();
   test_fast_proportional_servo();
   test_local_pid();
+  test_calibrated_feedback();
   test_concurrent_pid();
   return 0;
 }

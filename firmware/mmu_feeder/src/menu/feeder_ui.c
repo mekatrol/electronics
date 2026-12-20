@@ -2,7 +2,8 @@
  * highlighted entry or preview value. A press changes screens or returns an
  * action for the panel adapter to perform. Keeping those decisions here
  * lets host tests verify navigation and the StallGuard readout without
- * the LCD, rotary encoder or motor driver.
+ * the LCD, rotary encoder or motor driver. Calibration consumes fresh
+ * counts supplied by the panel and uses the same save action as motor settings.
  */
 
 #include "feeder_ui.h"
@@ -16,8 +17,20 @@ enum {
   CHANNEL_UNLOAD,   /* Record filament as unloaded and return home. */
   CHANNEL_MATERIAL, /* Open the material editor for the selected channel. */
   CHANNEL_COLOR,    /* Open the filament color editor. */
-  CHANNEL_SENSOR,   /* Open the sensor diagnostic view. */
+  CHANNEL_SENSOR,   /* Open the unpowered sensor view. */
+  CHANNEL_TEST_PID, /* Open the powered feedback test. */
   CHANNEL_STEPPER,  /* Open bench controls for the selected channel. */
+};
+
+/* Sensor and calibration row indices are local to their respective menus. */
+enum {
+  SENSOR_BACK, /* Return to the channel menu. */
+  SENSOR_CALIBRATE, /* Open the independent position settings. */
+  CALIBRATION_BACK = 0u, /* Return to the sensor view. */
+  CALIBRATION_LOW, /* Capture the numerical low endpoint. */
+  CALIBRATION_MID, /* Capture the deflection setpoint. */
+  CALIBRATION_HIGH, /* Capture the numerical high endpoint. */
+  CALIBRATION_DIRECTION, /* Toggle feedback direction immediately. */
 };
 
 /* Setup options are ordered for navigation and index the setup labels. */
@@ -66,7 +79,9 @@ enum {
   UI_VALUE_PAGE = 2u,
   /* Leave a blank row after an editor value before the button hint. */
   UI_HINT_PAGE = 4u,
-  UI_SENSOR_EXIT_PAGE = 6u, /* Last compact row, below live control values. */
+  UI_PID_EXIT_PAGE = 6u, /* Last compact row, below live control values. */
+  UI_SENSOR_ADC_PAGE = 3u, /* Live ADC counts below the two Sensor choices. */
+  UI_CAPTURE_SAVE_PAGE = 3u, /* Capture prompt below the live ADC value. */
   UI_STALL_SPEED_PAGE = 3u, /* Rate below the two raw load values. */
   UI_STALL_EXIT_PAGE = 5u, /* Dedicated click hint when the knob adjusts speed. */
   UI_STALL_THRESHOLD_PAGE = 6u, /* Show the configured trip point beside live readings. */
@@ -96,8 +111,27 @@ static const char *const options[] = {
     [CHANNEL_MATERIAL] = "Material type",
     [CHANNEL_COLOR] = "Material color",
     [CHANNEL_SENSOR] = "Sensor",
+    [CHANNEL_TEST_PID] = "Test PID",
     [CHANNEL_STEPPER] = "Stepper",
 };
+/* Point labels identify the setting both in the list and during capture. */
+static const char *const calibration_points[] = {
+    [CALIBRATION_LOW] = "Low ADC",
+    [CALIBRATION_MID] = "Mid ADC",
+    [CALIBRATION_HIGH] = "Max ADC",
+};
+static const char calibrate_label[] = "Calibrate";
+/* Keep the live readout in the title so all five calibration choices fit. */
+static const char calibrate_adc_title[] = "Calibrate ADC";
+static const char calibrate_adc_missing[] = "Calibrate ADC --";
+static const char adc_label[] = "ADC";
+static const char adc_unavailable[] = "ADC unavailable";
+static const char capture_position[] = "Position shuttle";
+static const char capture_save[] = "Press to capture";
+static const char capture_cancel[] = "Turn to cancel";
+static const char direction_normal[] = "Direction: Normal";
+static const char direction_reversed[] = "Direction: Flipped";
+
 static const char *const setup_options[] = {
     [SETUP_BACK] = back_label,
     [SETUP_INITIALIZE_SD] = "Initialise SD card",
@@ -194,8 +228,20 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
         }
       }
       break;
+    case FEEDER_UI_TEST_PID:
+      /* The panel owns the powered test's rate adjustment. */
+      break;
     case FEEDER_UI_SENSOR:
-      /* The sensor readout has no rotary selection. */
+      /* Only Back and Calibrate are selectable. The ADC row is read-only. */
+      ui->value = move(ui->value, SENSOR_BACK, SENSOR_CALIBRATE, forward);
+      break;
+    case FEEDER_UI_CALIBRATION:
+      /* Each point is accessible directly from the same list. */
+      ui->value = move(ui->value, CALIBRATION_BACK, CALIBRATION_DIRECTION, forward);
+      break;
+    case FEEDER_UI_CAPTURE:
+      /* A detent cancels capture, even if the ADC stops returning data. */
+      ui->screen = FEEDER_UI_CALIBRATION;
       break;
     case FEEDER_UI_HOME:
       ui->channel = move(ui->channel, 0u, UI_SETUP_SELECTION, forward);
@@ -484,9 +530,44 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       }
       ui->screen = FEEDER_UI_SETUP;
       return FEEDER_UI_NO_CHANGE;
-    case FEEDER_UI_SENSOR:
+    case FEEDER_UI_TEST_PID:
+      /* The panel releases the selected driver before dispatching this press. */
       ui->screen = FEEDER_UI_MENU;
       return FEEDER_UI_NO_CHANGE;
+    case FEEDER_UI_SENSOR:
+      /* Enter calibration at Back or return to the original channel menu. */
+      ui->screen = ui->value == SENSOR_CALIBRATE ? FEEDER_UI_CALIBRATION : FEEDER_UI_MENU;
+      ui->value = CALIBRATION_BACK;
+      return FEEDER_UI_NO_CHANGE;
+    case FEEDER_UI_CALIBRATION:
+      /* The direction bit needs no sample. Point edits wait for a second press. */
+      if (ui->value == CALIBRATION_BACK) {
+        ui->screen = FEEDER_UI_SENSOR;
+        ui->value = SENSOR_CALIBRATE;
+      } else if (ui->value == CALIBRATION_DIRECTION) {
+        feeder_sensor_settings_t *sensor = &ui->controller->sensor[ui->channel];
+        sensor->reversed = !sensor->reversed;
+        return FEEDER_UI_SAVE;
+      } else {
+        ui->screen = FEEDER_UI_CAPTURE;
+      }
+      return FEEDER_UI_NO_CHANGE;
+    case FEEDER_UI_CAPTURE: {
+      /* Keep waiting if there is no fresh conversion. A successful press
+       * saves only the highlighted point, even if the other points need work. */
+      if (!ui->sensor_valid) {
+        return FEEDER_UI_NO_CHANGE;
+      }
+      feeder_sensor_settings_t *sensor = &ui->controller->sensor[ui->channel];
+      int16_t *point = ui->value == CALIBRATION_LOW ? &sensor->low
+                       : ui->value == CALIBRATION_MID ? &sensor->midpoint : &sensor->high;
+      ui->screen = FEEDER_UI_CALIBRATION;
+      if (*point == ui->sensor_counts) {
+        return FEEDER_UI_NO_CHANGE;
+      }
+      *point = ui->sensor_counts;
+      return FEEDER_UI_SAVE;
+    }
     case FEEDER_UI_MATERIAL:
     case FEEDER_UI_COLOR:
     case FEEDER_UI_MENU:
@@ -536,7 +617,13 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       ui->screen = FEEDER_UI_COLOR;
       break;
     case CHANNEL_SENSOR:
+      /* Open the unpowered readout with Back highlighted. */
+      ui->value = SENSOR_BACK;
       ui->screen = FEEDER_UI_SENSOR;
+      break;
+    case CHANNEL_TEST_PID:
+      /* The panel handles the explicit powered-test entry. */
+      ui->screen = FEEDER_UI_TEST_PID;
       break;
     case CHANNEL_STEPPER:
       /* Enter at Back. Opening the menu never requests motor power. */
@@ -596,6 +683,20 @@ static char *motor_decimal(char *out, uint16_t value) {
   return out;
 }
 
+/* Append a signed ADC count to a short caption. All callers supply a
+ * label short enough for a space, sign, four digits and the terminator. */
+static void calibration_count_line(char *line, const char *label, int16_t counts) {
+  /* Keep the sign separate from the unsigned decimal formatter used by jogs. */
+  while (*label != '\0') {
+    *line++ = *label++;
+  }
+  *line++ = ' ';
+  if (counts < 0) {
+    *line++ = '-';
+  }
+  motor_decimal(line, counts < 0 ? -counts : counts);
+}
+
 /* Render the bench threshold consistently in the editor and test screen. */
 static void stall_threshold_line(char *line, uint16_t setting) {
   /* Display Off as a word so an enabled threshold of zero remains clear. */
@@ -624,7 +725,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
   /* The compact live readout has an extra text row. Return a blank beyond
    * the final logical row so the renderer can still draw a bottom rule.
    */
-  uint8_t const row_count = ui->screen == FEEDER_UI_STALL_TEST || ui->screen == FEEDER_UI_SENSOR
+  uint8_t const row_count = ui->screen == FEEDER_UI_STALL_TEST || ui->screen == FEEDER_UI_TEST_PID
                                 ? DISPLAY_READOUT_ROW_COUNT : DISPLAY_MENU_ROW_COUNT;
   if (page >= row_count) {
     line[0] = '\0';
@@ -642,7 +743,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
    */
   line[0] = '\0';
   if (page == UI_TITLE_PAGE &&
-      (ui->screen == FEEDER_UI_MENU || ui->screen == FEEDER_UI_SENSOR)) {
+      ui->screen == FEEDER_UI_MENU) {
     /* Leave room for the one-based channel digit and terminator. */
     for (uint8_t i = 0; i < sizeof(feeder_title_prefix) - 1u; ++i) {
       line[i] = feeder_title_prefix[i];
@@ -662,11 +763,67 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
     uint8_t const entry = first_visible_entry(ui->option) + page - UI_FIRST_CONTENT_PAGE;
     label = options[entry];
     selected = entry == ui->option;
-  } else if (ui->screen == FEEDER_UI_SENSOR) {
+  } else if (ui->screen == FEEDER_UI_TEST_PID) {
+    /* The panel supplies the intermediate live diagnostics. */
     switch (page) {
-      case UI_FIRST_CONTENT_PAGE: label = options[CHANNEL_SENSOR]; break;
-      case UI_SENSOR_EXIT_PAGE: label = return_hint; break;
+      case UI_TITLE_PAGE: label = options[CHANNEL_TEST_PID]; break;
+      case UI_PID_EXIT_PAGE: label = return_hint; break;
       default: return false;
+    }
+  } else if (ui->screen == FEEDER_UI_SENSOR || ui->screen == FEEDER_UI_CAPTURE) {
+    /* Share the raw ADC renderer across the readout and capture prompt. */
+    bool const capture = ui->screen == FEEDER_UI_CAPTURE;
+    if (page == (capture ? UI_VALUE_PAGE : UI_SENSOR_ADC_PAGE)) {
+      if (ui->sensor_valid) {
+        calibration_count_line(line, adc_label, ui->sensor_counts);
+        return false;
+      }
+      label = adc_unavailable;
+    } else if (page == UI_TITLE_PAGE) {
+      label = capture ? calibration_points[ui->value] : options[CHANNEL_SENSOR];
+    } else if (capture) {
+      /* Explain both ways out while keeping the current reading visible. */
+      switch (page) {
+        case UI_FIRST_CONTENT_PAGE: label = capture_position; break;
+        case UI_CAPTURE_SAVE_PAGE:
+          if (!ui->sensor_valid) {
+            return false;
+          }
+          label = capture_save;
+          break;
+        case UI_HINT_PAGE: label = capture_cancel; break;
+        default: return false;
+      }
+    } else if (page == UI_FIRST_CONTENT_PAGE || page == UI_VALUE_PAGE) {
+      uint8_t const entry = page - UI_FIRST_CONTENT_PAGE;
+      label = entry == SENSOR_BACK ? back_label : calibrate_label;
+      selected = entry == ui->value;
+    } else {
+      return false;
+    }
+  } else if (ui->screen == FEEDER_UI_CALIBRATION) {
+    /* All five entries fit below the title, including the polarity toggle. */
+    if (page == UI_TITLE_PAGE) {
+      /* Use a placeholder when the selected feeder has no fresh sample. */
+      if (ui->sensor_valid) {
+        calibration_count_line(line, calibrate_adc_title, ui->sensor_counts);
+        return false;
+      }
+      label = calibrate_adc_missing;
+    } else {
+      uint8_t const entry = page - UI_FIRST_CONTENT_PAGE;
+      const feeder_sensor_settings_t *sensor = &ui->controller->sensor[ui->channel];
+      selected = entry == ui->value;
+      if (entry == CALIBRATION_BACK) {
+        label = back_label;
+      } else if (entry == CALIBRATION_DIRECTION) {
+        label = sensor->reversed ? direction_reversed : direction_normal;
+      } else {
+        int16_t const counts = entry == CALIBRATION_LOW ? sensor->low
+                               : entry == CALIBRATION_MID ? sensor->midpoint : sensor->high;
+        calibration_count_line(line, calibration_points[entry], counts);
+        return selected;
+      }
     }
   } else if (ui->screen == FEEDER_UI_SETUP) {
     /* Keep the title fixed and scroll the choices when focus reaches the last row. */
@@ -945,7 +1102,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
 
 display_menu_arrow_t feeder_ui_arrow(const feeder_ui_t *ui, uint8_t page) {
   /* Home tiles, titles and empty rows have no text arrows. */
-  uint8_t const row_count = ui->screen == FEEDER_UI_STALL_TEST || ui->screen == FEEDER_UI_SENSOR
+  uint8_t const row_count = ui->screen == FEEDER_UI_STALL_TEST || ui->screen == FEEDER_UI_TEST_PID
                                 ? DISPLAY_READOUT_ROW_COUNT : DISPLAY_MENU_ROW_COUNT;
   if (ui->screen == FEEDER_UI_HOME || page == UI_TITLE_PAGE || page >= row_count) {
     return DISPLAY_ARROW_NONE;
@@ -984,8 +1141,22 @@ display_menu_arrow_t feeder_ui_arrow(const feeder_ui_t *ui, uint8_t page) {
       return entry == STEPPER_DIAGNOSTIC && ui->stepper_supported
                  ? DISPLAY_ARROW_NEXT : DISPLAY_ARROW_NONE;
     }
+    case FEEDER_UI_TEST_PID:
+      return page == UI_PID_EXIT_PAGE ? DISPLAY_ARROW_BACK : DISPLAY_ARROW_NONE;
     case FEEDER_UI_SENSOR:
-      return page == UI_SENSOR_EXIT_PAGE ? DISPLAY_ARROW_BACK : DISPLAY_ARROW_NONE;
+      /* The live ADC row is an informational value with no arrow. */
+      if (row == SENSOR_CALIBRATE) {
+        return DISPLAY_ARROW_NEXT;
+      }
+      return row == SENSOR_BACK ? DISPLAY_ARROW_BACK : DISPLAY_ARROW_NONE;
+    case FEEDER_UI_CALIBRATION:
+      /* Only point rows open the capture screen. Direction is inline. */
+      if (row == CALIBRATION_BACK) {
+        return DISPLAY_ARROW_BACK;
+      }
+      return row <= CALIBRATION_HIGH ? DISPLAY_ARROW_NEXT : DISPLAY_ARROW_NONE;
+    case FEEDER_UI_CAPTURE:
+      return DISPLAY_ARROW_NONE;
     case FEEDER_UI_STALL_TEST:
       return page == UI_STALL_EXIT_PAGE ? DISPLAY_ARROW_BACK : DISPLAY_ARROW_NONE;
     default:

@@ -54,7 +54,7 @@ static void service_control(void) { temperature_service(); }
  * immediately. USB and display only read the control snapshot later. */
 static void service_feedback(void) {
   ads1015_service();
-  feeder_proportional_service();
+  feeder_proportional_service(&feeder);
 }
 
 /* UART stop and reply bytes use ASCII. The LCD starts powered movement. */

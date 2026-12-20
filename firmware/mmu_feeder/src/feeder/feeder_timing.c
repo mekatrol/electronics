@@ -407,7 +407,8 @@ static void service_monitor(void) {
     append_hex(&record, state->sample.acquired_ms, HEX_WORD);
     append_hex(&record, state->sample.age_ms, HEX_WORD);
     append_hex(&record, (uint16_t)state->sample.counts, HEX_HALF);
-    append_hex(&record, FEEDER_P_SETPOINT_COUNTS, HEX_HALF);
+    /* A calibrated target is signed just like the measured Hall count. */
+    append_hex(&record, (uint16_t)state->target_counts, HEX_HALF);
     append_hex(&record, (uint16_t)state->error_counts, HEX_HALF);
     /* Report the gain used for this sample, including Feeder 2 trials. */
     append_hex(&record, state->gain, HEX_HALF);

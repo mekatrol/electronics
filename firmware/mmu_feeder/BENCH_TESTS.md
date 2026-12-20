@@ -132,7 +132,7 @@ provided no quantitative measurements.
 TODO: verify the firmware limits on hardware. Start with the
 [stepper signal and motion checks](#stepper-signal-and-motion-checks) for Y.
 
-1. With the motor disconnected, scope signals in **Feeder 2 → Sensor** while
+1. With the motor disconnected, scope signals in **Feeder 2 → Test PID** while
    varying the Hall reading. At 578, check that feeding is allowed with DIR
    high. Between 800 and 950, check that a retract command uses DIR low.
    Check with a simulated positive request that feeding is inhibited at 950.
@@ -151,8 +151,8 @@ TODO: verify the firmware limits on hardware. Start with the
    retry delay for a driver failure. Sustain an in-range error while
    scoping STEP and ENABLE. Verify regular pulses and continuous ENABLE
    across Hall samples and beyond 200 pulses. Check zero request, reversal,
-   250 ms sample expiry, UART0 `!`, exit, and reset. Other Sensor screens
-   should remain read-only.
+   250 ms sample expiry, UART0 `!`, exit, and reset. Check that opening
+   **Sensor** keeps the selected driver released.
 
 ### Feed-rate qualification under filament load
 
@@ -375,12 +375,34 @@ counts were not recorded.
 
 Keep motors disconnected. Verify the ADS1015 supply, shared ground, 3.3 V
 bus pull-ups and ADDR straps. Confirm SDA is P0.0 and SCL is P0.1. With only
-`0x48` installed, check Feeder 5 → Sensor displays `Sensor unavailable` and
+`0x48` installed, check Feeder 5 → Sensor displays `ADC unavailable` and
 readings for Feeders 1–4 continue updating. Apply ground, then a measured
 1.000 V to each mapped input and check that its Sensor screen reads near
 0, then near 500 counts. Vary one input at a time to verify the channel
 mapping. Repeat for Feeder 5 after installing `0x49`. Record measured inputs,
 displayed counts and pass/fail for each feeder. TODO: verify on hardware.
+
+### Calibrated speed symmetry
+
+TODO: verify on hardware. With motors disconnected, use Low 791, Mid 857 and
+Max 1163. With the default proportional-only gains, `Req` should show about
+814 STEP pulses/s in opposite directions at ADC 824 and 1010, halfway to the
+respective endpoints. Compare `Req`, `Out` and scoped STEP frequency. Check
+that `Err` still shows the raw count differences (+33 and −153). Repeat with
+Direction flipped to check that only the signs and electrical DIR reverse.
+
+### Manual ADC calibration
+
+TODO: verify on hardware with motors disconnected. Open **Sensor → Calibrate**
+for one feeder and scope STEP and ENABLE while entering a point, moving the
+shuttle and capturing. Record the three displayed raw counts and check that
+saving each point changes only that point. Check that turning cancels capture
+and that a disconnected ADC prevents capture. Toggle **Direction** and reload
+the SD settings after a power cycle to check that the points and direction
+persist independently per feeder. In **Test PID**, scope that DIR reverses at
+the same off-center reading after the direction toggle. Check that each ADC
+endpoint suppresses correction farther into that end of travel in its
+corresponding orientation and that unordered points keep ENABLE inactive.
 
 ## Detailed rotary menu and settings checks
 

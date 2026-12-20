@@ -71,7 +71,7 @@ typedef enum {
   SERVO_RETRY_FEEDBACK, /* Feedback became invalid after setup began. */
   SERVO_RETRY_CURRENT, /* Saved current cannot energize the driver. */
   SERVO_RETRY_DRIVER, /* Driver UART configuration was rejected or failed. */
-  SERVO_RETRY_TIMER, /* Timer 0 could not accept a Sensor rate. */
+  SERVO_RETRY_TIMER, /* Timer 0 could not accept a feedback rate. */
 } servo_state_t;
 
 typedef struct {
@@ -164,7 +164,14 @@ static void sample_stepper_state(void) {
  * regardless of which feeder the LCD is displaying.
  */
 static bool servo_screen(void) {
-  return ui.screen == FEEDER_UI_SENSOR;
+  /* The separate PID screen is the only panel entry that starts feedback. */
+  return ui.screen == FEEDER_UI_TEST_PID;
+}
+
+static bool sensor_screen(void) {
+  /* These screens allow the operator to handle the shuttle by hand. */
+  return ui.screen == FEEDER_UI_SENSOR || ui.screen == FEEDER_UI_CALIBRATION ||
+         ui.screen == FEEDER_UI_CAPTURE;
 }
 
 static void stop_servo(uint8_t index, servo_state_t reason) {
@@ -204,7 +211,10 @@ bool feeder_panel_request_servo(uint8_t index, bool active) {
     stop_servo(index, SERVO_STOP_MANUAL);
     return true;
   }
-  if (hal_fault_latched() ||
+  /* Keep the selected shuttle released during manual sensor work. Reject
+   * incomplete calibration before starting the driver configuration. */
+  if (hal_fault_latched() || (sensor_screen() && ui.channel == index) ||
+      !feeder_proportional_calibrated(&ui.controller->sensor[index]) ||
       ui.screen == FEEDER_UI_STEPPER || ui.screen == FEEDER_UI_STALL_TEST) {
     return false;
   }
@@ -242,6 +252,14 @@ static void service_servo(uint8_t index, tmc2209_result_t result, bool uart_busy
 
   /* A deliberate stop takes precedence over automatic retries. */
   if (!servo->requested) {
+    return;
+  }
+
+  /* Recheck settings in case an outstanding foreground request was
+   * accepted before preferences were restored from SD. */
+  const feeder_sensor_settings_t *sensor = &ui.controller->sensor[index];
+  if (!feeder_proportional_calibrated(sensor)) {
+    (void)feeder_panel_request_servo(index, false);
     return;
   }
 
@@ -336,8 +354,7 @@ static void service_servo(uint8_t index, tmc2209_result_t result, bool uart_busy
   /* Enforce the travel guards independently of the setpoint. Apply the
    * selected cap to both directions, only on a fresh conversion, using its original expiry. */
   int16_t rate = feedback->requested_pps;
-  if ((rate > 0 && counts >= FEEDER_PID_FEED_GUARD_COUNTS) ||
-      (rate < 0 && counts <= FEEDER_PID_RETRACT_GUARD_COUNTS)) {
+  if (feeder_proportional_at_limit(sensor, counts, rate)) {
     rate = 0;
   } else if (rate > (int16_t)servo->feed_cap) {
     rate = (int16_t)servo->feed_cap;
@@ -480,6 +497,16 @@ static void service_motor_driver(void) {
   }
 }
 
+/* Read the selected feeder's cached ADC conversion. The input and display
+ * tasks share the foreground, so a snapshot requires no interrupt lock. */
+static void sample_manual_adc(uint32_t now_ms) {
+  /* Failed and stale conversions can neither populate a readout nor be saved. */
+  ads1015_sample_t sample;
+  ads1015_status_t const status = ads1015_snapshot(ui.channel, now_ms, &sample);
+  ui.sensor_valid = status == ADS1015_READY && sample.age_ms <= FEEDER_P_MAX_AGE_MS;
+  ui.sensor_counts = sample.counts;
+}
+
 void feeder_panel_input(void) {
   bool click;
   /* The button is interpreted as pressed when low. Pass both raw inputs
@@ -489,11 +516,11 @@ void feeder_panel_input(void) {
       !gpio_read(BOARD_DISPLAY_ENCODER_BUTTON_PIN), &click);
   /* Refresh supported-socket and motion state before interpreting input. */
   sample_stepper_state();
+  uint32_t const now_ms = hal_milliseconds();
   /* A modal consumes both turns and the dismiss click. Keep consuming input
    * until the renderer switches back, so a click at expiry cannot activate
    * an item that is still obscured. Driver service must still run.
    */
-  uint32_t const now_ms = hal_milliseconds();
   if (jog_rate_changed && !ui.stepper_running) {
     /* Leave the LCD available for live adjustment until motion ends. */
     jog_rate_changed = false;
@@ -539,7 +566,7 @@ void feeder_panel_input(void) {
       servo->feed_cap = (uint16_t)cap;
       feeder_proportional_set_feed_cap(ui.channel, servo->feed_cap);
     }
-  } else if (direction != 0) {
+  } else if (direction != 0 && !(click && ui.screen == FEEDER_UI_CAPTURE)) {
     uint16_t const previous_speed = ui.stall_speed;
     feeder_stepper_settings_t *motor = ui.screen == FEEDER_UI_STEPPER
                                           ? &ui.controller->stepper[ui.channel] : NULL;
@@ -566,13 +593,25 @@ void feeder_panel_input(void) {
    * restored settings.
    */
   if (click && (!feeder_settings_loading() || ui.screen == FEEDER_UI_STALL_TEST || servo_screen())) {
-    /* Release Sensor motion before applying the Back action, including
+    /* Release PID test motion before applying the Back action, including
      * when storage is busy. A later entry starts a fresh visit.
      */
     if (servo_screen()) {
       (void)feeder_panel_request_servo(ui.channel, false);
     }
+    /* Capture from the freshest sample at the accepted press. The display
+     * snapshot can be older because it stays fixed across multiple strips. */
+    if (ui.screen == FEEDER_UI_CAPTURE) {
+      sample_manual_adc(now_ms);
+    }
+    bool const entering_from_menu = ui.screen == FEEDER_UI_MENU;
     feeder_ui_action_t const action = feeder_ui_press(&ui);
+    if (entering_from_menu && sensor_screen()) {
+      /* Release any foreground request for this feeder before manual work.
+       * The next display refresh samples the newly selected feeder. */
+      (void)feeder_panel_request_servo(ui.channel, false);
+      ui.sensor_valid = false;
+    }
     if (servo_screen()) {
       /* Entry requests feedback for the selected feeder for this visit. */
       (void)feeder_panel_request_servo(ui.channel, true);
@@ -684,6 +723,7 @@ static const char *sensor_line(uint8_t row, char *line) {
       [SERVO_RETRY_DRIVER] = "Retry: driver UART",
       [SERVO_RETRY_TIMER] = "Retry: timer refused",
   };
+  static const char invalid_calibration[] = "Check Sensor points";
   static const char feed_cap[] = "OK Rate cap ";
   static const char adc[] = "ADC ";
   static const char error[] = " Err ";
@@ -708,11 +748,14 @@ static const char *sensor_line(uint8_t row, char *line) {
                          error, sensor_frame.error_counts);
       break;
     case PANEL_SENSOR_GAIN:
-      (void)sensor_value(sensor_value(line, target, FEEDER_P_SETPOINT_COUNTS),
+      (void)sensor_value(sensor_value(line, target, sensor_frame.target_counts),
                          gain, sensor_frame.gain);
       break;
     case PANEL_SENSOR_SERVO:
-      /* Show this feeder’s setup or recovery state alongside feedback. */
+      /* Explain a refused start before reporting the driver state. */
+      if (!feeder_proportional_calibrated(&ui.controller->sensor[ui.channel])) {
+        return invalid_calibration;
+      }
       return servo_status[servos[ui.channel].state];
     case PANEL_SENSOR_RATE:
       (void)sensor_value(sensor_value(line, requested, sensor_frame.requested_pps),
@@ -764,10 +807,15 @@ void feeder_panel_display(void) {
   } else {
     /* Use compact rows for both live readouts. Capture sensor data at the
      * first strip so a conversion halfway through cannot split its fields. */
-    bool const sensor = ui.screen == FEEDER_UI_SENSOR;
+    bool const sensor = servo_screen();
     if (sensor && page == PANEL_TITLE_PAGE) {
       sensor_frame = *feeder_proportional_snapshot(ui.channel);
       sensor_frame_feed_cap = servos[ui.channel].feed_cap;
+    }
+    /* Hold the manual ADC value across strips as well, so adjacent strips
+     * of the Calibrate title always render the same digits. */
+    if (sensor_screen() && page == PANEL_TITLE_PAGE) {
+      sample_manual_adc(now_ms);
     }
     uint8_t const height = sensor || ui.screen == FEEDER_UI_STALL_TEST
                                ? DISPLAY_READOUT_ROW_HEIGHT : DISPLAY_MENU_ROW_HEIGHT;

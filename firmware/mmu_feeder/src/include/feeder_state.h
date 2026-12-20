@@ -74,6 +74,22 @@ typedef struct {
   uint8_t feed_rate; /* Starting rate in units of FEEDER_FEED_RATE_UNIT_PPS. */
 } feeder_stepper_settings_t;
 
+/* Signed 12-bit ADS1015 counts and the original bench fixture defaults. */
+enum {
+  FEEDER_ADC_MIN_COUNTS = -2048, /* Most negative signed converter code. */
+  FEEDER_ADC_MAX_COUNTS = 2047, /* Most positive signed converter code. */
+  FEEDER_SENSOR_DEFAULT_LOW = 578, /* Original lower travel guard. */
+  FEEDER_SENSOR_DEFAULT_MID = 800, /* Original deflection setpoint. */
+  FEEDER_SENSOR_DEFAULT_HIGH = 950, /* Original upper travel guard. */
+};
+
+typedef struct {
+  int16_t low; /* Lowest ADC count used as the lower travel guard. */
+  int16_t midpoint; /* ADC count requested at the desired shuttle deflection. */
+  int16_t high; /* Highest ADC count used as the upper travel guard. */
+  bool reversed; /* True when counts fall toward the feed end of shuttle travel. */
+} feeder_sensor_settings_t;
+
 /* Keep each channel's operation and filament metadata alongside the shared
  * panel preference.
  */
@@ -88,6 +104,8 @@ typedef struct {
   feeder_filament_t filament[FEEDER_CHANNEL_COUNT];
   /* Saved motor preferences, indexed by the same feeder as filament. */
   feeder_stepper_settings_t stepper[FEEDER_CHANNEL_COUNT];
+  /* Saved Hall calibration indexed by feeder, in numeric ADC order. */
+  feeder_sensor_settings_t sensor[FEEDER_CHANNEL_COUNT];
   /* Committed panel backlight color used when no edit preview is active. */
   feeder_backlight_t backlight;
   /* Committed backlight intensity in percent, shared by all color choices. */

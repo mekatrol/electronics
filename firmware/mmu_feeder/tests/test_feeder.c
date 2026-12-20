@@ -473,6 +473,10 @@ static void test_panel(void) {
   assert(controller.filament[4].presence == FEEDER_FILAMENT_LOADED);
   assert(controller.filament[4].material == FEEDER_MATERIAL_PETG);
   assert(controller.filament[4].color == FEEDER_COLOR_ORANGE);
+  assert(controller.sensor[4].low == FEEDER_SENSOR_DEFAULT_LOW);
+  assert(controller.sensor[4].midpoint == FEEDER_SENSOR_DEFAULT_MID);
+  assert(controller.sensor[4].high == FEEDER_SENSOR_DEFAULT_HIGH);
+  assert(!controller.sensor[4].reversed);
   assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
   assert(controller.brightness == FEEDER_BRIGHTNESS_DEFAULT);
   /* Legacy records leave the newly introduced motor fields at defaults. */
@@ -493,22 +497,29 @@ static void test_panel(void) {
   feeder_ui_line(&ui, 0, line);
   assert(strcmp(line, "Feeder 5") == 0);
   /* Walking down from Back scrolls Stepper into the bottom visible row.
-   * Returning to Sensor brings Load back into view at the top.
+   * Returning toward Sensor scrolls the earlier entries back into view.
    */
   assert(feeder_ui_line(&ui, 1u, line));
   assert(strcmp(line, "Back") == 0);
   feeder_ui_move(&ui, false);
   assert(feeder_ui_line(&ui, 1u, line));
-  /* Six detents reach Stepper. The extra detent checks the bottom stop. */
-  for (unsigned detent = 0u; detent < 7u; ++detent) {
+  /* Seven detents reach Stepper. The extra detent checks the bottom stop. */
+  for (unsigned detent = 0u; detent < 8u; ++detent) {
     feeder_ui_move(&ui, true);
   }
   assert(feeder_ui_line(&ui, DISPLAY_MENU_ROW_COUNT - 1u, line));
   assert(strcmp(line, "Stepper") == 0);
   assert(!feeder_ui_line(&ui, 1u, line));
-  assert(strcmp(line, "Unload") == 0);
-  assert(feeder_ui_arrow(&ui, 1u) == DISPLAY_ARROW_NONE);
+  assert(strcmp(line, "Material type") == 0);
+  assert(feeder_ui_arrow(&ui, 1u) == DISPLAY_ARROW_NEXT);
   assert(feeder_ui_arrow(&ui, DISPLAY_MENU_ROW_COUNT - 1u) == DISPLAY_ARROW_NEXT);
+  /* Test PID is a separate channel entry and returns with its focus intact. */
+  feeder_ui_move(&ui, false);
+  assert(feeder_ui_line(&ui, DISPLAY_MENU_ROW_COUNT - 1u, line));
+  assert(strcmp(line, "Test PID") == 0);
+  assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
+  assert(ui.screen == FEEDER_UI_TEST_PID);
+  assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
   feeder_ui_move(&ui, false);
   assert(!feeder_ui_line(&ui, 1u, line));
   assert(strcmp(line, "Load") == 0);
@@ -517,10 +528,70 @@ static void test_panel(void) {
   assert(strcmp(line, "Sensor") == 0);
   assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
   assert(ui.screen == FEEDER_UI_SENSOR && ui.channel == 4u);
-  feeder_ui_line(&ui, 1, line);
+  feeder_ui_line(&ui, 0u, line);
   assert(strcmp(line, "Sensor") == 0);
+
+  /* Start at Back, open Calibrate, and capture Mid first. It can be
+   * saved before moving Low or Max, and only affects the selected feeder. */
+  enum {
+    MID_ROW = 3u, /* Calibration midpoint display row, including the title. */
+    NEW_LOW_COUNTS = -211, /* Exercise signed ADC capture and card encoding. */
+    NEW_MID_COUNTS = 701, /* Distinct setpoint within the remembered endpoints. */
+    NEW_HIGH_COUNTS = 1040, /* Distinct upper endpoint. */
+  };
+  assert(controller.sensor[4].midpoint == FEEDER_SENSOR_DEFAULT_MID);
   feeder_ui_move(&ui, true);
-  assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE);
+  assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE && ui.screen == FEEDER_UI_CALIBRATION);
+  /* The title follows the live ADC independently of the saved point rows.
+   * A missing sample has a placeholder and signed readings fit the title. */
+  assert(!feeder_ui_line(&ui, 0u, line));
+  assert(strcmp(line, "Calibrate ADC --") == 0);
+  ui.sensor_valid = true;
+  ui.sensor_counts = NEW_LOW_COUNTS;
+  assert(!feeder_ui_line(&ui, 0u, line));
+  assert(strcmp(line, "Calibrate ADC -211") == 0);
+  ui.sensor_counts = NEW_HIGH_COUNTS;
+  assert(!feeder_ui_line(&ui, 0u, line));
+  assert(strcmp(line, "Calibrate ADC 1040") == 0);
+  ui.sensor_valid = false;
+
+  feeder_ui_move(&ui, true);
+  feeder_ui_move(&ui, true);
+  assert(feeder_ui_line(&ui, MID_ROW, line));
+  assert(strcmp(line, "Mid ADC 800") == 0);
+  assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE && ui.screen == FEEDER_UI_CAPTURE);
+  assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE && ui.screen == FEEDER_UI_CAPTURE);
+  ui.sensor_valid = true;
+  ui.sensor_counts = NEW_MID_COUNTS;
+  assert(feeder_ui_press(&ui) == FEEDER_UI_SAVE && ui.screen == FEEDER_UI_CALIBRATION);
+  assert(controller.sensor[4].midpoint == NEW_MID_COUNTS);
+  assert(controller.sensor[4].low == FEEDER_SENSOR_DEFAULT_LOW);
+  assert(controller.sensor[4].high == FEEDER_SENSOR_DEFAULT_HIGH);
+  assert(controller.sensor[0].midpoint == FEEDER_SENSOR_DEFAULT_MID);
+
+  /* Set both endpoints individually and toggle direction without ADC data. */
+  feeder_ui_move(&ui, false);
+  assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE && ui.screen == FEEDER_UI_CAPTURE);
+  ui.sensor_counts = NEW_LOW_COUNTS;
+  assert(feeder_ui_press(&ui) == FEEDER_UI_SAVE);
+  feeder_ui_move(&ui, true);
+  feeder_ui_move(&ui, true);
+  assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE && ui.screen == FEEDER_UI_CAPTURE);
+  ui.sensor_counts = NEW_HIGH_COUNTS;
+  assert(feeder_ui_press(&ui) == FEEDER_UI_SAVE);
+  feeder_ui_move(&ui, true);
+  ui.sensor_valid = false;
+  assert(feeder_ui_press(&ui) == FEEDER_UI_SAVE);
+  assert(controller.sensor[4].reversed && !controller.sensor[0].reversed);
+  assert(controller.sensor[4].low == NEW_LOW_COUNTS && controller.sensor[4].high == NEW_HIGH_COUNTS);
+
+  /* Back out of Calibrate and Sensor. The channel highlight stays on Sensor. */
+  for (unsigned detent = 0u; detent < 4u; ++detent) {
+    feeder_ui_move(&ui, false);
+  }
+  assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE && ui.screen == FEEDER_UI_SENSOR);
+  feeder_ui_move(&ui, false);
+  assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE && ui.screen == FEEDER_UI_MENU);
   assert(feeder_ui_line(&ui, DISPLAY_MENU_ROW_COUNT - 1u, line));
   /* Move from Sensor back up to Unload. */
   feeder_ui_move(&ui, false);
@@ -550,7 +621,7 @@ static void test_panel(void) {
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui));
 
-  /* Save the edited values and confirm the record upgrades to version seven.
+  /* Save the edited values and confirm the record upgrades to version eight.
    * Repeated service while busy must avoid duplicate writes.
    */
   controller.backlight = FEEDER_BACKLIGHT_CYAN;
@@ -578,9 +649,16 @@ static void test_panel(void) {
     TEST_MOTOR_FIVE_JOG_HIGH = 41u,   /* Upper byte of the extended jog count. */
     TEST_MOTOR_FIVE_RATE = 46u,       /* Feed rate in units of 100 pulses/s. */
     TEST_JOG_BYTE_BITS = 8u,          /* Bits per on-card jog count byte. */
-    TEST_SETTINGS_VERSION = 7u,       /* First version with feed rates. */
+    TEST_SETTINGS_VERSION = 8u,       /* First version with Hall calibration. */
+    TEST_SENSOR_FIVE_LOW = 75u,        /* First byte of feeder five's biased low ADC count. */
+    TEST_SENSOR_FIVE_DIRECTION = 81u,  /* Reversed polarity byte for feeder five. */
   };
   assert(settings_sector[TEST_VERSION_OFFSET] == TEST_SETTINGS_VERSION);
+  /* A negative ADC count is encoded relative to the minimum 12-bit code. */
+  uint16_t const low_code = NEW_LOW_COUNTS - FEEDER_ADC_MIN_COUNTS;
+  assert(settings_sector[TEST_SENSOR_FIVE_LOW] == (uint8_t)low_code);
+  assert(settings_sector[TEST_SENSOR_FIVE_LOW + 1u] == (low_code >> TEST_JOG_BYTE_BITS));
+  assert(settings_sector[TEST_SENSOR_FIVE_DIRECTION] == 1u);
   assert(settings_sector[TEST_IDLE_TIMEOUT_OFFSET] == FEEDER_IDLE_MIN_SECONDS);
   assert(settings_sector[TEST_IDLE_TIMEOUT_OFFSET + 4u] == FEEDER_IDLE_MAX_SECONDS);
   assert(settings_sector[TEST_MOTOR_ONE_OFFSET] == FEEDER_CURRENT_MIN);
@@ -713,6 +791,10 @@ static void test_panel(void) {
   assert(controller.filament[4].material == FEEDER_MATERIAL_PLA);
   assert(controller.filament[4].color == FEEDER_COLOR_BLACK);
   /* Verify the live color and the saved byte the next boot will restore. */
+  assert(controller.sensor[4].low == FEEDER_SENSOR_DEFAULT_LOW);
+  assert(controller.sensor[4].midpoint == FEEDER_SENSOR_DEFAULT_MID);
+  assert(controller.sensor[4].high == FEEDER_SENSOR_DEFAULT_HIGH);
+  assert(!controller.sensor[4].reversed);
   assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
   assert(controller.brightness == FEEDER_BRIGHTNESS_DEFAULT);
   assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_WHITE);
@@ -763,6 +845,10 @@ static void test_panel(void) {
   assert(create_fat[0][12] == 0xFFu && create_fat[0][15] == 0x0Fu);
   assert(settings_sector[16] == FEEDER_FILAMENT_UNLOADED);
   /* A newly created settings file also persists the white reset default. */
+  assert(controller.sensor[4].low == FEEDER_SENSOR_DEFAULT_LOW);
+  assert(controller.sensor[4].midpoint == FEEDER_SENSOR_DEFAULT_MID);
+  assert(controller.sensor[4].high == FEEDER_SENSOR_DEFAULT_HIGH);
+  assert(!controller.sensor[4].reversed);
   assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
   assert(controller.brightness == FEEDER_BRIGHTNESS_DEFAULT);
   assert(settings_sector[TEST_BACKLIGHT_OFFSET] == FEEDER_BACKLIGHT_WHITE);
@@ -947,8 +1033,8 @@ int main(void) {
   for (uint8_t channel = 0; channel < FEEDER_CHANNEL_COUNT; ++channel) {
     panel_ui.channel = channel;
     assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);
-    /* Stepper is six detents below Back in every feeder menu. */
-    for (unsigned detent = 0u; detent < 6u; ++detent) {
+    /* Stepper is seven detents below Back in every feeder menu. */
+    for (unsigned detent = 0u; detent < 7u; ++detent) {
       feeder_ui_move(&panel_ui, true);
     }
     assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
@@ -967,7 +1053,7 @@ int main(void) {
       assert(panel_ui.screen == FEEDER_UI_MENU);
       assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
       /* Walk back to the top of the feeder menu to return Home. */
-      for (unsigned detent = 0u; detent < 6u; ++detent) {
+      for (unsigned detent = 0u; detent < 7u; ++detent) {
         feeder_ui_move(&panel_ui, false);
       }
       assert(feeder_ui_press(&panel_ui) == FEEDER_UI_NO_CHANGE);

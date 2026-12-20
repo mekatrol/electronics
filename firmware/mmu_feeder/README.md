@@ -7,7 +7,7 @@ onboard temperature ADC, the onboard SD interface and the LCD. The startup path 
 from FAT16 or FAT32 when a settings file is present.
 
 The display, menu and Hall diagnostics are working. Feeder 2 runs local
-sensor-driven control from its Sensor screen. The owner reports good
+sensor-driven control from its Test PID screen. The owner reports good
 bidirectional midpoint tracking with the proportional defaults. Native
 USB CDC provides live feedback and motor-disabled timing diagnostics.
 See [Bench tests](BENCH_TESTS.md) for hardware observations.
@@ -59,11 +59,11 @@ backpressure checks in [Bench Tests](BENCH_TESTS.md#native-usb-cdc).
 
 ## Live feeder feedback
 
-Open **Feeder 1–5 → Sensor** on the Mini 12864 to see feedback health, raw
+Open **Feeder 1–5 → Test PID** on the Mini 12864 to see feedback health, raw
 Hall counts, position error, setpoint, proportional gain, servo status, and
 requested and applied STEP rates. `Kp x100 25` means
-0.25 STEP pulses/s per ADC count. `Req` and `Out` are in STEP pulses/s.
-The setpoint is fixed at 800 counts. Press the encoder to return.
+0.25 STEP pulses/s per normalized position unit in Test PID. `Req` and `Out` are in STEP pulses/s.
+The setpoint defaults to 800 counts and can be calibrated for each feeder.
 
 The onboard proportional controller updates once per fresh conversion on
 each feeder. The baseline controller clamps the signed request to
@@ -73,11 +73,11 @@ arrives. The cutoff gives margin over the 169 ms Feeder 2 scan interval
 observed on Linux. Each feeder has its own PID state and defaults to the
 working proportional-only gains when active.
 
-Opening **Sensor** requests feedback on the selected feeder.
+Opening **Test PID** requests feedback on the selected feeder.
 The TMC2209 must verify the saved current before STEP starts. Press the
 encoder to exit and release that feeder. UART0 `!` revokes all feedback
-requests and releases all drivers. All five feeders use the Feeder 2
-DIR mapping, Hall setpoint, travel guards and rate limits.
+requests and releases all drivers. All five feeders start with the Feeder 2 direction convention, Hall setpoint,
+travel guards and rate limits. Calibrate each feeder under **Sensor**.
 
 Foreground MMU code can call `feeder_panel_request_servo(index, true)`
 for each required feeder, using zero-based indices. For an overlapping
@@ -100,14 +100,17 @@ if the magnet passes the sensor.
 
 | Fresh Hall reading | Servo correction toward 800 | Y DIR | Example request at the 2,000 pulses/s cap |
 | --- | --- | --- | --- |
-| Below 780, toward the nominal 578-count retract end | Feed | High | +1,815 pulses/s at 585 |
-| 780 through 820, inclusive | Release the driver | STEP idle | 0 |
-| Above 820, toward the reported 1061-count feed end | Retract | Low | −1,815 pulses/s at 1015 |
+| Below 780, toward the default Low ADC of 578 | Feed | High | +1,815 pulses/s at 578 |
+| 780 through 813, inclusive | Release the driver | STEP idle | 0 |
+| Above 813, toward the default Max ADC of 950 | Retract | Low | −1,815 pulses/s at 950 |
 
-Each feeder loop uses the signed distance beyond the nearest
-deadband edge and reports raw error from 800 on the LCD and USB.
-`FEEDER_PID_DEADBAND_COUNTS` sets the 20-count half-width at build
-time. A value of zero disables the deadband.
+Test PID scales each reading by its distance from Mid ADC as a fraction of
+the calibrated travel on that side. Low and Max are each 215 normalized
+position units from Mid, so equivalent fractions request the same speed
+with the default proportional-only gains. `FEEDER_PID_DEADBAND_COUNTS`
+sets the deadband to 20 of those units (about 9.3% of each side's span).
+A value of zero disables it. LCD and USB still report ADC and error in
+raw counts, and the unpowered shadow P calculation still uses raw counts.
 [Controller settings header](src/include/feeder_proportional.h)
 
 A valid reading below 578 can still command feed. At or below 578 the
@@ -124,8 +127,7 @@ between `FEEDER_PID_BASE_CAP_PPS` and
 `SERVO_MAX_FEED_PPS` in
 [src/menu/feeder_panel.c](src/menu/feeder_panel.c). With both set to 2,000,
 the cap is fixed at 2,000. The cap also selects a symmetric P gain.
-At 2,000 the display shows `Kp x100 931`, or 9.31 pulses/s per Hall count
-of error. `Req` is the controller's signed request. `Out` shows the
+At 2,000 the display shows `Kp x100 931`, or 9.31 pulses/s per normalized position unit beyond the deadband. `Req` is the controller's signed request. `Out` shows the
 signed rate applied by Timer 0 and is zero when idle.
 
 ### Controller settings
@@ -135,8 +137,8 @@ terms are set at build time by `FEEDER_PID_DEFAULT_KI` and
 `FEEDER_PID_DEFAULT_KD` in
 [feeder_proportional.h](src/include/feeder_proportional.h). Both default
 to zero. Ki is in hundredths of
-(STEP pulses/s) per count-second and Kd is in hundredths of (STEP
-pulses/s) per count/s. The rate cap still selects Kp as described above.
+(STEP pulses/s) per normalized unit-second and Kd is in hundredths of (STEP
+pulses/s) per normalized unit/s. The rate cap still selects Kp as described above.
 The direction and speed examples use the default zero Ki and Kd.
 
 The integral accumulates the error beyond the deadband using elapsed
@@ -204,7 +206,7 @@ commands is zero. The terminal reports rate latency and missed host slots
 for this bench mode. The LCD still has its existing bench jog controls.
 
 USB commands operate on telemetry and the dry-run timing backend.
-Powered feedback is controlled locally from the Sensor screen.
+Powered feedback is controlled locally from the Test PID screen.
 UART0 retains its diagnostics and local stop command.
 See the [USB timing bench record](BENCH_TESTS.md#feeder-2-usb-timing).
 
@@ -335,7 +337,7 @@ Feeder 5 and select **Initialise SD card**. Turn the wheel from **Back** to
 existing settings record to **Unloaded**, **PLA**, and **Black** for all five
 feeders, a **White** backlight at **25%**, and each stepper’s defaults of **16/32**
 current, **100** jog pulses and a **20-second** idle timeout. Reset also restores
-the **5-second** status duration. The card keeps its format and other files.
+the **5-second** status duration and the default sensor calibration. The card keeps its format and other files.
 Confirming the reset returns to Home. Wait for `SD initialised` before
 removing power. The message is posted after settings load successfully at boot or an SD
 settings reset completes.
@@ -377,11 +379,11 @@ uses defaults if the record fails validation.
   for filesystem errors before retrying.
 - `SD read failed` means the card initialized but a settings-sector read failed.
 
-### Feeder sensor readout
+### Feeder sensor readout and calibration
 
 Select a feeder on the home screen, then open **Sensor** to see its live raw
-ADS1015 count, for example `ADC: 500`. Press the encoder to return to the feeder
-menu. Each input is measured relative to ground at the ±4.096 V full-scale
+ADS1015 count, for example `ADC 500`. Select **Back** to return to the feeder
+menu. The selected feeder stays released while the Sensor menu is open. Each input is measured relative to ground at the ±4.096 V full-scale
 setting (2 mV per count). Keep the input voltage within the ADC supply rails.
 
 | Feeder | ADS1015 address | Input |
@@ -395,8 +397,24 @@ setting (2 mV per count). Keep the input voltage within the ADC supply rails.
 The SKR I²C port uses P0.0 for SDA and P0.1 for SCL. Use a shared ground
 and SDA/SCL pull-ups to 3.3 V. With the ADCs powered at 3.3 V, tie ADDR to GND
 for `0x48` and to VDD for `0x49`. With the second ADC absent, Feeder 5 shows
-`Sensor unavailable` and retries about once a second while the other feeders
+`ADC unavailable`. The ADC driver retries about once a second while the other feeders
 continue updating. TODO: verify on hardware.
+Open **Sensor → Calibrate**. The title bar shows the current raw ADC reading
+while you choose **Low ADC**, **Mid ADC**, or **Max ADC**.
+Move the shuttle by hand until the live ADC value settles at the desired
+position, then press again to save that point. A turn cancels capture.
+A missing or stale conversion leaves the editor waiting for a valid reading.
+Set points in any order. Use the lowest and highest *ADC readings* at the
+intended travel limits and set **Mid ADC** at the desired deflection. Test PID
+keeps the driver released until Low ADC < Mid ADC < Max ADC.
+
+Select **Direction** to toggle between **Normal** (counts rise toward feed)
+and **Flipped** (counts fall toward feed). This reverses the feedback
+correction and swaps which physical direction is blocked at each ADC limit.
+Each feeder's points and direction are saved to the existing `FEEDER.CFG`.
+Older settings files load with the original 578 / 800 / 950 counts and Normal
+direction for all feeders.
+
 See the [bench procedure](BENCH_TESTS.md#ads1015-sensor-checks)
 and [ADS1015 datasheet](https://www.ti.com/lit/ds/symlink/ads1015.pdf).
 

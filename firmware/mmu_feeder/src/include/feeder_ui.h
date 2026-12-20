@@ -22,7 +22,10 @@ typedef enum {
   FEEDER_UI_MENU,
   FEEDER_UI_MATERIAL,
   FEEDER_UI_COLOR,
-  FEEDER_UI_SENSOR,
+  FEEDER_UI_SENSOR, /* Unpowered live ADC view and calibration entry. */
+  FEEDER_UI_CALIBRATION, /* Select one saved ADC point or toggle feedback direction. */
+  FEEDER_UI_CAPTURE, /* Wait for the operator to position the shuttle and press. */
+  FEEDER_UI_TEST_PID, /* Powered closed-loop test with live feedback diagnostics. */
   FEEDER_UI_SETUP,
   FEEDER_UI_BACKLIGHT,
   FEEDER_UI_STATUS_DURATION, /* Edit the dialog lifetime in whole seconds. */
@@ -59,6 +62,10 @@ typedef struct {
    * depending on screen.
    */
   uint8_t value;
+  /* Latest signed raw ADC counts for this feeder, usable only when sensor_valid. */
+  int16_t sensor_counts;
+  /* True when the panel supplied a fresh, successful ADC conversion. */
+  bool sensor_valid;
   /* Preview of the selected motor parameter, in its menu units. The SG
    * threshold uses the encoded setting described below.
    */
