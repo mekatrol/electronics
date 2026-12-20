@@ -73,10 +73,10 @@ enum {
   STEPPER_STALL_INCREMENT_PPS = 100u, /* One detent changes speed by 1/16 rev/s. */
 };
 
-/* Rotate an enabled socket with DIR low at the default speed until
- * disabled. Timer 0 keeps the test running through live rate changes.
+/* Rotate an enabled socket at the default speed until disabled. Pass
+ * the electrical DIR level. Timer 0 continues through live rate changes.
  */
-bool stepper_start_stall_test(stepper_channel_t channel);
+bool stepper_start_stall_test(stepper_channel_t channel, bool dir_high);
 
 /* Set the live target for an active stall test in STEP pulses per second.
  * Timer 0 approaches the target at pulse boundaries.

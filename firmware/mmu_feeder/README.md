@@ -608,13 +608,21 @@ socket. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
   to save to SD. Open the editor with the motor stopped. Editing releases an
   enabled motor so the next **Enable** uses the saved timeout.
 
-- **SG threshold** sets the automatic stop point for **Stall Detect**.
-  Press to edit, turn to choose **Off** or an even raw value from 0 to 510,
-  then press to apply it for subsequent tests on any socket until the
-  controller restarts. The default is **20**.
-- **Stall Detect** is available on **Feeder 1–5**. Opening the screen
-  automatically applies the saved **Max current**, enables the driver and
-  starts continuous rotation at 200 STEP pulses/s with electrical DIR low.
+- **Feed SG** and **Retract SG** set the automatic stop thresholds for the
+  selected feeder. Press to edit, turn to choose **Off** or an even raw
+  value from 0 to 510, then press to save to SD. Confirmation also retries
+  the write if the value is unchanged. **SD saved** appears after readback
+  verification and stays visible for the configured **Status duration**.
+  Each direction defaults to **20**. To tune a direction, run its diagnostic and use the displayed
+  settled **SG load** and **SG min** to choose a threshold. **Off** is
+  available for readout-only runs. The SD settings file retains both
+  values independently for every feeder. Older records keep their other
+  preferences and start with the default thresholds.
+- **Stall Detect Feed** and **Stall Detect Retract** are available on
+  **Feeder 1–5**. The screen title identifies the direction. Each test applies
+  the saved **Max current** and starts continuous rotation at 200 STEP
+  pulses/s after driver setup. Feed uses electrical DIR high and retract
+  uses DIR low. Stop or exit the test before selecting the other direction.
   With 1,600 pulses per revolution, that is 1/8 revolution per second.
   Turn the encoder during the test to adjust the displayed speed in
   100-pulse/s increments from 100 to 1,600 STEP pulses/s. Press the encoder
@@ -627,7 +635,7 @@ socket. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
   headroom. StallGuard readings can vary at low speed. The driver uses
   StealthChop with CoolStep current scaling disabled. These are volatile driver settings and persist until the driver
   resets or is reconfigured. When a valid reading at settled speed is at
-  or below **SG threshold**, the firmware stops STEP, disables the motor and
+  or below that direction’s saved threshold, the firmware stops STEP, disables the motor and
   keeps the triggering value visible. Press to exit. Use a secured motor and
   a guarded means of increasing load. TODO: verify on hardware the test speed and the repeatability of
   the load readings. [TMC2209 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf#page=58)

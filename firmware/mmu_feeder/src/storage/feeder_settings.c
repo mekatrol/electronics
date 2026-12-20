@@ -96,7 +96,9 @@ enum {
   SETTINGS_VERSION_BRIGHTNESS = 5u, /* Adds the panel brightness percentage. */
   SETTINGS_VERSION_STATUS = 6u, /* Adds the status dialog duration in whole seconds. */
   SETTINGS_VERSION_FEED_RATE = 7u, /* Adds extended jog lengths and starting feed rates. */
-  SETTINGS_VERSION = 8u, /* Adds three ADC points and polarity per feeder. */
+  SETTINGS_VERSION_SENSOR = 8u, /* Adds three ADC points and polarity per feeder. */
+  SETTINGS_VERSION_WIZARD = 9u, /* Retired wizard stored separate trip/clearance bytes. */
+  SETTINGS_VERSION = 10u, /* Appends manual Stall Detect thresholds per feeder and direction. */
   /* The version occupies one byte immediately after the file signature. */
   VERSION_OFFSET = sizeof(signature),
   /* The first channel record starts immediately after the version byte. */
@@ -132,7 +134,14 @@ enum {
   SENSOR_HIGH_BYTE = 1u, /* High-byte index in each little-endian ADC field. */
   SENSOR_BYTE_BITS = 8u, /* Shift between the two ADC field bytes. */
   SENSOR_MAX_CODE = FEEDER_ADC_MAX_COUNTS - FEEDER_ADC_MIN_COUNTS, /* Maximum biased code. */
-  CHECKSUM_OFFSET = SENSOR_OFFSET + SENSOR_RECORD_BYTES * FEEDER_CHANNEL_COUNT, /* Covers all preferences. */
+  STALL_OFFSET = SENSOR_OFFSET + SENSOR_RECORD_BYTES * FEEDER_CHANNEL_COUNT, /* Former v8 checksum offset. */
+  STALL_SETTING_BYTES = 2u, /* Little-endian encoded threshold. 257 settings need more than one byte. */
+  STALL_HIGH_BYTE = 1u, /* Upper byte holds bit eight of the threshold setting. */
+  STALL_BYTE_BITS = 8u, /* Shift between the two bytes of a setting. */
+  STALL_RECORD_BYTES = STALL_SETTING_BYTES * FEEDER_STALL_DIRECTIONS, /* Stride between feeders. */
+  WIZARD_RECORD_BYTES = 4u, /* Retired v9 stored two one-byte values per direction and feeder. */
+  WIZARD_CHECKSUM_OFFSET = STALL_OFFSET + WIZARD_RECORD_BYTES * FEEDER_CHANNEL_COUNT, /* v9 checksum position. */
+  CHECKSUM_OFFSET = STALL_OFFSET + STALL_RECORD_BYTES * FEEDER_CHANNEL_COUNT, /* Covers all preferences. */
   LEGACY_JOG_MAX = 20u, /* Versions 3 through 6 permit up to 2000 pulses. */
   JOG_BYTE_BITS = 8u, /* Shift between low and high bytes of the jog length. */
   /* Process eight bits for each byte mixed into the checksum. */
@@ -153,6 +162,10 @@ void feeder_settings_defaults(feeder_controller_t *controller) {
     controller->filament[i] = defaults;
     controller->stepper[i] = stepper_defaults;
     controller->sensor[i] = sensor_defaults;
+    /* Match the original session threshold in both directions on reset. */
+    for (uint8_t dir = 0u; dir < FEEDER_STALL_DIRECTIONS; ++dir) {
+      controller->stall_threshold[i][dir] = FEEDER_STALL_DEFAULT;
+    }
   }
   controller->backlight = backlight_default;
   controller->brightness = FEEDER_BRIGHTNESS_DEFAULT;
@@ -189,7 +202,9 @@ static bool has_signature(void) {
          record[VERSION_OFFSET] == SETTINGS_VERSION_IDLE_TIMEOUT ||
          record[VERSION_OFFSET] == SETTINGS_VERSION_BRIGHTNESS ||
          record[VERSION_OFFSET] == SETTINGS_VERSION_STATUS ||
-         record[VERSION_OFFSET] == SETTINGS_VERSION_FEED_RATE || record[VERSION_OFFSET] == SETTINGS_VERSION;
+         record[VERSION_OFFSET] == SETTINGS_VERSION_FEED_RATE ||
+         record[VERSION_OFFSET] == SETTINGS_VERSION_SENSOR ||
+         record[VERSION_OFFSET] == SETTINGS_VERSION_WIZARD || record[VERSION_OFFSET] == SETTINGS_VERSION;
 }
 
 /* Allow an all-zero placeholder to be written for the first time. A nonzero
@@ -228,13 +243,17 @@ static bool restore(feeder_controller_t *controller) {
    * backlight or motor settings that the saved version predates.
    */
   bool const legacy = record[VERSION_OFFSET] == SETTINGS_VERSION_LEGACY;
-  bool const has_sensor = record[VERSION_OFFSET] == SETTINGS_VERSION;
+  bool const has_stall = record[VERSION_OFFSET] == SETTINGS_VERSION;
+  bool const has_wizard = record[VERSION_OFFSET] == SETTINGS_VERSION_WIZARD;
+  bool const has_sensor = has_stall || has_wizard || record[VERSION_OFFSET] == SETTINGS_VERSION_SENSOR;
   bool const has_feed_rate = has_sensor || record[VERSION_OFFSET] == SETTINGS_VERSION_FEED_RATE;
   bool const has_status_duration = has_feed_rate || record[VERSION_OFFSET] == SETTINGS_VERSION_STATUS;
   bool const has_brightness = has_status_duration || record[VERSION_OFFSET] == SETTINGS_VERSION_BRIGHTNESS;
   bool const has_idle_timeout = has_brightness || record[VERSION_OFFSET] == SETTINGS_VERSION_IDLE_TIMEOUT;
   bool const has_stepper = has_idle_timeout || record[VERSION_OFFSET] == SETTINGS_VERSION_STEPPER;
-  uint8_t const checksum_offset = has_sensor ? CHECKSUM_OFFSET
+  uint8_t const checksum_offset = has_stall ? CHECKSUM_OFFSET
+                                  : has_wizard ? WIZARD_CHECKSUM_OFFSET
+                                  : has_sensor ? STALL_OFFSET
                                   : has_feed_rate ? SENSOR_OFFSET
                                   : has_status_duration ? JOG_HIGH_OFFSET
                                   : has_brightness ? STATUS_DURATION_OFFSET
@@ -261,6 +280,7 @@ static bool restore(feeder_controller_t *controller) {
    */
   feeder_stepper_settings_t motors[FEEDER_CHANNEL_COUNT];
   feeder_sensor_settings_t sensors[FEEDER_CHANNEL_COUNT];
+  uint16_t thresholds[FEEDER_CHANNEL_COUNT][FEEDER_STALL_DIRECTIONS];
   /* Validate all on-card values before changing any runtime settings.
    */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
@@ -305,6 +325,21 @@ static bool restore(feeder_controller_t *controller) {
       }
       sensors[i].reversed = sensor[SENSOR_REVERSED_FIELD];
     }
+    /* Legacy files, including v9, keep their other preferences and start
+     * with the diagnostic default. The retired wizard used a separate
+     * clearance value and its results do not set the manual thresholds.
+     */
+    for (uint8_t dir = 0u; dir < FEEDER_STALL_DIRECTIONS; ++dir) {
+      thresholds[i][dir] = FEEDER_STALL_DEFAULT;
+      if (has_stall) {
+        const uint8_t *setting = record + STALL_OFFSET + STALL_RECORD_BYTES * i +
+                                 STALL_SETTING_BYTES * dir;
+        thresholds[i][dir] = *setting | ((uint16_t)setting[STALL_HIGH_BYTE] << STALL_BYTE_BITS);
+        if (thresholds[i][dir] > FEEDER_STALL_MAX) {
+          return false;
+        }
+      }
+    }
     if ((fields[FILAMENT_PRESENCE_FIELD] != FEEDER_FILAMENT_LOADED &&
          fields[FILAMENT_PRESENCE_FIELD] != FEEDER_FILAMENT_UNLOADED) ||
         fields[FILAMENT_MATERIAL_FIELD] == FEEDER_MATERIAL_UNKNOWN ||
@@ -320,6 +355,10 @@ static bool restore(feeder_controller_t *controller) {
     const uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
     controller->stepper[i] = motors[i];
     controller->sensor[i] = sensors[i];
+    /* Publish directional settings only after the whole record validates. */
+    for (uint8_t dir = 0u; dir < FEEDER_STALL_DIRECTIONS; ++dir) {
+      controller->stall_threshold[i][dir] = thresholds[i][dir];
+    }
     controller->filament[i].presence = (feeder_filament_presence_t)fields[FILAMENT_PRESENCE_FIELD];
     controller->filament[i].material = (feeder_material_t)fields[FILAMENT_MATERIAL_FIELD];
     controller->filament[i].color = (feeder_color_t)fields[FILAMENT_COLOR_FIELD];
@@ -604,6 +643,16 @@ void feeder_settings_service(feeder_controller_t *controller, uint32_t now_ms) {
     encode_sensor_point(sensor_fields + SENSOR_MID_FIELD, sensor->midpoint);
     encode_sensor_point(sensor_fields + SENSOR_HIGH_FIELD, sensor->high);
     sensor_fields[SENSOR_REVERSED_FIELD] = sensor->reversed;
+
+    /* Write each encoded setting in little-endian order. Retain the Off
+     * sentinel as well as raw zero. Reset writes the same defaults as boot.
+     */
+    for (uint8_t dir = 0u; dir < FEEDER_STALL_DIRECTIONS; ++dir) {
+      uint16_t const value = initializing ? FEEDER_STALL_DEFAULT : controller->stall_threshold[i][dir];
+      uint8_t *setting = record + STALL_OFFSET + STALL_RECORD_BYTES * i + STALL_SETTING_BYTES * dir;
+      *setting = (uint8_t)value;
+      setting[STALL_HIGH_BYTE] = value >> STALL_BYTE_BITS;
+    }
   }
   /* Store the enum as one byte so reset and the next boot agree on color. */
   record[BACKLIGHT_OFFSET] = (uint8_t)(initializing ? backlight_default : controller->backlight);

@@ -1,7 +1,7 @@
 /* Front-panel navigation state independent of the LCD wiring. Turn updates
  * the current selection, press returns an action and line produces text plus
  * a selection-highlight flag. Initialize with a controller and all other
- * fields zero for the home screen except for the default stall threshold.
+ * fields zero for the home screen. The controller owns saved thresholds.
  */
 
 #ifndef FEEDER_UI_H
@@ -9,11 +9,6 @@
 
 #include "display.h"
 #include "feeder_home.h"
-
-/* Default bench threshold. The menu encoding reserves zero for Off, then
- * uses setting = (raw SG_RESULT / 2) + 1, so raw 20 is encoded as 11.
- */
-enum { FEEDER_UI_STALL_THRESHOLD_DEFAULT = 11u };
 
 /* Screen IDs determine how a turn or press is interpreted.
  */
@@ -92,10 +87,10 @@ typedef struct {
   uint16_t stall_load;
   /* Lowest raw reading since the first valid sample at the current speed. */
   uint16_t stall_minimum;
-  /* Bench threshold retained until reset. Zero means Off, and 1 through
-   * 256 encode the even raw SG values 0 through 510.
+  /* Direction selected before starting the diagnostic. Fixed until exit
+   * so driver readings always use the corresponding saved threshold.
    */
-  uint16_t stall_threshold;
+  feeder_stall_direction_t stall_direction;
   /* True after a qualified sample reaches the configured stop threshold.
    * Retain it while stopped so the display can show the triggering load.
    */

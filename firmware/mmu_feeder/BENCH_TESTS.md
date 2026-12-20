@@ -352,13 +352,17 @@ as the motor stalls. Repeat with the same settings to check repeatability.
 Record the saved current scale, measured STEP rate, unloaded and near-stall
 readings, and observed stop behavior.
 
-Set **SG threshold** below the unloaded reading and start another run.
-Raise the load until a reading reaches or crosses the threshold. Verify
-that STEP stops, ENABLE goes inactive, and **Threshold reached** and the
-trigger value stay visible. Press to return to **Stepper**, then repeat
-with **Off** to check the readout-only behavior. Check that a live speed
-change clears the previous reading and compares against a fresh sample
-after the new speed settles.
+Set **Retract SG** below the unloaded reading, then open **Stall Detect
+Retract**. Increase the load until a reading reaches or crosses the threshold.
+Verify that STEP stops, ENABLE goes inactive, and **Threshold reached** and the
+trigger value stay visible. Repeat with **Feed SG** and **Stall Detect Feed**,
+checking the opposite DIR level and that each run uses its own threshold.
+Repeat with **Off** for readout-only behavior. Confirm a speed change clears
+the minimum and compares against a fresh sample after the new speed settles.
+
+TODO: verify on hardware that different feed/retract settings persist for
+each feeder after reboot. Record the two saved values and confirm peer
+feeders keep their own settings.
 
 ### Reported X shaft stall check
 

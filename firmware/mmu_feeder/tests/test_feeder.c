@@ -621,7 +621,7 @@ static void test_panel(void) {
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui));
 
-  /* Save the edited values and confirm the record upgrades to version eight.
+  /* Save the edited values and confirm the record upgrades to version ten.
    * Repeated service while busy must avoid duplicate writes.
    */
   controller.backlight = FEEDER_BACKLIGHT_CYAN;
@@ -634,6 +634,13 @@ static void test_panel(void) {
   controller.stepper[4].feed_rate = FEEDER_FEED_RATE_MAX;
   controller.stepper[0].idle_seconds = FEEDER_IDLE_MIN_SECONDS;
   controller.stepper[4].idle_seconds = FEEDER_IDLE_MAX_SECONDS;
+  /* Older SD records retain the diagnostic's default. Use distinct card
+   * values for Off and the maximum to exercise both bytes of the encoding.
+   */
+  assert(controller.stall_threshold[4][FEEDER_STALL_RETRACT] == FEEDER_STALL_DEFAULT);
+  assert(controller.stall_threshold[4][FEEDER_STALL_FEED] == FEEDER_STALL_DEFAULT);
+  controller.stall_threshold[4][FEEDER_STALL_RETRACT] = FEEDER_STALL_OFF;
+  controller.stall_threshold[4][FEEDER_STALL_FEED] = FEEDER_STALL_MAX;
   feeder_settings_changed(&controller, now_ms);
   feeder_settings_service(&controller, now_ms);
   assert(writes == 1u);
@@ -649,11 +656,21 @@ static void test_panel(void) {
     TEST_MOTOR_FIVE_JOG_HIGH = 41u,   /* Upper byte of the extended jog count. */
     TEST_MOTOR_FIVE_RATE = 46u,       /* Feed rate in units of 100 pulses/s. */
     TEST_JOG_BYTE_BITS = 8u,          /* Bits per on-card jog count byte. */
-    TEST_SETTINGS_VERSION = 8u,       /* First version with Hall calibration. */
+    TEST_SETTINGS_VERSION = 10u,      /* Manual directional Stall Detect thresholds. */
+    TEST_STALL_ONE_RETRACT = 82u,     /* First retract setting after the ADC records. */
+    TEST_STALL_FIVE_RETRACT = 98u,    /* Fifth feeder's two-byte retract setting. */
+    TEST_STALL_FIVE_FEED = 100u,      /* Fifth feeder's two-byte feed setting. */
+    TEST_STALL_HIGH_BYTE = 1u,        /* Upper byte holds bit eight for the maximum. */
     TEST_SENSOR_FIVE_LOW = 75u,        /* First byte of feeder five's biased low ADC count. */
     TEST_SENSOR_FIVE_DIRECTION = 81u,  /* Reversed polarity byte for feeder five. */
   };
   assert(settings_sector[TEST_VERSION_OFFSET] == TEST_SETTINGS_VERSION);
+  assert(settings_sector[TEST_STALL_ONE_RETRACT] == FEEDER_STALL_DEFAULT);
+  assert(settings_sector[TEST_STALL_FIVE_RETRACT] == FEEDER_STALL_OFF);
+  assert(settings_sector[TEST_STALL_FIVE_RETRACT + TEST_STALL_HIGH_BYTE] == 0u);
+  assert(settings_sector[TEST_STALL_FIVE_FEED] == (uint8_t)FEEDER_STALL_MAX);
+  assert(settings_sector[TEST_STALL_FIVE_FEED + TEST_STALL_HIGH_BYTE] ==
+         (FEEDER_STALL_MAX >> TEST_JOG_BYTE_BITS));
   /* A negative ADC count is encoded relative to the minimum 12-bit code. */
   uint16_t const low_code = NEW_LOW_COUNTS - FEEDER_ADC_MIN_COUNTS;
   assert(settings_sector[TEST_SENSOR_FIVE_LOW] == (uint8_t)low_code);
@@ -794,6 +811,11 @@ static void test_panel(void) {
   assert(controller.sensor[4].low == FEEDER_SENSOR_DEFAULT_LOW);
   assert(controller.sensor[4].midpoint == FEEDER_SENSOR_DEFAULT_MID);
   assert(controller.sensor[4].high == FEEDER_SENSOR_DEFAULT_HIGH);
+  /* Reset restores both thresholds in RAM and in the SD record. */
+  assert(controller.stall_threshold[4][FEEDER_STALL_RETRACT] == FEEDER_STALL_DEFAULT);
+  assert(controller.stall_threshold[4][FEEDER_STALL_FEED] == FEEDER_STALL_DEFAULT);
+  assert(settings_sector[TEST_STALL_FIVE_RETRACT] == FEEDER_STALL_DEFAULT);
+  assert(settings_sector[TEST_STALL_FIVE_FEED] == FEEDER_STALL_DEFAULT);
   assert(!controller.sensor[4].reversed);
   assert(controller.backlight == FEEDER_BACKLIGHT_WHITE);
   assert(controller.brightness == FEEDER_BRIGHTNESS_DEFAULT);
@@ -1220,7 +1242,6 @@ int main(void) {
       .controller = &menu_controller,
       .screen = FEEDER_UI_STEPPER,
       .stepper_supported = true,
-      .stall_threshold = FEEDER_UI_STALL_THRESHOLD_DEFAULT,
   };
   /* Off and raw zero must be distinct. Edit a finite threshold and check
    * that the preview is applied only when the operator presses to save.
@@ -1230,34 +1251,36 @@ int main(void) {
     feeder_ui_move(&stall_ui, true);
   }
   assert(feeder_ui_line(&stall_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
-  assert(strcmp(setup_line, "SG threshold 20") == 0);
+  assert(strcmp(setup_line, "Retract SG 20") == 0);
   /* At the default, the exact threshold trips and the next raw value above
    * it does not. Turning down to Off disables the stop for all samples.
    */
   assert(!feeder_ui_stall_sample(&stall_ui, 22u));
   assert(feeder_ui_stall_sample(&stall_ui, 20u));
   assert(feeder_ui_press(&stall_ui) == FEEDER_UI_NO_CHANGE);
-  for (uint16_t detents = FEEDER_UI_STALL_THRESHOLD_DEFAULT; detents > 0u; --detents) {
+  for (uint16_t detents = FEEDER_STALL_DEFAULT; detents > 0u; --detents) {
     feeder_ui_move(&stall_ui, false);
   }
   assert(feeder_ui_line(&stall_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
-  assert(strcmp(setup_line, "SG threshold Off") == 0);
-  assert(feeder_ui_press(&stall_ui) == FEEDER_UI_NO_CHANGE);
+  assert(strcmp(setup_line, "Retract SG Off") == 0);
+  assert(feeder_ui_press(&stall_ui) == FEEDER_UI_SAVE);
   assert(!feeder_ui_stall_sample(&stall_ui, 0u));
   assert(feeder_ui_press(&stall_ui) == FEEDER_UI_NO_CHANGE);
   feeder_ui_move(&stall_ui, true);
   assert(feeder_ui_line(&stall_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
-  assert(strcmp(setup_line, "SG threshold 0") == 0);
+  assert(strcmp(setup_line, "Retract SG 0") == 0);
   feeder_ui_move(&stall_ui, true);
   feeder_ui_move(&stall_ui, true);
   assert(feeder_ui_line(&stall_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
-  assert(strcmp(setup_line, "SG threshold 4") == 0);
+  assert(strcmp(setup_line, "Retract SG 4") == 0);
   assert(!feeder_ui_stall_sample(&stall_ui, 0u));
-  assert(feeder_ui_press(&stall_ui) == FEEDER_UI_NO_CHANGE);
+  assert(feeder_ui_press(&stall_ui) == FEEDER_UI_SAVE);
+  assert(menu_controller.stall_threshold[0][FEEDER_STALL_FEED] == FEEDER_STALL_DEFAULT);
+  assert(menu_controller.stall_threshold[4][FEEDER_STALL_RETRACT] == FEEDER_STALL_DEFAULT);
 
   feeder_ui_move(&stall_ui, false);
   assert(feeder_ui_line(&stall_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
-  assert(strcmp(setup_line, "Stall Detect") == 0);
+  assert(strcmp(setup_line, "Stall Detect Retract") == 0);
   assert(feeder_ui_press(&stall_ui) == FEEDER_UI_STALL_START);
   assert(stall_ui.screen == FEEDER_UI_STALL_TEST);
   stall_ui.stepper_running = true;
@@ -1330,10 +1353,44 @@ int main(void) {
       feeder_ui_move(&socket_ui, true);
     }
     assert(feeder_ui_line(&socket_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
-    assert(strcmp(setup_line, "Stall Detect") == 0);
+    assert(strcmp(setup_line, "Stall Detect Retract") == 0);
     assert(feeder_ui_press(&socket_ui) == FEEDER_UI_STALL_START);
     assert(socket_ui.channel == channel);
     assert(feeder_ui_press(&socket_ui) == FEEDER_UI_STEPPER_DISABLE);
+
+    /* Stop before selecting the other direction. Check that the live trip
+     * decision uses the feed setting for this socket, even when retract
+     * is set low enough to keep rotating on the same sample.
+     */
+    assert(socket_ui.stall_direction == FEEDER_STALL_RETRACT);
+    enum {
+      TEST_DIRECTION_LOAD = 10u, /* Between the test's raw 4 retract and raw 20 feed values. */
+      TEST_LOW_RET_SETTING = 3u, /* Encodes raw 4 for the retract test. */
+    };
+    menu_controller.stall_threshold[channel][FEEDER_STALL_RETRACT] = TEST_LOW_RET_SETTING;
+    assert(!feeder_ui_stall_sample(&socket_ui, TEST_DIRECTION_LOAD));
+    feeder_ui_move(&socket_ui, true);
+    feeder_ui_move(&socket_ui, true);
+    assert(feeder_ui_press(&socket_ui) == FEEDER_UI_STALL_START);
+    assert(socket_ui.channel == channel && socket_ui.stall_direction == FEEDER_STALL_FEED);
+    assert(!feeder_ui_line(&socket_ui, 0u, setup_line));
+    assert(strcmp(setup_line, "Stall Detect Feed") == 0);
+    assert(feeder_ui_stall_sample(&socket_ui, TEST_DIRECTION_LOAD));
+    assert(feeder_ui_press(&socket_ui) == FEEDER_UI_STEPPER_DISABLE);
+
+    /* Edit the feed setting after exit. The retract value is independent. */
+    feeder_ui_move(&socket_ui, true);
+    assert(feeder_ui_press(&socket_ui) == FEEDER_UI_NO_CHANGE);
+    feeder_ui_move(&socket_ui, true);
+    assert(feeder_ui_press(&socket_ui) == FEEDER_UI_SAVE);
+    assert(menu_controller.stall_threshold[channel][FEEDER_STALL_FEED] == FEEDER_STALL_DEFAULT + 1u);
+    assert(menu_controller.stall_threshold[channel][FEEDER_STALL_RETRACT] == TEST_LOW_RET_SETTING);
+
+    /* Confirm the same setting again to retry an SD write without changing
+     * the value already applied in RAM.
+     */
+    assert(feeder_ui_press(&socket_ui) == FEEDER_UI_NO_CHANGE);
+    assert(feeder_ui_press(&socket_ui) == FEEDER_UI_SAVE);
   }
 
   test_panel();

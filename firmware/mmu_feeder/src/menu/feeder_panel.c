@@ -21,10 +21,8 @@
 #include <stddef.h>
 
 static encoder_t encoder;
-/* Start with an enabled SG threshold of 20 on every controller boot.
- * The operator can change it for the rest of the current session.
- */
-static feeder_ui_t ui = {.stall_threshold = FEEDER_UI_STALL_THRESHOLD_DEFAULT};
+/* The panel loads per-feeder diagnostic thresholds with other preferences. */
+static feeder_ui_t ui;
 static uint8_t page; /* Next eight-pixel LCD strip to refresh. */
 static uint8_t home_arrow_frame; /* Quarter-turn sampled once per full Home refresh. */
 static uint16_t sensor_frame_feed_cap; /* Rate ceiling in STEP pulses/s for the current LCD refresh. */
@@ -437,7 +435,9 @@ static void service_motor_driver(void) {
         socket, ui.controller->stepper[ui.channel].idle_seconds);
     if (stall_test && !ui.stepper_rejected) {
       /* Release the newly enabled driver if motion could not claim the timer. */
-      if (!stepper_start_stall_test(socket)) {
+      bool const dir_high = ui.stall_direction == FEEDER_STALL_FEED
+                                ? BOARD_FEEDER_DIR_FEED_HIGH : BOARD_FEEDER_DIR_RETRACT_HIGH;
+      if (!stepper_start_stall_test(socket, dir_high)) {
         stepper_bench_disable(socket);
         ui.stepper_rejected = true;
       }

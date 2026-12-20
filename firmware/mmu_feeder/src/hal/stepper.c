@@ -365,11 +365,11 @@ bool stepper_set_speed(stepper_channel_t channel, uint16_t pulses_per_second) {
   return accepted;
 }
 
-bool stepper_start_stall_test(stepper_channel_t channel) {
-  /* Start directly at the low default rate. DIR low fixes the direction
-   * and the existing hold gates all pulses.
+bool stepper_start_stall_test(stepper_channel_t channel, bool dir_high) {
+  /* Set the requested DIR before the existing Timer 0 startup delay.
+   * The verified bench hold gates all pulses in either direction.
    */
-  return start_waveform(channel, false, 0u,
+  return start_waveform(channel, dir_high, 0u,
                         MICROSECONDS_PER_SECOND / STEPPER_STALL_DEFAULT_PPS, true);
 }
 

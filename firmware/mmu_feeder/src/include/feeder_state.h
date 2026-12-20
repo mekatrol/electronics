@@ -90,6 +90,23 @@ typedef struct {
   bool reversed; /* True when counts fall toward the feed end of shuttle travel. */
 } feeder_sensor_settings_t;
 
+/* Stall Detect compares the TMC2209's raw load reading with a saved
+ * threshold. Smaller readings indicate a more heavily loaded motor.
+ */
+enum {
+  FEEDER_STALL_OFF = 0u, /* Readout only. Distinct from a raw threshold of zero. */
+  FEEDER_STALL_FIRST = 1u, /* First enabled setting, representing raw zero. */
+  FEEDER_STALL_RAW_STEP = 2u, /* One setting increment represents two raw counts. */
+  FEEDER_STALL_MAX = 256u, /* Last enabled setting, representing raw 510. */
+  FEEDER_STALL_DEFAULT = 11u, /* Original diagnostic default, representing raw 20. */
+};
+
+typedef enum {
+  FEEDER_STALL_RETRACT, /* Motor retracts filament, using the board's retract DIR. */
+  FEEDER_STALL_FEED, /* Motor advances filament, using the board's feed DIR. */
+  FEEDER_STALL_DIRECTIONS, /* Number of threshold settings per feeder. */
+} feeder_stall_direction_t;
+
 /* Keep each channel's operation and filament metadata alongside the shared
  * panel preference.
  */
@@ -106,6 +123,10 @@ typedef struct {
   feeder_stepper_settings_t stepper[FEEDER_CHANNEL_COUNT];
   /* Saved Hall calibration indexed by feeder, in numeric ADC order. */
   feeder_sensor_settings_t sensor[FEEDER_CHANNEL_COUNT];
+  /* Saved Stall Detect thresholds by feeder and direction, in menu units
+   * (zero for Off, otherwise one plus half the raw load count).
+   */
+  uint16_t stall_threshold[FEEDER_CHANNEL_COUNT][FEEDER_STALL_DIRECTIONS];
   /* Committed panel backlight color used when no edit preview is active. */
   feeder_backlight_t backlight;
   /* Committed backlight intensity in percent, shared by all color choices. */
