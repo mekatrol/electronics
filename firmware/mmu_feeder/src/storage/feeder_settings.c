@@ -69,10 +69,11 @@ static const feeder_filament_t defaults = {
 static const feeder_backlight_t backlight_default = FEEDER_BACKLIGHT_WHITE;
 /* Use the same safe startup values for startup and SD initialization. */
 static const feeder_stepper_settings_t stepper_defaults = {
-    FEEDER_CURRENT_DEFAULT,
-    FEEDER_JOG_MIN,
-    FEEDER_IDLE_DEFAULT_SECONDS,
-    FEEDER_FEED_RATE_DEFAULT,
+    .current = FEEDER_CURRENT_DEFAULT,
+    .jog = FEEDER_JOG_MIN,
+    .idle_seconds = FEEDER_IDLE_DEFAULT_SECONDS,
+    .feed_rate = FEEDER_FEED_RATE_DEFAULT,
+    .drive_reversed = false,
 };
 /* Keep startup and reset calibration consistent with the original fixture. */
 static const feeder_sensor_settings_t sensor_defaults = {
@@ -86,7 +87,8 @@ static const uint8_t signature[] = {'M', 'M', 'U'};
  * on the compiler's padding or enum sizes.
  */
 enum {
-  SETTINGS_VERSION = 13u, /* The rate field configures both jogs and feedback. */
+  SETTINGS_LEGACY_DIRECTION_VERSION = 13u, /* Motor bytes store current only. */
+  SETTINGS_VERSION = 14u, /* Each current byte also stores drive polarity. */
   /* The version occupies one byte immediately after the file signature. */
   VERSION_OFFSET = sizeof(signature),
   /* The first channel record starts immediately after the version byte. */
@@ -103,7 +105,9 @@ enum {
   BACKLIGHT_OFFSET = FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * FEEDER_CHANNEL_COUNT,
   /* Motor records start after the backlight byte. */
   STEPPER_OFFSET = BACKLIGHT_OFFSET + 1u,
-  STEPPER_CURRENT_FIELD = 0u, /* Current in 1/32 units. */
+  STEPPER_CURRENT_FIELD = 0u, /* Current in 1/32 units and the drive polarity flag. */
+  STEPPER_DRIVE_REVERSED_BIT = 1u << 7u, /* High bit flips the electrical DIR levels. */
+  STEPPER_CURRENT_MASK = STEPPER_DRIVE_REVERSED_BIT - 1u, /* Low bits store 0–32 current units. */
   STEPPER_JOG_FIELD = 1u,     /* Low byte of jog length in groups of 100 STEP pulses. */
   STEPPER_RECORD_BYTES = 2u,  /* Byte stride between motor records. */
   /* Hold timeout in whole seconds per feeder. */
@@ -166,7 +170,7 @@ static uint8_t checksum(const uint8_t *record, uint8_t length) {
   return crc;
 }
 
-/* Require the three identifying bytes and the current settings version.
+/* Require the three identifying bytes and a supported settings version.
  */
 static bool has_signature(const uint8_t *record) {
   /* Check each identifying byte before interpreting the version.
@@ -176,7 +180,10 @@ static bool has_signature(const uint8_t *record) {
       return false;
     }
   }
-  return record[VERSION_OFFSET] == SETTINGS_VERSION;
+  /* The legacy record has the same size and CRC position, so it can be
+   * loaded directly and upgraded when settings are next saved. */
+  return record[VERSION_OFFSET] == SETTINGS_VERSION ||
+         record[VERSION_OFFSET] == SETTINGS_LEGACY_DIRECTION_VERSION;
 }
 
 /* Allow an all-zero placeholder to be written for the first time. A nonzero
@@ -212,7 +219,7 @@ static void encode_sensor_point(uint8_t *field, int16_t counts) {
 
 bool feeder_settings_import(feeder_controller_t *controller,
                             const uint8_t record[FEEDER_SETTINGS_IMAGE_BYTES]) {
-  /* Accept only the current record and validate its global preferences
+  /* Accept supported records and validate their global preferences
    * before copying any fields into the controller. */
   uint8_t const backlight = record[BACKLIGHT_OFFSET];
   uint8_t const brightness = record[BRIGHTNESS_OFFSET];
@@ -228,13 +235,18 @@ bool feeder_settings_import(feeder_controller_t *controller,
    */
   feeder_stepper_settings_t motors[FEEDER_CHANNEL_COUNT];
   feeder_sensor_settings_t sensors[FEEDER_CHANNEL_COUNT];
+  bool const has_drive_direction = record[VERSION_OFFSET] == SETTINGS_VERSION;
   /* Validate all on-card values before changing any runtime settings.
    */
   for (uint8_t i = 0; i < FEEDER_CHANNEL_COUNT; ++i) {
     const uint8_t *fields = record + FILAMENT_OFFSET + FILAMENT_RECORD_BYTES * i;
     const uint8_t *motor = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
     /* Decode the full motor record. Zero current keeps the driver disabled. */
-    motors[i].current = motor[STEPPER_CURRENT_FIELD];
+    /* Legacy current bytes are validated in full. For current records,
+     * split out the high bit before validating the current limit. */
+    uint8_t const drive = motor[STEPPER_CURRENT_FIELD];
+    motors[i].current = has_drive_direction ? drive & STEPPER_CURRENT_MASK : drive;
+    motors[i].drive_reversed = has_drive_direction && (drive & STEPPER_DRIVE_REVERSED_BIT) != 0u;
     motors[i].jog = motor[STEPPER_JOG_FIELD] | ((uint16_t)record[JOG_HIGH_OFFSET + i] << JOG_BYTE_BITS);
     motors[i].feed_rate = record[FEED_RATE_OFFSET + i];
     motors[i].idle_seconds = record[IDLE_TIMEOUT_OFFSET + i];
@@ -301,7 +313,10 @@ void feeder_settings_export(const feeder_controller_t *controller,
      */
     const feeder_stepper_settings_t *motor = &controller->stepper[i];
     uint8_t *motor_fields = record + STEPPER_OFFSET + STEPPER_RECORD_BYTES * i;
-    motor_fields[STEPPER_CURRENT_FIELD] = motor->current;
+    /* Pack drive polarity with current to preserve the USB image size and
+     * keep Hall polarity in its independent calibration field. */
+    motor_fields[STEPPER_CURRENT_FIELD] = motor->current |
+        (motor->drive_reversed ? STEPPER_DRIVE_REVERSED_BIT : 0u);
     motor_fields[STEPPER_JOG_FIELD] = (uint8_t)motor->jog;
     record[JOG_HIGH_OFFSET + i] = motor->jog >> JOG_BYTE_BITS;
     record[FEED_RATE_OFFSET + i] = motor->feed_rate;

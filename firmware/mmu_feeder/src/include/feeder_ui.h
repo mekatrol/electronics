@@ -18,7 +18,7 @@ typedef enum {
   FEEDER_UI_MATERIAL,
   FEEDER_UI_COLOR,
   FEEDER_UI_SENSOR, /* Unpowered live ADC view and calibration entry. */
-  FEEDER_UI_CALIBRATION, /* Select one saved ADC point or toggle feedback direction. */
+  FEEDER_UI_CALIBRATION, /* Select an ADC point at a physical shuttle position. */
   FEEDER_UI_CAPTURE, /* Wait for the operator to position the shuttle and press. */
   FEEDER_UI_TEST_PID, /* Powered closed-loop test with live feedback diagnostics. */
   FEEDER_UI_SETUP,

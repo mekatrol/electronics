@@ -75,6 +75,7 @@ typedef struct {
   uint16_t jog;     /* Committed jog length, in groups of 100 STEP pulses. */
   uint8_t idle_seconds; /* Rest time before automatic release, in whole seconds. */
   uint8_t feed_rate; /* Jog target and feedback ceiling in units of FEEDER_FEED_RATE_UNIT_PPS. */
+  bool drive_reversed; /* True to swap the electrical DIR levels for feed and retract on this socket. */
 } feeder_stepper_settings_t;
 
 /* Signed 12-bit ADS1015 counts and the original bench fixture defaults. */
@@ -87,11 +88,24 @@ enum {
 };
 
 typedef struct {
-  int16_t low; /* Lowest ADC count used as the lower travel guard. */
+  int16_t low; /* ADC count at the retract travel limit in a new calibration. */
   int16_t midpoint; /* ADC count requested at the desired shuttle deflection. */
-  int16_t high; /* Highest ADC count used as the upper travel guard. */
-  bool reversed; /* True when counts fall toward the feed end of shuttle travel. */
+  int16_t high; /* ADC count at the feed travel limit in a new calibration. */
+  bool reversed; /* Saved polarity bit, also used by older records with numerically sorted points. */
 } feeder_sensor_settings_t;
+
+/* Interpret older flipped records in physical travel order. New captures
+ * already store the retract end first, including when ADC counts descend. */
+static inline feeder_sensor_settings_t feeder_sensor_travel_points(feeder_sensor_settings_t sensor) {
+  /* Older firmware saved flipped endpoints in ascending ADC order. Swap
+   * that representation in a copy so existing records keep their polarity. */
+  if (sensor.reversed && sensor.low < sensor.high) {
+    int16_t const retract = sensor.high;
+    sensor.high = sensor.low;
+    sensor.low = retract;
+  }
+  return sensor;
+}
 
 
 /* Keep each channel's operation and filament metadata alongside the shared
@@ -108,7 +122,7 @@ typedef struct {
   feeder_filament_t filament[FEEDER_CHANNEL_COUNT];
   /* Saved motor preferences, indexed by the same feeder as filament. */
   feeder_stepper_settings_t stepper[FEEDER_CHANNEL_COUNT];
-  /* Saved Hall calibration indexed by feeder, in numeric ADC order. */
+  /* Saved Hall calibration indexed by feeder, with raw points and saved polarity. */
   feeder_sensor_settings_t sensor[FEEDER_CHANNEL_COUNT];
   /* Committed panel backlight color used when no edit preview is active. */
   feeder_backlight_t backlight;

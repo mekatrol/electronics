@@ -78,7 +78,13 @@ the numeric values in [feeder_filament.h](src/include/feeder_filament.h)
 and [feeder_state.h](src/include/feeder_state.h). Use 0 or 1 for
 `sensor_reversed`. Current uses 1/32 of the configured driver reference,
 jog length uses 100-pulse increments, and feed rate uses 100 pulses/s
-increments. Hall point values are signed ADC counts.
+increments. The per-feeder `drive_reversed` field is 0 for electrical DIR
+high on feed and 1 for DIR low on feed. Older JSON files that omit the field
+use 0. Hall point values are signed ADC counts. For new calibrations,
+`sensor_low` is the retract travel limit and `sensor_high` is the feed travel
+limit. Either ADC slope is valid. Set `sensor_reversed` to 1 for descending
+readings when preparing a JSON file. Legacy ascending records with the flag
+set retain their flipped direction.
 
 Return the LCD to Home and stop all feeders before writing. Writes require
 the full configuration and apply every validated field together. The
@@ -133,9 +139,9 @@ if the magnet passes the sensor.
 
 | Fresh Hall reading | Servo correction toward 800 | Y DIR | Example request at the 2,000 pulses/s cap |
 | --- | --- | --- | --- |
-| Below 780, toward the default Low ADC of 578 | Feed | High | +1,815 pulses/s at 578 |
+| Below 780, toward the default Retract ADC of 578 | Feed | High | +1,815 pulses/s at 578 |
 | 780 through 813, inclusive | Release the driver | STEP idle | 0 |
-| Above 813, toward the default Max ADC of 950 | Retract | Low | −1,815 pulses/s at 950 |
+| Above 813, toward the default Feed ADC of 950 | Retract | Low | −1,815 pulses/s at 950 |
 
 Test PID scales each reading by its distance from Mid ADC as a fraction of
 the calibrated travel on that side. Low and Max are each 215 normalized
@@ -311,8 +317,11 @@ hexadecimal pairs. Offsets advance through one snapshot, starting at
 `00`. The last record starts at `50` and carries three bytes. A write
 carries the same 83-byte image as one field of 166 hexadecimal digits.
 The image is the structured portion of `FEEDER.CFG`, from the `MMU`
-signature and format byte `0d` through its final CRC-8 byte, with no
-sector padding. The byte layout and validation rules are defined in
+signature and format byte `0e` through its final CRC-8 byte, with no
+sector padding. Version `0e` stores drive polarity in the high bit of each
+motor current byte. The firmware still loads version `0d` settings using
+the original drive polarity and saves them in the current format on the
+next edit. The byte layout and validation rules are defined in
 [feeder_settings.c](src/storage/feeder_settings.c). A USB stream reset
 discards partial writes and unsent snapshot chunks.
 
@@ -458,18 +467,18 @@ for `0x48` and to VDD for `0x49`. With the second ADC absent, Feeder 5 shows
 `ADC unavailable`. The ADC driver retries about once a second while the other feeders
 continue updating. TODO: verify on hardware.
 Open **Sensor → Calibrate**. The title bar shows the current raw ADC reading
-while you choose **Low ADC**, **Mid ADC**, or **Max ADC**.
-Move the shuttle by hand until the live ADC value settles at the desired
-position, then press again to save that point. A turn cancels capture.
-A missing or stale conversion leaves the editor waiting for a valid reading.
-Set points in any order. Use the lowest and highest *ADC readings* at the
-intended travel limits and set **Mid ADC** at the desired deflection. Test PID
-keeps the driver released until Low ADC < Mid ADC < Max ADC.
+while you choose **Retract ADC**, **Mid ADC**, or **Feed ADC**.
+Move the shuttle by hand to the end of travel in the named motor direction,
+or to the desired deflection for **Mid ADC**, then press again to save the
+settled reading. A turn cancels capture. A missing or stale conversion leaves
+the editor waiting for a valid reading.
 
-Select **Direction** to toggle between **Normal** (counts rise toward feed)
-and **Flipped** (counts fall toward feed). This reverses the feedback
-correction and swaps which physical direction is blocked at each ADC limit.
-Each feeder's points and direction are saved to the existing `FEEDER.CFG`.
+Set points in any order. The endpoint readings determine the feedback
+direction and travel range. Test PID keeps the driver released until the
+midpoint lies strictly between the two endpoints. For example, a retract
+reading of 1242, midpoint of 821, and feed reading of 464 are valid with
+swapped magnetic poles. Each feeder's points and derived direction are
+saved to `FEEDER.CFG`.
 
 See the [ADS1015 datasheet](https://www.ti.com/lit/ds/symlink/ads1015.pdf).
 
@@ -510,9 +519,21 @@ Install:
   `arm-none-eabi-objcopy`, and `arm-none-eabi-size`.
 - Python 3, used to insert the LPC1769 vector-table checksum.
 
-Ensure those programs are on `PATH`. Use a terminal where GNU Make is named
-`make`; on Windows this can be MSYS2, Chocolatey, Scoop, xPack, or another GNU
-Make distribution.
+Ensure those programs are on `PATH`. The VS Code tasks resolve `make` through
+the task shell. For native Windows, use a GNU Make installation that provides
+`make.exe`, then fully quit and reopen VS Code if you changed `PATH`. In a
+VS Code PowerShell terminal, use `Get-Command make, arm-none-eabi-gcc, python`
+to check that the native build tools are visible. Check `Get-Command openocd`
+before using **Flash**. Run `make toolchain-check` to verify the ARM build
+tools before starting the combined task.
+
+For a portable Windows setup, the VS Code tasks also search
+`.vscode/.toolchain/make/bin`, `.vscode/.toolchain/arm/bin`, and
+`.vscode/.toolchain/openocd/bin` before the inherited `PATH`. Extract each
+distribution so its `bin` directory is at the corresponding path. These
+directories are local to the checkout and ignored by Git. To use the same
+tools in a regular PowerShell terminal, prepend those directories to the
+terminal's `PATH`.
 
 ### Windows PowerShell With WSL
 
@@ -559,8 +580,9 @@ make compile-db
 The target writes `compile_commands.json` at the repository root, where
 clangd discovers it automatically. It uses the Makefile's compiler, source
 list and flags for firmware C files and the host test. Generating the database
-requires Python 3 and does not build the firmware. If native Windows exposes
-Python 3 as `python`, use `make compile-db PYTHON=python`.
+requires Python 3 and does not build the firmware. The Makefile defaults to
+`python` on native Windows and `python3` on Linux and WSL. Pass `PYTHON` on the
+Make command line if your installation uses a different executable name.
 
 The database is ignored by Git because it contains local paths. The default
 build refreshes it with the current source locations and compiler flags. Pass
@@ -653,6 +675,13 @@ socket. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
   to adjust the rate live and press it to stop and release the driver.
   The final adjusted rate is saved to SD after the jog finishes or is stopped.
   After an idle release, select **Enable** before jogging again.
+- **Feed DIR: High / Low** selects which electrical DIR level feeds
+  filament on this feeder. Use the two electrical jogs to identify which
+  direction feeds toward the MMU, then stop and disable the driver. Scroll
+  past **Feed rate (pps)** and press the encoder to toggle and save the
+  setting. If the motor is holding, the first press releases it. The
+  setting applies to feedback and stall diagnostics. Hall calibration
+  remains independent.
 - **Feed rate (pps)** sets the selected feeder’s jog target and feedback ceiling from
   **100 to 20,000 STEP pulses/s** in increments of 100. New settings
   start at **200 STEP pulses/s**. Jogs targeting more than 2,000 pulses/s
@@ -668,8 +697,9 @@ socket. [SKR driver configuration](https://global.bttwiki.com/SKR%20V1.4.html)
 - **Stall Detect Feed** and **Stall Detect Retract** are available on
   **Feeder 1–5**. The screen title identifies the direction. Each test applies
   the saved **Max current** and ramps to the shared default of 800 STEP
-  pulses/s after driver setup. Feed uses electrical DIR high and retract
-  uses DIR low. Stop or exit the test before selecting the other direction.
+  pulses/s after driver setup. Feed uses the level selected in **Feed DIR**
+  and retract uses the opposite level. Stop or exit the test before
+  selecting the other direction.
   Turn the encoder during the test to adjust the displayed speed in
   100-pulse/s increments from 100 to 1,600 STEP pulses/s. Press the encoder
   once to stop, disable the motor and return to **Stepper**. A zero
@@ -727,6 +757,15 @@ ST-Link 3.3V  -> SKR 3.3V reference only
 Verify the exact header labels and orientation on the board before applying
 power. Do not connect the ST-Link 5 V pin. Power the SKR normally and keep
 motor power disconnected.
+
+#### Native Windows USB Driver
+
+If OpenOCD reports `Error: open failed` before it identifies the target,
+check the ST-Link in Device Manager. Windows can list the probe even when its
+debug interface has no driver. For an STM32 STLink with **Code 28**, install
+the signed [STSW-LINK009 USB driver](https://www.st.com/en/development-tools/stsw-link009.html)
+with administrator privileges, then unplug and reconnect the probe. Once
+Device Manager shows the probe working, run the VS Code **Flash** task.
 
 #### First-Time WSL USB Setup
 

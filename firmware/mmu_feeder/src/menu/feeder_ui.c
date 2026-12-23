@@ -27,10 +27,9 @@ enum {
   SENSOR_BACK, /* Return to the channel menu. */
   SENSOR_CALIBRATE, /* Open the independent position settings. */
   CALIBRATION_BACK = 0u, /* Return to the sensor view. */
-  CALIBRATION_LOW, /* Capture the numerical low endpoint. */
+  CALIBRATION_LOW, /* Capture the retract travel limit. */
   CALIBRATION_MID, /* Capture the deflection setpoint. */
-  CALIBRATION_HIGH, /* Capture the numerical high endpoint. */
-  CALIBRATION_DIRECTION, /* Toggle feedback direction immediately. */
+  CALIBRATION_HIGH, /* Capture the feed travel limit. */
 };
 
 /* Setup options are ordered for navigation and index the setup labels. */
@@ -53,7 +52,8 @@ enum {
   STEPPER_JOG_HIGH,
   STEPPER_IDLE_TIMEOUT, /* Whole seconds before automatic driver release. */
   STEPPER_FEED_RATE, /* Starting rate for finite jogs. */
-  STEPPER_STALL_RETRACT, /* Run Stall Detect in the original retract direction. */
+  STEPPER_DRIVE_DIRECTION, /* Select which electrical DIR level feeds filament. */
+  STEPPER_STALL_RETRACT, /* Run Stall Detect toward the spool. */
   STEPPER_STALL_FEED, /* Run Stall Detect toward the filament outlet. */
   STEPPER_DECIMAL_BASE = 10u, /* Display motor values in decimal. */
   STEPPER_DECIMAL_FIRST_PLACE = 10000u, /* Largest place in 30,000 pulses. */
@@ -111,12 +111,12 @@ static const char *const options[] = {
 };
 /* Point labels identify the setting both in the list and during capture. */
 static const char *const calibration_points[] = {
-    [CALIBRATION_LOW] = "Low ADC",
+    [CALIBRATION_LOW] = "Retract ADC",
     [CALIBRATION_MID] = "Mid ADC",
-    [CALIBRATION_HIGH] = "Max ADC",
+    [CALIBRATION_HIGH] = "Feed ADC",
 };
 static const char calibrate_label[] = "Calibrate";
-/* Keep the live readout in the title so all five calibration choices fit. */
+/* Keep the live readout in the title with the capture choices below it. */
 static const char calibrate_adc_title[] = "Calibrate ADC";
 static const char calibrate_adc_missing[] = "Calibrate ADC --";
 static const char adc_label[] = "ADC";
@@ -124,8 +124,6 @@ static const char adc_unavailable[] = "ADC unavailable";
 static const char capture_position[] = "Position shuttle";
 static const char capture_save[] = "Press to capture";
 static const char capture_cancel[] = "Turn to cancel";
-static const char direction_normal[] = "Direction: Normal";
-static const char direction_reversed[] = "Direction: Flipped";
 
 static const char *const setup_options[] = {
     [SETUP_BACK] = back_label,
@@ -155,6 +153,9 @@ static const char stall_speed_units[] = " steps/s";
 static const char stall_adjust_hint[] = "Turn to change speed";
 static const char stall_stop_hint[] = "Press to stop/exit";
 static const char stall_exit_hint[] = "Press to exit";
+/* Show the actual electrical feed level so either jog can verify the choice. */
+static const char motor_drive_normal[] = "Feed DIR: High";
+static const char motor_drive_reversed[] = "Feed DIR: Low";
 static const char motor_jog_low[] = "Jog DIR low";
 static const char motor_jog_high[] = "Jog DIR high";
 static const char motor_current[] = "Max current ";
@@ -237,7 +238,7 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
       break;
     case FEEDER_UI_CALIBRATION:
       /* Each point is accessible directly from the same list. */
-      ui->value = move(ui->value, CALIBRATION_BACK, CALIBRATION_DIRECTION, forward);
+      ui->value = move(ui->value, CALIBRATION_BACK, CALIBRATION_HIGH, forward);
       break;
     case FEEDER_UI_CAPTURE:
       /* A detent cancels capture, even if the ADC stops returning data. */
@@ -265,7 +266,7 @@ void feeder_ui_move(feeder_ui_t *ui, bool forward) {
       } else if (!ui->stepper_editing) {
         /* Show the powered stall controls on every UART-mapped socket. */
         uint8_t const last = ui->stepper_supported ? STEPPER_STALL_FEED
-                                                   : STEPPER_FEED_RATE;
+                                                   : STEPPER_DRIVE_DIRECTION;
         ui->value = move(ui->value, STEPPER_BACK, last, forward);
       } else if (ui->value == STEPPER_JOG_COUNT) {
         /* On the coarse range, snap to the next thousand in the direction
@@ -451,6 +452,14 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
             }
           }
           break;
+        case STEPPER_DRIVE_DIRECTION:
+          /* Require the bench driver to be released before changing which
+           * direction a later command will use. This click never starts motion. */
+          if (ui->stepper_enabled || ui->stepper_running || ui->stepper_configuring) {
+            return FEEDER_UI_STEPPER_DISABLE;
+          }
+          motor->drive_reversed = !motor->drive_reversed;
+          return FEEDER_UI_SAVE;
         case STEPPER_STALL_RETRACT:
         case STEPPER_STALL_FEED:
           /* Enter the powered test as an explicit enable request on the
@@ -526,14 +535,10 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
       ui->value = CALIBRATION_BACK;
       return FEEDER_UI_NO_CHANGE;
     case FEEDER_UI_CALIBRATION:
-      /* The direction bit needs no sample. Point edits wait for a second press. */
+      /* Back leaves the saved points intact. Captures wait for a second press. */
       if (ui->value == CALIBRATION_BACK) {
         ui->screen = FEEDER_UI_SENSOR;
         ui->value = SENSOR_CALIBRATE;
-      } else if (ui->value == CALIBRATION_DIRECTION) {
-        feeder_sensor_settings_t *sensor = &ui->controller->sensor[ui->channel];
-        sensor->reversed = !sensor->reversed;
-        return FEEDER_UI_SAVE;
       } else {
         ui->screen = FEEDER_UI_CAPTURE;
       }
@@ -545,13 +550,20 @@ feeder_ui_action_t feeder_ui_press(feeder_ui_t *ui) {
         return FEEDER_UI_NO_CHANGE;
       }
       feeder_sensor_settings_t *sensor = &ui->controller->sensor[ui->channel];
-      int16_t *point = ui->value == CALIBRATION_LOW ? &sensor->low
-                       : ui->value == CALIBRATION_MID ? &sensor->midpoint : &sensor->high;
+      /* Resolve legacy polarity before editing so an untouched endpoint
+       * retains its physical meaning. Commit only a changed point. */
+      feeder_sensor_settings_t points = feeder_sensor_travel_points(*sensor);
+      int16_t *point = ui->value == CALIBRATION_LOW ? &points.low
+                       : ui->value == CALIBRATION_MID ? &points.midpoint : &points.high;
       ui->screen = FEEDER_UI_CALIBRATION;
       if (*point == ui->sensor_counts) {
         return FEEDER_UI_NO_CHANGE;
       }
+      /* Save the captured travel order and mirror its ADC slope in the
+       * existing direction field for SD and USB configuration readers. */
       *point = ui->sensor_counts;
+      points.reversed = points.low > points.high;
+      *sensor = points;
       return FEEDER_UI_SAVE;
     }
     case FEEDER_UI_MATERIAL:
@@ -756,7 +768,7 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
       return false;
     }
   } else if (ui->screen == FEEDER_UI_CALIBRATION) {
-    /* All five entries fit below the title, including the polarity toggle. */
+    /* All capture entries fit beneath the live ADC title. */
     if (page == UI_TITLE_PAGE) {
       /* Use a placeholder when the selected feeder has no fresh sample. */
       if (ui->sensor_valid) {
@@ -766,17 +778,20 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
       label = calibrate_adc_missing;
     } else {
       uint8_t const entry = page - UI_FIRST_CONTENT_PAGE;
-      const feeder_sensor_settings_t *sensor = &ui->controller->sensor[ui->channel];
       selected = entry == ui->value;
       if (entry == CALIBRATION_BACK) {
         label = back_label;
-      } else if (entry == CALIBRATION_DIRECTION) {
-        label = sensor->reversed ? direction_reversed : direction_normal;
-      } else {
-        int16_t const counts = entry == CALIBRATION_LOW ? sensor->low
-                               : entry == CALIBRATION_MID ? sensor->midpoint : sensor->high;
+      } else if (entry <= CALIBRATION_HIGH) {
+        /* Show physical endpoint labels even for older flipped records. */
+        feeder_sensor_settings_t const points =
+            feeder_sensor_travel_points(ui->controller->sensor[ui->channel]);
+        int16_t const counts = entry == CALIBRATION_LOW ? points.low
+                               : entry == CALIBRATION_MID ? points.midpoint : points.high;
         calibration_count_line(line, calibration_points[entry], counts);
         return selected;
+      } else {
+        /* The remaining display row has no calibration item. */
+        return false;
       }
     }
   } else if (ui->screen == FEEDER_UI_SETUP) {
@@ -943,6 +958,11 @@ bool feeder_ui_line(const feeder_ui_t *ui, uint8_t page,
                             ? ui->stepper_preview : ui->controller->stepper[ui->channel].feed_rate;
         numeric_value *= FEEDER_FEED_RATE_UNIT_PPS;
         break;
+      case STEPPER_DRIVE_DIRECTION + UI_FIRST_CONTENT_PAGE:
+        /* Display the current mapping without touching the driver output. */
+        label = ui->controller->stepper[ui->channel].drive_reversed
+                    ? motor_drive_reversed : motor_drive_normal;
+        break;
       case STEPPER_STALL_RETRACT + UI_FIRST_CONTENT_PAGE:
         label = stall_titles[FEEDER_STALL_RETRACT];
         break;
@@ -1093,7 +1113,7 @@ display_menu_arrow_t feeder_ui_arrow(const feeder_ui_t *ui, uint8_t page) {
       }
       return row == SENSOR_BACK ? DISPLAY_ARROW_BACK : DISPLAY_ARROW_NONE;
     case FEEDER_UI_CALIBRATION:
-      /* Only point rows open the capture screen. Direction is inline. */
+      /* Point rows open capture. The blank display row has no action. */
       if (row == CALIBRATION_BACK) {
         return DISPLAY_ARROW_BACK;
       }

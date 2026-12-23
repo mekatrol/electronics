@@ -256,10 +256,10 @@ static void test_home(void) {
 }
 
 /* FAT32 superfloppy with FEEDER.CFG in the first root directory sector. */
-/* A current settings record with distinctive spool metadata for feeder five
- * exercises startup restore before testing edits and reset. */
+/* A version 13 settings record with distinctive spool metadata exercises
+ * startup restore and retains default drive polarity before migration. */
 static uint8_t settings_sector[512] = {
-    'M', 'M', 'U', 13, /* Current signature and layout version. */
+    'M', 'M', 'U', 13, /* Signature and legacy current-only layout version. */
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 5, /* Five spool records. Feeder five is loaded PETG in orange. */
     0, /* White backlight. */
     16, 1, 16, 1, 16, 1, 16, 1, 16, 1, /* Default current and low jog bytes. */
@@ -523,6 +523,7 @@ static void test_panel(void) {
   assert(controller.brightness == FEEDER_BRIGHTNESS_DEFAULT);
   /* The current record supplies motor fields alongside the spool data. */
   assert(controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
+  assert(!controller.stepper[4].drive_reversed);
   assert(controller.stepper[4].jog == FEEDER_JOG_MIN);
 
   /* Turning above Feeder 1 keeps it selected. Walk down to Feeder 5
@@ -581,12 +582,12 @@ static void test_panel(void) {
   assert(strcmp(line, "Sensor") == 0);
 
   /* Start at Back, open Calibrate, and capture Mid first. It can be
-   * saved before moving Low or Max, and only affects the selected feeder. */
+   * saved before moving either endpoint, and only affects the selected feeder. */
   enum {
     MID_ROW = 3u, /* Calibration midpoint display row, including the title. */
-    NEW_LOW_COUNTS = -211, /* Exercise signed ADC capture and card encoding. */
+    NEW_LOW_COUNTS = 1040, /* Retract limit above Mid with the poles swapped. */
     NEW_MID_COUNTS = 701, /* Distinct setpoint within the remembered endpoints. */
-    NEW_HIGH_COUNTS = 1040, /* Distinct upper endpoint. */
+    NEW_HIGH_COUNTS = -211, /* Feed limit below Mid, exercising signed capture. */
   };
   assert(controller.sensor[4].midpoint == FEEDER_SENSOR_DEFAULT_MID);
   feeder_ui_move(&ui, true);
@@ -596,10 +597,10 @@ static void test_panel(void) {
   assert(!feeder_ui_line(&ui, 0u, line));
   assert(strcmp(line, "Calibrate ADC --") == 0);
   ui.sensor_valid = true;
-  ui.sensor_counts = NEW_LOW_COUNTS;
+  ui.sensor_counts = NEW_HIGH_COUNTS;
   assert(!feeder_ui_line(&ui, 0u, line));
   assert(strcmp(line, "Calibrate ADC -211") == 0);
-  ui.sensor_counts = NEW_HIGH_COUNTS;
+  ui.sensor_counts = NEW_LOW_COUNTS;
   assert(!feeder_ui_line(&ui, 0u, line));
   assert(strcmp(line, "Calibrate ADC 1040") == 0);
   ui.sensor_valid = false;
@@ -618,7 +619,8 @@ static void test_panel(void) {
   assert(controller.sensor[4].high == FEEDER_SENSOR_DEFAULT_HIGH);
   assert(controller.sensor[0].midpoint == FEEDER_SENSOR_DEFAULT_MID);
 
-  /* Set both endpoints individually and toggle direction without ADC data. */
+  /* Capture both physical endpoints. The descending readings must set
+   * flipped polarity without a separate direction selection. */
   feeder_ui_move(&ui, false);
   assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE && ui.screen == FEEDER_UI_CAPTURE);
   ui.sensor_counts = NEW_LOW_COUNTS;
@@ -627,9 +629,6 @@ static void test_panel(void) {
   feeder_ui_move(&ui, true);
   assert(feeder_ui_press(&ui) == FEEDER_UI_NO_CHANGE && ui.screen == FEEDER_UI_CAPTURE);
   ui.sensor_counts = NEW_HIGH_COUNTS;
-  assert(feeder_ui_press(&ui) == FEEDER_UI_SAVE);
-  feeder_ui_move(&ui, true);
-  ui.sensor_valid = false;
   assert(feeder_ui_press(&ui) == FEEDER_UI_SAVE);
   assert(controller.sensor[4].reversed && !controller.sensor[0].reversed);
   assert(controller.sensor[4].low == NEW_LOW_COUNTS && controller.sensor[4].high == NEW_HIGH_COUNTS);
@@ -695,7 +694,8 @@ static void test_panel(void) {
     TEST_MOTOR_FIVE_JOG_HIGH = 41u,   /* Upper byte of the extended jog count. */
     TEST_MOTOR_FIVE_RATE = 46u,       /* Feed rate in units of 100 pulses/s. */
     TEST_JOG_BYTE_BITS = 8u,          /* Bits per on-card jog count byte. */
-    TEST_SETTINGS_VERSION = 13u,     /* Current shared-rate settings record. */
+    TEST_SETTINGS_VERSION = 14u,     /* Current record with a drive flag. */
+    TEST_LEGACY_DRIVE_VERSION = 13u,  /* Compatible current-only motor record. */
     TEST_PREVIOUS_VERSION = 12u,     /* Rejected record with a jog-only rate field. */
     TEST_SETTINGS_CRC = 82u,         /* Checksum immediately after the Hall records. */
     TEST_SENSOR_FIVE_LOW = 75u,        /* First byte of feeder five's biased low ADC count. */
@@ -709,7 +709,7 @@ static void test_panel(void) {
   assert(writes == 0u);
   assert(settings_sector[TEST_VERSION_OFFSET] == TEST_PREVIOUS_VERSION);
   assert(strcmp(status_message_text(now_ms), "Check FEEDER.CFG") == 0);
-  settings_sector[TEST_VERSION_OFFSET] = TEST_SETTINGS_VERSION;
+  settings_sector[TEST_VERSION_OFFSET] = TEST_LEGACY_DRIVE_VERSION;
   feeder_settings_changed(&controller, now_ms);
   feeder_settings_service(&controller, now_ms);
   assert(writes == 1u);
@@ -867,6 +867,7 @@ static void test_panel(void) {
   assert(controller.status_seconds == STATUS_MESSAGE_DEFAULT_SECONDS);
   assert(settings_sector[TEST_STATUS_DURATION_OFFSET] == STATUS_MESSAGE_DEFAULT_SECONDS);
   assert(controller.stepper[4].current == FEEDER_CURRENT_DEFAULT);
+  assert(!controller.stepper[4].drive_reversed);
   assert(controller.stepper[4].jog == FEEDER_JOG_MIN);
   assert(controller.stepper[4].idle_seconds == FEEDER_IDLE_DEFAULT_SECONDS);
   assert(settings_sector[TEST_IDLE_TIMEOUT_OFFSET + 4u] == FEEDER_IDLE_DEFAULT_SECONDS);
@@ -943,6 +944,7 @@ static void test_settings_image(void) {
   feeder_settings_defaults(&source);
   source.brightness = FEEDER_BRIGHTNESS_MAX;
   source.stepper[LAST_CHANNEL].jog = FEEDER_JOG_MAX;
+  source.stepper[LAST_CHANNEL].drive_reversed = true;
   source.sensor[LAST_CHANNEL].low = FEEDER_ADC_MIN_COUNTS;
   source.sensor[LAST_CHANNEL].reversed = true;
   feeder_settings_export(&source, image);
@@ -951,6 +953,8 @@ static void test_settings_image(void) {
   assert(destination.channels[LAST_CHANNEL] == FEEDER_FEED);
   assert(destination.brightness == FEEDER_BRIGHTNESS_MAX);
   assert(destination.stepper[LAST_CHANNEL].jog == FEEDER_JOG_MAX);
+  assert(destination.stepper[LAST_CHANNEL].drive_reversed);
+  assert(!destination.stepper[0].drive_reversed);
   assert(destination.sensor[LAST_CHANNEL].low == FEEDER_ADC_MIN_COUNTS);
   assert(destination.sensor[LAST_CHANNEL].reversed);
 
@@ -960,6 +964,8 @@ static void test_settings_image(void) {
   assert(!feeder_settings_import(&destination, image));
   assert(destination.brightness == FEEDER_BRIGHTNESS_MIN);
   assert(destination.stepper[LAST_CHANNEL].jog == FEEDER_JOG_MAX);
+  assert(destination.stepper[LAST_CHANNEL].drive_reversed);
+  assert(!destination.stepper[0].drive_reversed);
 }
 
 int main(void) {
@@ -1302,6 +1308,23 @@ int main(void) {
   assert(menu_controller.stepper[4].feed_rate == FEEDER_FEED_RATE_DEFAULT + 1u);
   assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
   assert(menu_controller.stepper[4].feed_rate == FEEDER_FEED_RATE_DEFAULT);
+  /* Drive mapping is visible even without powered diagnostics. Release an
+   * enabled driver first, then confirm the setting belongs to this feeder. */
+  static const char normal_dir_label[] = "Feed DIR: High";
+  static const char reversed_dir_label[] = "Feed DIR: Low";
+  feeder_ui_move(&panel_ui, true);
+  assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
+  assert(strcmp(setup_line, normal_dir_label) == 0);
+  panel_ui.stepper_enabled = true;
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_STEPPER_DISABLE);
+  assert(!menu_controller.stepper[4].drive_reversed);
+  panel_ui.stepper_enabled = false;
+  assert(feeder_ui_press(&panel_ui) == FEEDER_UI_SAVE);
+  assert(menu_controller.stepper[4].drive_reversed);
+  assert(!menu_controller.stepper[0].drive_reversed);
+  assert(feeder_ui_line(&panel_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
+  assert(strcmp(setup_line, reversed_dir_label) == 0);
+  feeder_ui_move(&panel_ui, false);
   /* Seven backward detents return from Feed rate to Back. */
   for (unsigned detent = 0u; detent < 7u; ++detent) {
     feeder_ui_move(&panel_ui, false);
@@ -1317,8 +1340,10 @@ int main(void) {
       .screen = FEEDER_UI_STEPPER,
       .stepper_supported = true,
   };
-  /* Step to the retract diagnostic, which opens without writing settings. */
-  for (unsigned detent = 0u; detent < 8u; ++detent) {
+  /* Step past the new drive polarity row to the retract diagnostic,
+   * which opens without writing settings. */
+  enum { STALL_RETRACT_DETENTS = 9u }; /* Distance from Back to Stall Detect Retract. */
+  for (unsigned detent = 0u; detent < STALL_RETRACT_DETENTS; ++detent) {
     feeder_ui_move(&stall_ui, true);
   }
   assert(feeder_ui_line(&stall_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));
@@ -1385,8 +1410,8 @@ int main(void) {
         .channel = channel,
         .stepper_supported = true,
     };
-    /* Stall Detect is eight rows below Back on a supported socket. */
-    for (unsigned detent = 0u; detent < 8u; ++detent) {
+    /* Each socket places the retract diagnostic after the drive setting. */
+    for (unsigned detent = 0u; detent < STALL_RETRACT_DETENTS; ++detent) {
       feeder_ui_move(&socket_ui, true);
     }
     assert(feeder_ui_line(&socket_ui, DISPLAY_MENU_ROW_COUNT - 1u, setup_line));

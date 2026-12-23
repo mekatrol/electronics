@@ -1,18 +1,32 @@
 {
     // Task configuration schema used by VS Code.
     "version": "2.0.0",
+    // Run Make through the task shell so it resolves make on PATH on both
+    // Windows and Linux. A process task can try a workspace-relative path
+    // when its executable is absent from the Windows PATH.
+    // Start every Make recipe from the directory containing the Makefile.
+    "options": {
+        "cwd": "${workspaceFolder}"
+    },
+    "windows": {
+        "options": {
+            "cwd": "${workspaceFolder}",
+            "env": {
+                // Prefer optional portable tools in this checkout, then the
+                // inherited PATH for installations shared across projects.
+                "PATH": "${workspaceFolder}\\.vscode\\.toolchain\\make\\bin;${workspaceFolder}\\.vscode\\.toolchain\\arm\\bin;${workspaceFolder}\\.vscode\\.toolchain\\openocd\\bin;${env:PATH}"
+            }
+        }
+    },
     "tasks": [
         {
             // The default build runs Make from the project root. The GCC matcher links compiler diagnostics to their source lines.
             "label": "Build",
-            "type": "process",
+            "type": "shell",
             "command": "make",
             "args": [
                 "all"
             ],
-            "options": {
-                "cwd": "${workspaceFolder}"
-            },
             "problemMatcher": [
                 "$gcc"
             ],
@@ -24,15 +38,12 @@
         {
             // Remove generated outputs and rebuild the target image and editor database.
             "label": "Clean and build",
-            "type": "process",
+            "type": "shell",
             "command": "make",
             "args": [
                 "clean",
                 "all"
             ],
-            "options": {
-                "cwd": "${workspaceFolder}"
-            },
             "problemMatcher": [
                 "$gcc"
             ],
@@ -44,14 +55,11 @@
         {
             // Remove the generated artifacts and leave the source tree ready for a fresh build.
             "label": "Clean",
-            "type": "process",
+            "type": "shell",
             "command": "make",
             "args": [
                 "clean"
             ],
-            "options": {
-                "cwd": "${workspaceFolder}"
-            },
             "problemMatcher": [
                 "$gcc"
             ]
@@ -59,14 +67,11 @@
         {
             // Compile and run the host tests. This task does not interact with the hardware.
             "label": "Test",
-            "type": "process",
+            "type": "shell",
             "command": "make",
             "args": [
                 "test"
             ],
-            "options": {
-                "cwd": "${workspaceFolder}"
-            },
             "problemMatcher": [
                 "$gcc"
             ],
@@ -89,14 +94,11 @@
         {
             // Build and program the target using the Makefile OpenOCD recipe. The debug probe and board must be connected.
             "label": "Flash",
-            "type": "process",
+            "type": "shell",
             "command": "make",
             "args": [
                 "flash"
             ],
-            "options": {
-                "cwd": "${workspaceFolder}"
-            },
             "problemMatcher": [
                 "$gcc"
             ]

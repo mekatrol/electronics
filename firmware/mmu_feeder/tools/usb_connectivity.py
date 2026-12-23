@@ -73,7 +73,12 @@ CONFIG_PREFIX = "K1"
 CONFIG_ACK = re.compile(b"L1" + WORD + FLAG + rb"(?: (.+))?")
 CONFIG_CHUNK = re.compile(rb"([0-9a-f]{2}) ([0-9a-f]+)")
 CONFIG_RELEASE = re.compile(rb"[0-9]+\.[0-9]+\.[0-9]+")
-CONFIG_HEADER = b"MMU\x0d"  # Signature and SD settings format version 13.
+CONFIG_LEGACY_HEADER = b"MMU\x0d"  # Version 13 stores only current in each motor byte.
+CONFIG_HEADER = b"MMU\x0e"  # Version 14 adds the drive flag without growing the image.
+DRIVE_REVERSED_BIT = 1 << 7  # High bit of the motor current byte in version 14.
+DRIVE_CURRENT_MASK = DRIVE_REVERSED_BIT - 1  # Low bits hold the encoded current.
+DRIVE_FIELD = "drive_reversed"  # JSON uses a separate 0/1 integer for motor direction.
+CURRENT_FIELD = "current_32nds"  # JSON current, expressed in units of 1/32.
 CONFIG_BYTES = 83  # Length through CRC, excluding SD sector padding.
 CONFIG_CHUNK_BYTES = 20  # Maximum settings bytes carried by one L1 record.
 CRC_POLYNOMIAL = 0x07  # Low terms of x^8 + x^2 + x + 1.
@@ -84,7 +89,7 @@ CONFIG_VERSION_OP = "V"  # Request the firmware release.
 CONFIG_READ_OP = "R"  # Capture a complete settings snapshot.
 CONFIG_WRITE_OP = "W"  # Apply all encoded fields in one transaction.
 CONFIG_HEX_DIGITS_PER_BYTE = 2  # Each settings byte occupies two ASCII digits.
-# Format 13 offsets and strides match feeder_settings.c. Each channel
+# Settings offsets and strides match feeder_settings.c. Each channel
 # field is listed as (base offset, stride in bytes), least significant first.
 PANEL_FIELDS = (
     ("backlight", (19,)),  # Color enum after all filament records.
@@ -95,7 +100,7 @@ CHANNEL_FIELDS = (
     ("presence", ((4, 3),), 0),  # First byte of each filament record.
     ("material", ((5, 3),), 0),  # Second byte of each filament record.
     ("color", ((6, 3),), 0),  # Third byte of each filament record.
-    ("current_32nds", ((20, 2),), 0),  # First byte of each motor record.
+    (CURRENT_FIELD, ((20, 2),), 0),  # Current and direction share the first motor byte.
     ("jog_100_pulses", ((21, 2), (37, 1)), 0),  # Split low and high jog bytes.
     ("idle_seconds", ((30, 1),), 0),  # One timeout byte per motor.
     ("feed_rate_100_pps", ((42, 1),), 0),  # One rate byte per motor.
@@ -139,15 +144,24 @@ def config_fields():
 
 def decode_config(image):
     """Convert a validated settings image to editable JSON-compatible values."""
-    # Require the expected format so a future layout cannot decode silently.
-    if (len(image) != CONFIG_BYTES or not image.startswith(CONFIG_HEADER)
+    # Versions 13 and 14 have identical framing. Only version 14 assigns
+    # a direction flag to the motor byte.
+    has_drive_direction = image.startswith(CONFIG_HEADER)
+    if (len(image) != CONFIG_BYTES or not image.startswith((CONFIG_HEADER, CONFIG_LEGACY_HEADER))
             or config_crc(image[:-1]) != image[-1]):
         raise ConfigError("Unexpected configuration image format or CRC")
     settings = {}
     for (group, name), offsets, bias in config_fields():
         # Extract even split fields in least-significant-byte order.
         value = int.from_bytes(bytes(image[offset] for offset in offsets), "little")
-        settings.setdefault(group, {})[name] = value - bias
+        fields = settings.setdefault(group, {})
+        # Expose motor polarity separately from the current limit. Legacy
+        # images retain the original direction and their full current byte.
+        if name == CURRENT_FIELD:
+            fields[DRIVE_FIELD] = int(has_drive_direction and bool(value & DRIVE_REVERSED_BIT))
+            if has_drive_direction:
+                value &= DRIVE_CURRENT_MASK
+        fields[name] = value - bias
     return settings
 
 
@@ -164,6 +178,18 @@ def encode_config(settings):
             value = settings[group][name]
             if type(value) is not int:
                 raise TypeError
+            # Old JSON exports omit drive polarity. Default them to the
+            # original mapping and reserve the high bit for an explicit 0/1.
+            if name == CURRENT_FIELD:
+                feeder_settings = settings[group]
+                if DRIVE_FIELD in feeder_settings:
+                    expected[group].add(DRIVE_FIELD)
+                drive = feeder_settings.get(DRIVE_FIELD, 0)
+                if type(drive) is not int or not 0 <= drive <= 1:
+                    raise ConfigError(f"Invalid integer field {group}.{DRIVE_FIELD}")
+                if not 0 <= value <= DRIVE_CURRENT_MASK:
+                    raise OverflowError
+                value |= drive * DRIVE_REVERSED_BIT
             encoded = (value + bias).to_bytes(len(offsets), "little")
         except (KeyError, TypeError, OverflowError) as error:
             raise ConfigError(f"Missing or invalid integer field {group}.{name}") from error

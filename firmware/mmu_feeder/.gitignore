@@ -6,3 +6,6 @@ build/
 
 # Each checkout creates its own Python environment for the USB host app.
 /.venv/
+
+# Optional portable GNU Make, Arm GNU Toolchain and OpenOCD for Windows tasks.
+/.vscode/.toolchain/

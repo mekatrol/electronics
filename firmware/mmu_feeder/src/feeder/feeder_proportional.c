@@ -82,34 +82,35 @@ void feeder_proportional_set_pid_gains(uint8_t index, uint16_t ki, uint16_t kd) 
 }
 
 bool feeder_proportional_calibrated(const feeder_sensor_settings_t *sensor) {
-  /* Independent edits can temporarily cross another point. In that case
-   * neither direction has a meaningful range around the target. */
-  return sensor->low < sensor->midpoint && sensor->midpoint < sensor->high;
+  /* Independent captures can temporarily cross the midpoint. Accept
+   * either ADC slope, but require usable travel on each side. */
+  return (sensor->low < sensor->midpoint && sensor->midpoint < sensor->high) ||
+         (sensor->high < sensor->midpoint && sensor->midpoint < sensor->low);
 }
 
 bool feeder_proportional_at_limit(const feeder_sensor_settings_t *sensor, int16_t counts, int16_t rate) {
-  /* Translate physical feed/retract into increasing/decreasing ADC counts.
-   * Only block travel farther past an endpoint so recovery remains possible. */
-  int32_t const adc_rate = sensor->reversed ? -(int32_t)rate : rate;
-  return (adc_rate > 0 && counts >= sensor->high) ||
-         (adc_rate < 0 && counts <= sensor->low);
+  /* Block outward motion at its physical endpoint, including readings
+   * beyond it. An inward command remains available to recover travel. */
+  feeder_sensor_settings_t const points = feeder_sensor_travel_points(*sensor);
+  if (points.low > points.high) {
+    return (rate > 0 && counts <= points.high) || (rate < 0 && counts >= points.low);
+  }
+  return (rate > 0 && counts >= points.high) || (rate < 0 && counts <= points.low);
 }
 
-static int32_t normalized_position(const feeder_sensor_settings_t *sensor, int16_t counts) {
-  /* Map both calibrated endpoints to the same distance from zero in
-   * opposite directions. The caller has checked that both spans are
-   * positive. Keep thousandths of a unit to preserve ADC resolution on
-   * the wider side. Extend the slope beyond the endpoint so the
-   * controller can still correct toward the midpoint. Raw counts remain
-   * available for telemetry and the travel guards. */
-  int32_t const displacement = (int32_t)counts - sensor->midpoint;
-  int32_t const span = displacement < 0 ? sensor->midpoint - sensor->low
-                                         : sensor->high - sensor->midpoint;
-  return displacement * FEEDER_PID_REFERENCE_SPAN * PID_FRACTION_SCALE / span;
+static int32_t normalized_position(const feeder_sensor_settings_t *points, int32_t displacement) {
+  /* Displacement is positive toward feed. Divide by the magnitude of
+   * that side's ADC span so both endpoints have equal normalized travel.
+   * Keep thousandths of a unit and extend the slope beyond the guards
+   * so readings outside calibrated travel can still recover. */
+  int32_t const span = displacement < 0 ? (int32_t)points->midpoint - points->low
+                                        : (int32_t)points->high - points->midpoint;
+  return displacement * FEEDER_PID_REFERENCE_SPAN * PID_FRACTION_SCALE /
+         (span < 0 ? -span : span);
 }
 
 static int64_t pid_rate(pid_channel_t *control, const ads1015_sample_t *sample,
-                        const feeder_sensor_settings_t *sensor, int32_t position, int32_t error, int32_t limit) {
+                        int32_t position, int32_t error, int32_t limit) {
   /* Work in scaled rate units so weak integral corrections can build up
    * across samples. Inside the deadband release the driver and forget
    * stored effort and slope. The next excursion starts on proportional only. */
@@ -151,8 +152,10 @@ static int64_t pid_rate(pid_channel_t *control, const ads1015_sample_t *sample,
   if (timed && control->ki != 0) {
     int32_t const cap = control->cap_pps < limit ? control->cap_pps : limit;
     int64_t const bound = (int64_t)cap * PID_RATE_SCALE;
-    int64_t const upper = sample->counts >= sensor->high ? 0 : bound;
-    int64_t const lower = sample->counts <= sensor->low ? 0 : -bound;
+    /* Normalization maps either ADC slope to these same physical limits. */
+    enum { TRAVEL_LIMIT = FEEDER_PID_REFERENCE_SPAN * PID_FRACTION_SCALE };
+    int64_t const upper = position >= TRAVEL_LIMIT ? 0 : bound;
+    int64_t const lower = position <= -TRAVEL_LIMIT ? 0 : -bound;
     int64_t const increment = (int64_t)error * control->ki * elapsed / MS_PER_SECOND;
     int64_t candidate = control->history.integral + increment;
     /* Also bound the stored term itself so cancellation by P or D cannot
@@ -232,9 +235,12 @@ void feeder_proportional_service(const feeder_controller_t *controller) {
      * on the current side. Apply the deadband in those same units so both
      * sides release at the same fraction of travel. Shadow P retains raw
      * count behavior for compatibility with unpowered diagnostics. */
+    feeder_sensor_settings_t const points = feeder_sensor_travel_points(*sensor);
+    int32_t const displacement = points.low > points.high ? state->error_counts
+                                                           : -(int32_t)state->error_counts;
     bool const local_servo = control->cap_pps != FEEDER_P_FEED_CAP_INACTIVE;
-    int32_t const position = local_servo ? normalized_position(sensor, state->sample.counts)
-                                         : -(int32_t)state->error_counts * PID_FRACTION_SCALE;
+    int32_t const position = local_servo ? normalized_position(&points, displacement)
+                                         : displacement * PID_FRACTION_SCALE;
     int32_t error = -position;
     enum { DEADBAND = FEEDER_PID_DEADBAND_COUNTS * PID_FRACTION_SCALE };
     if (local_servo) {
@@ -256,16 +262,16 @@ void feeder_proportional_service(const feeder_controller_t *controller) {
     state->gain = fast_servo ? control->gain : FEEDER_P_GAIN;
     int32_t const limit = fast_servo ? FEEDER_STEP_RATE_MAX_PPS : FEEDER_P_LIMIT_PPS;
     int64_t rate = local_servo && (control->ki != 0 || control->kd != 0) ?
-        pid_rate(control, &state->sample, sensor, position, error, limit) :
+        pid_rate(control, &state->sample, position, error, limit) :
         (int64_t)error * state->gain / PID_RATE_SCALE;
     if (rate > limit) {
       rate = limit;
     } else if (rate < -limit) {
       rate = -limit;
     }
-    /* P, I and D use the ADC slope convention. Convert the complete correction
-     * to physical feed/retract once, so polarity reverses all three terms. */
-    state->requested_pps = (int16_t)(sensor->reversed ? -rate : rate);
+    /* Position already follows physical travel, so all PID terms and
+     * both controller modes share the motor's feed/retract convention. */
+    state->requested_pps = (int16_t)rate;
   }
 }
 
