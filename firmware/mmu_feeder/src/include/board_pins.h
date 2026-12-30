@@ -15,9 +15,9 @@
 #define LPC_PIN(port, bit) (((port) * 32u) + (bit))
 
 /* The Feeder 2 bench test confirmed that on the Y socket DIR low retracts
- * and DIR high feeds, increasing Hall counts over the measured useful travel.
- * All five feeders use this mapping because the owner reports matching
- * assemblies. TODO: verify on hardware during concurrent motion tests.
+ * and DIR high feeds with its tested wiring. These levels are defaults
+ * for all sockets. A per-feeder preference accounts for different wiring.
+ * TODO: verify on hardware during concurrent motion tests.
  */
 enum {
   BOARD_FEEDER_DIR_RETRACT_HIGH = 0, /* Drive DIR low to retract. */

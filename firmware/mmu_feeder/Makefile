@@ -9,7 +9,13 @@ CC      := $(TOOLCHAIN_PREFIX)gcc
 OBJCOPY := $(TOOLCHAIN_PREFIX)objcopy
 SIZE    := $(TOOLCHAIN_PREFIX)size
 OPENOCD ?= openocd
-PYTHON ?= python3
+# Native Windows Python commonly publishes python.exe. Linux and WSL use
+# python3 to select Python 3 explicitly. A caller can override either default.
+ifeq ($(OS),Windows_NT)
+  PYTHON ?= python
+else
+  PYTHON ?= python3
+endif
 HOST_CC ?= cc
 STLINK_SERIAL ?=
 OPENOCD_STLINK_SERIAL_CMD := $(if $(STLINK_SERIAL),-c "adapter serial $(STLINK_SERIAL)",)
@@ -98,6 +104,9 @@ MMU_FEEDER_LINKER := src/linker.ld
 # These macros translate filesystem operations into commands understood by the
 # host shell. Make expands the target directory inside each recipe.
 ifeq ($(OS),Windows_NT)
+  # These recipes use cmd.exe builtins. Portable Make can find a bundled
+  # Unix shell on PATH, so select the matching recipe shell explicitly.
+  SHELL := cmd.exe
   define make_output_dir
 	@if not exist "$(subst /,\,$(@D))" mkdir "$(subst /,\,$(@D))"
   endef
@@ -145,7 +154,7 @@ test: $(HOST_RUNTIME_TEST) $(HOST_FEEDER_TEST) $(HOST_TIMING_TEST)
 	$(HOST_TIMING_TEST)
 
 # Rebuild the mock protocol test when its sources or hardware interfaces change.
-$(HOST_TIMING_TEST): $(HOST_TIMING_SRCS) src/include/feeder_timing.h src/include/feeder_proportional.h src/include/usb_cdc.h src/include/ads1015.h src/include/hal.h src/include/feeder_panel.h src/include/feeder_settings.h
+$(HOST_TIMING_TEST): $(HOST_TIMING_SRCS) src/include/feeder_state.h src/include/feeder_timing.h src/include/feeder_proportional.h src/include/usb_cdc.h src/include/ads1015.h src/include/hal.h src/include/feeder_panel.h src/include/feeder_settings.h
 	$(call make_output_dir)
 	$(HOST_CC) $(HOST_RUNTIME_CFLAGS) $(HOST_TIMING_SRCS) -o $@
 
@@ -188,8 +197,9 @@ $(MMU_FEEDER_ELF): $(MMU_FEEDER_OBJS) $(MMU_FEEDER_LINKER) Makefile
 	$(CC) $(MMU_FEEDER_OBJS) $(COMMON_LDFLAGS) -Wl,-Map=$(MMU_FEEDER_MAP) -T$(MMU_FEEDER_LINKER) -lgcc -o $@
 
 # Compile a C translation unit into its corresponding object without linking
-# it yet.
-$(MMU_FEEDER_BUILD)/%.o: %.c
+# it yet. Rebuild on controller layout changes so all users of the shared
+# settings structs agree on their size and member offsets.
+$(MMU_FEEDER_BUILD)/%.o: %.c src/include/feeder_state.h
 	$(call make_output_dir)
 	$(CC) $(MMU_FEEDER_CFLAGS) -c $< -o $@
 

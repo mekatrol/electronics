@@ -289,6 +289,15 @@ feeder_panel_config_result_t feeder_panel_write_config(
   return FEEDER_PANEL_CONFIG_OK;
 }
 
+/* Translate physical filament travel to the socket's electrical DIR
+ * level. Keep this mapping at the motor boundary so calibrated Hall
+ * limits, reported rates and the raw electrical jogs retain their meaning. */
+static bool drive_dir_high(uint8_t index, bool feed) {
+  /* Swap the default levels for this feeder only when its wiring requires it. */
+  bool const default_high = feed ? BOARD_FEEDER_DIR_FEED_HIGH : BOARD_FEEDER_DIR_RETRACT_HIGH;
+  return default_high != ui.controller->stepper[index].drive_reversed;
+}
+
 /* Convert the shared per-feeder setting from its SD and encoder units
  * to STEP pulses/s for both the timer and the feedback controller. */
 static uint16_t feed_rate_pps(uint8_t index) {
@@ -445,7 +454,7 @@ static void service_servo(uint8_t index, tmc2209_result_t result, bool uart_busy
   /* Refresh the ramp target and absolute expiry together. Same-direction
    * updates preserve Timer 0 phase and ENABLE across Hall conversions.
    */
-  bool const dir_high = rate > 0 ? BOARD_FEEDER_DIR_FEED_HIGH : BOARD_FEEDER_DIR_RETRACT_HIGH;
+  bool const dir_high = drive_dir_high(index, rate > 0);
   uint16_t const magnitude = rate < 0 ? -rate : rate;
   uint32_t const deadline_ms = feedback->sample.acquired_ms + FEEDER_P_MAX_AGE_MS;
   if (stepper_sensor_set_rate(socket, dir_high, magnitude, deadline_ms)) {
@@ -516,8 +525,7 @@ static void service_motor_driver(void) {
         socket, ui.controller->stepper[ui.channel].idle_seconds);
     if (stall_test && !ui.stepper_rejected) {
       /* Release the newly enabled driver if motion could not claim the timer. */
-      bool const dir_high = ui.stall_direction == FEEDER_STALL_FEED
-                                ? BOARD_FEEDER_DIR_FEED_HIGH : BOARD_FEEDER_DIR_RETRACT_HIGH;
+      bool const dir_high = drive_dir_high(ui.channel, ui.stall_direction == FEEDER_STALL_FEED);
       if (!stepper_start_stall_test(socket, dir_high)) {
         stepper_bench_disable(socket);
         ui.stepper_rejected = true;

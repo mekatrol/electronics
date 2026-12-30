@@ -510,6 +510,9 @@ static void test_calibrated_feedback(void) {
     SAMPLE_MS = 100, /* Fixed interval for comparing mirrored derivative and integral history. */
     TEST_KI = 100, /* One pulse/s per normalized unit-second. */
     TEST_KD = 15, /* 0.15 pulses/s per normalized unit/s. */
+    SWAPPED_RETRACT = 1242, /* Feeder 2 raw ADC counts at the retract limit. */
+    SWAPPED_MID = 821, /* Feeder 2 raw ADC counts at the target deflection. */
+    SWAPPED_FEED = 464, /* Feeder 2 raw ADC counts at the feed limit. */
   };
   feeder_sensor_settings_t *sensor = &controller.sensor[TEST_FEEDER];
   feeder_sensor_settings_t const original = *sensor;
@@ -554,9 +557,25 @@ static void test_calibrated_feedback(void) {
   assert(feeder_proportional_at_limit(sensor, LOW, EXPECTED_HALF_PPS));
   assert(!feeder_proportional_at_limit(sensor, LOW, -EXPECTED_HALF_PPS));
 
+  /* Feeder 2 stores the endpoints in descending order. Check both output
+   * signs, recovery at the guards, and inference with the saved bit clear. */
+  *sensor = (feeder_sensor_settings_t){
+      .low = SWAPPED_RETRACT, .midpoint = SWAPPED_MID, .high = SWAPPED_FEED, .reversed = true,
+  };
+  assert(feeder_proportional_calibrated(sensor));
+  assert(pid_sample(FEEDER_P_SETPOINT_COUNTS - SWAPPED_RETRACT, SAMPLE_MS) == EXPECTED_ENDPOINT_PPS);
+  assert(pid_sample(FEEDER_P_SETPOINT_COUNTS - SWAPPED_MID, SAMPLE_MS) == 0);
+  assert(pid_sample(FEEDER_P_SETPOINT_COUNTS - SWAPPED_FEED, SAMPLE_MS) == -EXPECTED_ENDPOINT_PPS);
+  assert(feeder_proportional_at_limit(sensor, SWAPPED_RETRACT, -EXPECTED_HALF_PPS));
+  assert(!feeder_proportional_at_limit(sensor, SWAPPED_RETRACT, EXPECTED_HALF_PPS));
+  assert(feeder_proportional_at_limit(sensor, SWAPPED_FEED, EXPECTED_HALF_PPS));
+  assert(!feeder_proportional_at_limit(sensor, SWAPPED_FEED, -EXPECTED_HALF_PPS));
+  sensor->reversed = false;
+  assert(pid_sample(FEEDER_P_SETPOINT_COUNTS - SWAPPED_FEED, SAMPLE_MS) == -EXPECTED_ENDPOINT_PPS);
+
   /* An independently saved midpoint can temporarily cross an endpoint.
    * The controller must publish zero effort until the settings are usable. */
-  sensor->midpoint = LOW;
+  sensor->midpoint = SWAPPED_FEED;
   assert(!feeder_proportional_calibrated(sensor));
   assert(pid_sample(left, SAMPLE_MS) == 0);
   feeder_proportional_set_feed_cap(TEST_FEEDER, FEEDER_P_FEED_CAP_INACTIVE);
