@@ -48,7 +48,7 @@
 #define LED_CONTROLLER_OUTPUT_ADDRESSABLE 0
 #define LED_CONTROLLER_OUTPUT_PWM 1
 
-#define LED_CONTROLLER_OUTPUT_1_MODE LED_CONTROLLER_OUTPUT_PWM
+#define LED_CONTROLLER_OUTPUT_1_MODE LED_CONTROLLER_OUTPUT_ADDRESSABLE
 #define LED_CONTROLLER_OUTPUT_2_MODE LED_CONTROLLER_OUTPUT_ADDRESSABLE
 #define LED_CONTROLLER_OUTPUT_3_MODE LED_CONTROLLER_OUTPUT_ADDRESSABLE
 #define LED_CONTROLLER_OUTPUT_4_MODE LED_CONTROLLER_OUTPUT_ADDRESSABLE
@@ -453,7 +453,14 @@ esp_err_t led_controller_start(void)
     for (size_t index = 0; index < EXTERNAL_LED_STRING_COUNT; index++)
     {
         ESP_RETURN_ON_ERROR(initialize_external_string(&external_led_strings[index]), TAG, "Could not initialize external string %u", (unsigned)(index + 1));
-        ESP_RETURN_ON_ERROR(transmit_external_output(&external_led_strings[index], external_led_strings[index].settings.physical_length), TAG, "Could not apply saved settings to output %u", (unsigned)(index + 1));
+        external_led_string_t *string = &external_led_strings[index];
+        size_t length = string->settings.physical_length;
+        // Clear retained pixels after a reset even before a length is configured.
+        if (string->type == LED_OUTPUT_ADDRESSABLE && length == 0)
+        {
+            length = LED_STRING_MAXIMUM_PHYSICAL_LENGTH;
+        }
+        ESP_RETURN_ON_ERROR(transmit_external_output(string, length), TAG, "Could not initialize output %u", (unsigned)(index + 1));
     }
     ESP_RETURN_ON_FALSE(
         xTaskCreate(refresh_led_outputs, "refresh-led-outputs", LED_REFRESH_TASK_STACK_SIZE, NULL, LED_REFRESH_TASK_PRIORITY, NULL) == pdPASS,
