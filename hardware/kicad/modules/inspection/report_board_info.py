@@ -20,8 +20,9 @@ if __package__ in {None, ""}:
     )
     sys.path.insert(0, str(modules_directory.parent))
 
+from kipy.board_types import BoardArc
 from kipy.proto.board.board_pb2 import BoardStackupDielectricType, BoardStackupLayerType
-from kipy.proto.board.board_types_pb2 import ZoneType
+from kipy.proto.board.board_types_pb2 import BoardLayer, ZoneType
 
 from modules.shared.kicad_ipc import (
     board_edge_bounds,
@@ -49,6 +50,20 @@ def consecutive_footprints(footprints, prefix):
 def format_mm(value):
     """Format a nanometre measurement consistently for the report."""
     return f"{to_mm(value):.{DECIMAL_PLACES}f} mm"
+
+
+def corner_radii(board, edges):
+    """Find arcs joining adjacent sides of the board's bounding rectangle."""
+    left, right, top, bottom = edges
+    radii = set()
+    for arc in board.get_shapes():
+        if not isinstance(arc, BoardArc) or arc.layer != BoardLayer.BL_Edge_Cuts:
+            continue
+        for start, end in ((arc.start, arc.end), (arc.end, arc.start)):
+            if start.x in (left, right) and end.y in (top, bottom):
+                radii.add(round(to_mm(arc.radius()), DECIMAL_PLACES))
+                break
+    return ", ".join(f"{radius:.{DECIMAL_PLACES}f} mm" for radius in sorted(radii)) or "N/A"
 
 
 def report_offsets(title, items, edges):
@@ -153,6 +168,7 @@ def main():
     print("Board dimensions")
     print(f"  Width : {format_mm(edges[1] - edges[0])}")
     print(f"  Height: {format_mm(edges[3] - edges[2])}")
+    print(f"  Corner radius: {corner_radii(board, edges)}")
     report_offsets("Mounting holes", holes, edges)
     print("\nHole-to-hole spacing")
     for index, (first_ref, first) in enumerate(holes[:-1]):
