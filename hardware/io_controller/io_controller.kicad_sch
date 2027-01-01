@@ -1610,7 +1610,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Diode:SS14"
+		(symbol "Diode:PMEG2010ER"
 			(pin_numbers
 				(hide yes)
 			)
@@ -1633,7 +1633,7 @@
 					)
 				)
 			)
-			(property "Value" "SS14"
+			(property "Value" "PMEG2010ER"
 				(at 0 -2.54 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -1654,7 +1654,7 @@
 					)
 				)
 			)
-			(property "Datasheet" "https://www.vishay.com/docs/88746/ss12.pdf"
+			(property "Datasheet" "https://www.lcsc.com/datasheet/C82288.pdf"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -1665,7 +1665,7 @@
 					)
 				)
 			)
-			(property "Description" "40V 1A Schottky Diode, SMA"
+			(property "Description" "20V 1A low VF Schottky diode, SOD-123W"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -1698,7 +1698,7 @@
 					)
 				)
 			)
-			(symbol "SS14_0_1"
+			(symbol "PMEG2010ER_0_1"
 				(polyline
 					(pts
 						(xy -1.905 0.635) (xy -1.905 1.27) (xy -1.27 1.27) (xy -1.27 -1.27) (xy -0.635 -1.27) (xy -0.635 -0.635)
@@ -1736,7 +1736,7 @@
 					)
 				)
 			)
-			(symbol "SS14_1_1"
+			(symbol "PMEG2010ER_1_1"
 				(pin passive line
 					(at -3.81 0 0)
 					(length 2.54)
@@ -5466,7 +5466,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://www.ti.com/lit/ds/symlink/sn74ahct125.pdf"
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C155176.pdf"
 			(at 201.93 63.5 0)
 			(hide yes)
 			(show_name no)
@@ -5479,6 +5479,17 @@
 		)
 		(property "Description" "Quadruple Bus Buffer Gates With 3-State Outputs"
 			(at 201.93 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C155176"
+			(at 192.024 56.896 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5540,7 +5551,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Diode:SS14")
+		(lib_id "Diode:PMEG2010ER")
 		(at 182.88 140.97 180)
 		(unit 1)
 		(body_style 1)
@@ -5561,7 +5572,7 @@
 				)
 			)
 		)
-		(property "Value" "SS14"
+		(property "Value" "PMEG2010ER"
 			(at 183.1975 137.16 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5582,7 +5593,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://www.vishay.com/docs/88746/ss12.pdf"
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C82288.pdf"
 			(at 182.88 140.97 0)
 			(hide yes)
 			(show_name no)
@@ -5593,8 +5604,19 @@
 				)
 			)
 		)
-		(property "Description" "40V 1A Schottky Diode, SMA"
+		(property "Description" "20V 1A low VF Schottky diode, SOD-123W"
 			(at 182.88 140.97 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C82288"
+			(at 183.1975 134.62 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5745,7 +5767,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C2840316.pdf"
 			(at 201.93 143.51 0)
 			(hide yes)
 			(show_name no)
@@ -5758,6 +5780,17 @@
 		)
 		(property "Description" "Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"
 			(at 201.93 143.51 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C2840316"
+			(at 204.47 143.5101 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5825,7 +5858,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C110255.pdf"
 			(at 233.68 58.42 0)
 			(hide yes)
 			(show_name no)
@@ -5838,6 +5871,17 @@
 		)
 		(property "Description" "Unpolarized capacitor, small symbol"
 			(at 233.68 58.42 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C110255"
+			(at 233.68 52.07 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5905,7 +5949,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C2691448.pdf"
 			(at 110.49 43.18 0)
 			(hide yes)
 			(show_name no)
@@ -5918,6 +5962,17 @@
 		)
 		(property "Description" "Generic connector, single row, 01x04, script generated"
 			(at 110.49 43.18 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C2691448"
+			(at 107.95 35.052 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5991,7 +6046,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C110255.pdf"
 			(at 233.68 77.47 0)
 			(hide yes)
 			(show_name no)
@@ -6004,6 +6059,17 @@
 		)
 		(property "Description" "Unpolarized capacitor, small symbol"
 			(at 233.68 77.47 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C110255"
+			(at 233.68 71.12 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6229,7 +6295,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C110255.pdf"
 			(at 134.62 170.18 0)
 			(hide yes)
 			(show_name no)
@@ -6242,6 +6308,17 @@
 		)
 		(property "Description" "Unpolarized capacitor, small symbol"
 			(at 134.62 170.18 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C110255"
+			(at 137.16 168.9099 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6388,7 +6465,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C110255.pdf"
 			(at 48.26 83.82 0)
 			(hide yes)
 			(show_name no)
@@ -6401,6 +6478,17 @@
 		)
 		(property "Description" "Unpolarized capacitor, small symbol"
 			(at 48.26 83.82 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C110255"
+			(at 43.942 81.788 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6470,7 +6558,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C4747978.pdf"
 			(at 86.36 154.94 0)
 			(hide yes)
 			(show_name no)
@@ -6483,6 +6571,17 @@
 		)
 		(property "Description" "Unpolarized capacitor, small symbol"
 			(at 86.36 154.94 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C4747978"
+			(at 88.9 153.6699 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6877,7 +6976,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://www.ti.com/lit/ds/symlink/sn74ahct125.pdf"
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C155176.pdf"
 			(at 201.93 82.55 0)
 			(hide yes)
 			(show_name no)
@@ -6890,6 +6989,17 @@
 		)
 		(property "Description" "Quadruple Bus Buffer Gates With 3-State Outputs"
 			(at 201.93 82.55 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C155176"
+			(at 192.278 76.2 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6995,7 +7105,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C17902.pdf"
 			(at 158.75 96.52 0)
 			(hide yes)
 			(show_name no)
@@ -7008,6 +7118,17 @@
 		)
 		(property "Description" "Resistor, small symbol"
 			(at 158.75 96.52 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C17902"
+			(at 161.29 95.2499 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7232,7 +7353,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://www.ti.com/lit/ds/symlink/sn74ahct125.pdf"
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C155176.pdf"
 			(at 201.93 44.45 0)
 			(hide yes)
 			(show_name no)
@@ -7245,6 +7366,17 @@
 		)
 		(property "Description" "Quadruple Bus Buffer Gates With 3-State Outputs"
 			(at 201.93 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C155176"
+			(at 192.278 37.592 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7743,7 +7875,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C110255.pdf"
 			(at 53.34 83.82 0)
 			(hide yes)
 			(show_name no)
@@ -7756,6 +7888,17 @@
 		)
 		(property "Description" "Unpolarized capacitor, small symbol"
 			(at 53.34 83.82 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C110255"
+			(at 55.88 82.5499 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7901,7 +8044,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C17901.pdf"
 			(at 219.71 44.45 0)
 			(hide yes)
 			(show_name no)
@@ -7914,6 +8057,17 @@
 		)
 		(property "Description" "Resistor, small symbol"
 			(at 219.71 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C17901"
+			(at 219.71 39.37 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7983,7 +8137,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://www.ti.com/lit/ds/symlink/sn74ahct125.pdf"
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C155176.pdf"
 			(at 149.86 170.18 0)
 			(hide yes)
 			(show_name no)
@@ -7996,6 +8150,17 @@
 		)
 		(property "Description" "Quadruple Bus Buffer Gates With 3-State Outputs"
 			(at 149.86 170.18 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C155176"
+			(at 156.21 168.9099 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8100,7 +8265,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C110255.pdf"
 			(at 158.75 111.76 0)
 			(hide yes)
 			(show_name no)
@@ -8113,6 +8278,17 @@
 		)
 		(property "Description" "Unpolarized capacitor, small symbol"
 			(at 158.75 111.76 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C110255"
+			(at 154.432 109.728 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8180,7 +8356,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C17901.pdf"
 			(at 219.71 82.55 0)
 			(hide yes)
 			(show_name no)
@@ -8193,6 +8369,17 @@
 		)
 		(property "Description" "Resistor, small symbol"
 			(at 219.71 82.55 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C17901"
+			(at 219.71 77.47 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8414,7 +8601,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C2691448.pdf"
 			(at 255.27 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -8427,6 +8614,17 @@
 		)
 		(property "Description" "Generic connector, single row, 01x04, script generated"
 			(at 255.27 102.87 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C2691448"
+			(at 252.73 94.742 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8738,7 +8936,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C2691448.pdf"
 			(at 255.27 60.96 0)
 			(hide yes)
 			(show_name no)
@@ -8751,6 +8949,17 @@
 		)
 		(property "Description" "Generic connector, single row, 01x04, script generated"
 			(at 255.27 60.96 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C2691448"
+			(at 252.73 52.832 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8900,7 +9109,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C110255.pdf"
 			(at 234.95 100.33 0)
 			(hide yes)
 			(show_name no)
@@ -8913,6 +9122,17 @@
 		)
 		(property "Description" "Unpolarized capacitor, small symbol"
 			(at 234.95 100.33 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C110255"
+			(at 234.95 93.98 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8980,7 +9200,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C2691448.pdf"
 			(at 255.27 41.91 0)
 			(hide yes)
 			(show_name no)
@@ -8993,6 +9213,17 @@
 		)
 		(property "Description" "Generic connector, single row, 01x04, script generated"
 			(at 255.27 41.91 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C2691448"
+			(at 252.73 33.782 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9065,7 +9296,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://www.ti.com/lit/ds/symlink/sn74ahct125.pdf"
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C155176.pdf"
 			(at 201.93 105.41 0)
 			(hide yes)
 			(show_name no)
@@ -9078,6 +9309,17 @@
 		)
 		(property "Description" "Quadruple Bus Buffer Gates With 3-State Outputs"
 			(at 201.93 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C155176"
+			(at 191.77 99.06 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9259,7 +9501,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C17901.pdf"
 			(at 219.71 105.41 0)
 			(hide yes)
 			(show_name no)
@@ -9272,6 +9514,17 @@
 		)
 		(property "Description" "Resistor, small symbol"
 			(at 219.71 105.41 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C17901"
+			(at 219.71 100.33 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9339,7 +9592,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C17901.pdf"
 			(at 219.71 63.5 0)
 			(hide yes)
 			(show_name no)
@@ -9352,6 +9605,17 @@
 		)
 		(property "Description" "Resistor, small symbol"
 			(at 219.71 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C17901"
+			(at 219.71 58.42 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9419,7 +9683,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C110255.pdf"
 			(at 232.41 39.37 0)
 			(hide yes)
 			(show_name no)
@@ -9432,6 +9696,17 @@
 		)
 		(property "Description" "Unpolarized capacitor, small symbol"
 			(at 232.41 39.37 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C110255"
+			(at 232.41 33.02 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -10172,7 +10447,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C110255.pdf"
 			(at 38.1 83.82 0)
 			(hide yes)
 			(show_name no)
@@ -10185,6 +10460,17 @@
 		)
 		(property "Description" "Unpolarized capacitor, small symbol"
 			(at 38.1 83.82 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C110255"
+			(at 30.988 83.058 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -10210,7 +10496,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Diode:SS14")
+		(lib_id "Diode:PMEG2010ER")
 		(at 68.58 148.59 180)
 		(unit 1)
 		(body_style 1)
@@ -10231,7 +10517,7 @@
 				)
 			)
 		)
-		(property "Value" "SS14"
+		(property "Value" "PMEG2010ER"
 			(at 68.8975 144.78 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -10252,7 +10538,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://www.vishay.com/docs/88746/ss12.pdf"
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C82288.pdf"
 			(at 68.58 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -10263,8 +10549,19 @@
 				)
 			)
 		)
-		(property "Description" "40V 1A Schottky Diode, SMA"
+		(property "Description" "20V 1A low VF Schottky diode, SOD-123W"
 			(at 68.58 148.59 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C82288"
+			(at 68.8975 142.24 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -10488,7 +10785,7 @@
 				)
 			)
 		)
-		(property "Datasheet" ""
+		(property "Datasheet" "https://www.lcsc.com/datasheet/C2691448.pdf"
 			(at 255.27 80.01 0)
 			(hide yes)
 			(show_name no)
@@ -10501,6 +10798,17 @@
 		)
 		(property "Description" "Generic connector, single row, 01x04, script generated"
 			(at 255.27 80.01 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C2691448"
+			(at 252.73 71.882 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
